@@ -573,6 +573,24 @@
         "tests": [
           "node plugins/site/module/selftest.mjs"
         ]
+      },
+      {
+        "id": "dsh-plugin",
+        "prefixes": [
+          "dsh-plugin/"
+        ],
+        "dependsOn": [
+          "framework",
+          "core"
+        ],
+        "workflows": [
+          "dsh.tools",
+          "dsh.task-console",
+          "dsh.bundle"
+        ],
+        "tests": [
+          "npm run test:dsh-plugin"
+        ]
       }
     ],
     "exclusions": [
@@ -1011,7 +1029,7 @@
       "domain": "core"
     },
     "contracts/dependency-domains.json": {
-      "sha256": "cdfd088333e4e57e07fca548e81d1d6a1eee90a19d7fd6ce6e5b1a3d93de21b3",
+      "sha256": "3b1eaed53b9f477ffe1a9f75e084e98dbabe7e9d7356cab2163e8f6368bac9bf",
       "domain": "core"
     },
     "contracts/endpoints/admin.activity.agendas.list.v1.json": {
@@ -3467,7 +3485,7 @@
       "domain": "verification"
     },
     "docs/实现进度.md": {
-      "sha256": "2f3db29ac00369b5d2648c8fc26f5f2066520538530bca6869715b8871954c21",
+      "sha256": "4cb1acb5dbf605f6cf74f827c66e7a80dd8a3157695ab64e755e91cc6f6391eb",
       "domain": "verification"
     },
     "docs/文章搬运实现与验收记录.md": {
@@ -3781,6 +3799,42 @@
     "docs/Skill安装与分发.md": {
       "sha256": "52d86a4ac8082f18d58e3f0715173ae0ba337bd871be5396fffa5e65f104a97f",
       "domain": "verification"
+    },
+    "dsh-plugin/client.js": {
+      "sha256": "5e84eae47b28c7e9002ce532fb904b67ffe27ef3994b5b2a21f219b731fca64e",
+      "domain": "dsh-plugin"
+    },
+    "dsh-plugin/cordis.patch.yml": {
+      "sha256": "ca3c315367026ca2fc4e36849d7202541eeb47b13c72293e3932e5f7b734a76d",
+      "domain": "dsh-plugin"
+    },
+    "dsh-plugin/index.mjs": {
+      "sha256": "3efed4e1ba473cf16187038c7f0f03f90774e8642fbce5cc9dc0f84497e421db",
+      "domain": "dsh-plugin"
+    },
+    "dsh-plugin/README.md": {
+      "sha256": "7436fd224f2332e85eb5b8be6f2f37c1d29bae05c247413c185f73448cf190a9",
+      "domain": "dsh-plugin"
+    },
+    "dsh-plugin/src/http-api.mjs": {
+      "sha256": "8f1fdf3a6e598ec5de8e531c17fa9c4b400ad5c1acafdb82236e4cad9da4b34c",
+      "domain": "dsh-plugin"
+    },
+    "dsh-plugin/src/runtime.mjs": {
+      "sha256": "4b92857aa9b298c1f231e34deedfb0e49883e2f637c6a54b41757a198bcb16e8",
+      "domain": "dsh-plugin"
+    },
+    "dsh-plugin/src/task-store.mjs": {
+      "sha256": "9880326feb9a543e58dbaca82953c992ec7c35e94ce740ff8c0d5f23cebdc98e",
+      "domain": "dsh-plugin"
+    },
+    "dsh-plugin/src/tools.mjs": {
+      "sha256": "223c2271ab86d399556f31fa35aa42c5542fc1b28049414df3475445f79645dc",
+      "domain": "dsh-plugin"
+    },
+    "dsh-plugin/standalone-ui.mjs": {
+      "sha256": "939beedfc63950794063aebd7407cab57427f01490fcdf024527678ed7e1aa7d",
+      "domain": "dsh-plugin"
     },
     "examples/expert-form-986.plan.json": {
       "sha256": "66b204ff45dd2dedbec5b0c34edb903ca14920d0cba638df4c72011bfb5c078f",
@@ -4803,7 +4857,7 @@
       "domain": "legacy-cli"
     },
     "package.json": {
-      "sha256": "6758e405882a13d9fa16de77d503e9b4d9f03e8bdb2a3345b97637ed552f47e1",
+      "sha256": "d14a5f4cfcc3f5141e070d65bdc1957eca65fdb85560367fff2d55f466dd8439",
       "domain": "legacy-cli"
     },
     "packages/core/cli-result.cjs": {
@@ -7871,7 +7925,7 @@
       "domain": "legacy-cli"
     },
     "README.md": {
-      "sha256": "e0599cde941d5b733680aa489ff57dd5809395223aa0d430b6422c8eb885d2fa",
+      "sha256": "537061b4a67ff49c84b5d03f68c900b5424a99b94307bba619dbc868d572262c",
       "domain": "legacy-cli"
     },
     "scripts/analyze-impact.cjs": {
@@ -8424,6 +8478,10 @@
     },
     "tests/domain-plugins-pilot.test.cjs": {
       "sha256": "bef42ef905739ba70b224c2dfe13c9ed40bd0c87b6c9d278dd6d84b5153f3846",
+      "domain": "verification"
+    },
+    "tests/dsh-plugin.test.cjs": {
+      "sha256": "b74c68e00e6f589e53dad518748300cbb416c8fba9ab7813298cea6a1219839d",
       "domain": "verification"
     },
     "tests/expert-form.test.cjs": {

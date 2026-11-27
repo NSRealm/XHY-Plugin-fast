@@ -17,7 +17,8 @@
    - 支持在 `profile.json` 中通过 `allowEffects: ["externalRead"]`、`allowOperations`、`denyOperations` 在 prepare 阶段硬拦截未授权写入；
    - 统一由 `packages/core/domain-cli.cjs` 要求所有 `externalWrite` 提交显式携带 `--submit`，并对报告导出强制 SHA-256 校验。
 4. **底层执行与安全基座**：`shy-api.cjs`、`website-api.cjs`、`mms-api.cjs` 统一采用无损 JSON 解析保护 64 位长 ID、严格 `errno === 0` 校验、Windows DPAPI 本地加密存储（`protect.ps1` UTF-8）与 `packages/core/write-guard.cjs` 写前 `--out` 预占。
-5. **旧版根 CLI 兼容层冻结**：根目录既有 106 个 `*-cli.cjs` 业务脚本已冻结为向后兼容层（受 `contracts/legacy-cli-freeze.json`、`tests/legacy-cli-freeze.test.cjs` 与 `tests/cli-compatibility.test.cjs` 守护），仅维护兼容与关键安全修复；新增业务能力统一落在 `plugins/<domain>/`。
+5. **DeepSeek Harness 原生 `.dsh-plugin` 适配壳与 Web 任务台（`dsh-plugin/`）**：遵循 DeepSeek Harness 0.2.x 插件协议（`package.json#dsh`、`dsh-plugin/cordis.patch.yml`、`index.mjs` + `client.js`），提供 6 个渐进式 Agent 工具（`xhy_domains`、`xhy_ops`、`xhy_op_schema`、`xhy_sessions`、`xhy_task_submit`、`xhy_task_status`）、同源 `/api/xhy-admin` + SSE 实时事件流，以及接入 `settings.section` 与 `tool.call.toolview` 的可视化工作台（零重复业务逻辑，直连 `@xhy/framework`）。
+6. **旧版根 CLI 兼容层冻结**：根目录既有 106 个 `*-cli.cjs` 业务脚本已冻结为向后兼容层（受 `contracts/legacy-cli-freeze.json`、`tests/legacy-cli-freeze.test.cjs` 与 `tests/cli-compatibility.test.cjs` 守护），仅维护兼容与关键安全修复；新增业务能力统一落在 `plugins/<domain>/`。
 
 ## 常用命令
 
@@ -31,14 +32,19 @@ node xhy.cjs op-schema activity create
 node plugins/activity/cli.cjs help
 node xhy.cjs domain member ops --effect write
 
-# 3. 会话登录与核验
+# 3. DeepSeek Harness 安装与本地任务控制台预览
+dsh plugin --profile web add "github:remingtonuha54768-web/XHY-plugin-v1#main"
+npm run dsh:ui           # 启动 127.0.0.1:18910 独立任务控制台预览（详见 dsh-plugin/README.md）
+
+# 4. 会话登录与核验
 node shy-api.cjs sessions --verify
 node shy-api.cjs status
 
-# 4. 离线校验与测试
+# 5. 离线校验与测试
 npm run sign:check
 npm run catalog:check
 npm run dependencies:check
+npm run test:dsh-plugin  # DeepSeek Harness 原生适配壳 + Web UI + SSE 离线测试
 npm test                 # 全量 CJS + 子项目测试（scripts/run-tests.cjs）
 npm run test:unit        # 仅无浏览器单元测试
 npm run test:browser     # 仅 Edge/Patchright 浏览器测试
@@ -50,6 +56,7 @@ npm run test:wechat      # wechat-article Python 测试
 
 | 目录 | 说明 |
 | --- | --- |
+| `dsh-plugin/` | DeepSeek Harness 原生插件适配壳（`index.mjs`、`client.js`、`cordis.patch.yml`、6 工具、`/api/xhy-admin` + SSE、独立预览服务） |
 | `plugins/` | 10 个聚合后的标准业务域插件（每域含 `cli.cjs`、`profile*.example.json`、`README.md`、`module/`） |
 | `framework/` | `@xhy/framework` 插件宿主（Cordis 平台组合、NDJSON 总线、Win32 Job Object 守护进程、DAG 工作流） |
 | `packages/` | 共享 CJS 核心层（`core/domain-cli.cjs`、`core/write-guard.cjs`、`core/values.cjs`、`core/transport/`）与领域库 |

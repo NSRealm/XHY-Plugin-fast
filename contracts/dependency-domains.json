@@ -571,6 +571,24 @@
       "tests": [
         "node plugins/site/module/selftest.mjs"
       ]
+    },
+    {
+      "id": "dsh-plugin",
+      "prefixes": [
+        "dsh-plugin/"
+      ],
+      "dependsOn": [
+        "framework",
+        "core"
+      ],
+      "workflows": [
+        "dsh.tools",
+        "dsh.task-console",
+        "dsh.bundle"
+      ],
+      "tests": [
+        "npm run test:dsh-plugin"
+      ]
     }
   ],
   "exclusions": [

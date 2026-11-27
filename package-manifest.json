@@ -35,8 +35,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 4564,
-      "sha256": "e0599cde941d5b733680aa489ff57dd5809395223aa0d430b6422c8eb885d2fa"
+      "bytes": 5618,
+      "sha256": "537061b4a67ff49c84b5d03f68c900b5424a99b94307bba619dbc868d572262c"
     },
     {
       "path": "SKILL.md",
@@ -470,13 +470,13 @@
     },
     {
       "path": "contracts/dependency-domains.json",
-      "bytes": 14743,
-      "sha256": "cdfd088333e4e57e07fca548e81d1d6a1eee90a19d7fd6ce6e5b1a3d93de21b3"
+      "bytes": 15058,
+      "sha256": "3b1eaed53b9f477ffe1a9f75e084e98dbabe7e9d7356cab2163e8f6368bac9bf"
     },
     {
       "path": "contracts/dependency-inventory.json",
-      "bytes": 376839,
-      "sha256": "f42af31ccceae422fa563964f48a49edcd9a0241cbd35fa2af35e147e81dd442"
+      "bytes": 378738,
+      "sha256": "e56a187bdd99e93f31f33ac5f288fe37f293a5c2b6480c1a61b78a29aeac216a"
     },
     {
       "path": "contracts/endpoints/admin.activity.agendas.list.v1.json",
@@ -3190,8 +3190,8 @@
     },
     {
       "path": "docs/实现进度.md",
-      "bytes": 84334,
-      "sha256": "2f3db29ac00369b5d2648c8fc26f5f2066520538530bca6869715b8871954c21"
+      "bytes": 85835,
+      "sha256": "4cb1acb5dbf605f6cf74f827c66e7a80dd8a3157695ab64e755e91cc6f6391eb"
     },
     {
       "path": "docs/工具审查修复与真实验证.md",
@@ -5190,8 +5190,8 @@
     },
     {
       "path": "package.json",
-      "bytes": 3471,
-      "sha256": "6758e405882a13d9fa16de77d503e9b4d9f03e8bdb2a3345b97637ed552f47e1"
+      "bytes": 4027,
+      "sha256": "d14a5f4cfcc3f5141e070d65bdc1957eca65fdb85560367fff2d55f466dd8439"
     },
     {
       "path": "packages/core/cli-result.cjs",
@@ -9550,8 +9550,8 @@
     },
     {
       "path": "test-fixtures/site/motion-example.html",
-      "bytes": 1234,
-      "sha256": "c28da3d0196285783ef70cecd4700f063a23e6b6af53d7f619e94731ddd2140a"
+      "bytes": 1247,
+      "sha256": "0a88ab302f5cd0176863a99c67721786132c3b35d0732da2c55cd1923df723c6"
     },
     {
       "path": "test-fixtures/site/public-settings.json",
@@ -9560,13 +9560,13 @@
     },
     {
       "path": "test-fixtures/ssl-test-only.key",
-      "bytes": 1704,
-      "sha256": "fd3b2765455523609813df0ec877fd82c4603a6b252616ce03409421049904fc"
+      "bytes": 1732,
+      "sha256": "60f7b77208cf2cfb203b8566fa31f949b5b83d99e85af5903d1128cac538b521"
     },
     {
       "path": "test-fixtures/ssl-test-only.pem",
-      "bytes": 1192,
-      "sha256": "db5b1ff6c1122bf6d7ebd319dac14b9a20aedaee42c09aa357017462c071dead"
+      "bytes": 1212,
+      "sha256": "a108bee0e8818fd56ddb3c668473cce9812fd06b9f940bd391572e397dea0373"
     },
     {
       "path": "tests/activity-batch-checkin.test.cjs",
