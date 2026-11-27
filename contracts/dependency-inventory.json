@@ -589,7 +589,8 @@
     ],
     "dynamicRequests": "Generic request parameters and external consumers are runtime inputs, not statically registered endpoint contracts. Domain-level impact is conservative.",
     "pathExclusions": [
-      "framework/dist"
+      "framework/dist",
+      "COPY-MANIFEST.md"
     ]
   },
   "files": {
@@ -1010,7 +1011,7 @@
       "domain": "core"
     },
     "contracts/dependency-domains.json": {
-      "sha256": "d3fc517cdce9e9ed62c816556b3f3e621996508601a02d0472eccc02bc162d44",
+      "sha256": "cdfd088333e4e57e07fca548e81d1d6a1eee90a19d7fd6ce6e5b1a3d93de21b3",
       "domain": "core"
     },
     "contracts/endpoints/admin.activity.agendas.list.v1.json": {
@@ -2581,10 +2582,6 @@
       "sha256": "0091d34897c650b4c294622b80a25fb8952a3c184b128fd68d1712f2aab29753",
       "domain": "core"
     },
-    "COPY-MANIFEST.md": {
-      "sha256": "96d17c6105b0e0d42d232e9b7ce90f106a6896946baa4cfbe1e4b15a0aeb25f3",
-      "domain": "legacy-cli"
-    },
     "create-member.cjs": {
       "sha256": "4f9187762009d8b0ffad3f4a5c566933db4f12a95b29a720b592b98e8881d438",
       "domain": "legacy-cli"
@@ -3130,11 +3127,11 @@
       "domain": "verification"
     },
     "docs/发票订单只读-实测.md": {
-      "sha256": "7a1537a1fa26ee2a9679f8f89dba46631ecbca2c3d3e393dc06ec9e46c5813ae",
+      "sha256": "82b0f668c077ffc872c0baf9ae5b7a53e507a223146ecf75b96e071dfcbfe3ad",
       "domain": "verification"
     },
     "docs/发票详情只读-实测.md": {
-      "sha256": "63abddcbea1ef7b8ae4b52877922d3a340135dae139b9c6eee762dd69f52303e",
+      "sha256": "4ce96321d5d36b63c72fb85d51e36d6954f47cdaa430b4b8f0f2d81f1f2a1b40",
       "domain": "verification"
     },
     "docs/方案B域插件化与P0-P4整改验收.md": {
@@ -3142,7 +3139,7 @@
       "domain": "verification"
     },
     "docs/个人会员默认证书模板-实测.md": {
-      "sha256": "8eff614080c2de2bcadf85e169ea77be7fb55327151549fd5dd52661e9d4c291",
+      "sha256": "bc531ecaaa9bfab907599687fb9066f12af144e92a79c518e01409e1b09a5dad",
       "domain": "verification"
     },
     "docs/工具审查修复与真实验证.md": {
@@ -3150,99 +3147,99 @@
       "domain": "verification"
     },
     "docs/官网导航栏更新-实测.md": {
-      "sha256": "eb3a99ab5860a5432e4cdf73ba369653113aec0ac2e295bd62ba70c09ea633d6",
+      "sha256": "2c9c5be5b4c55ed01fa5e6b7ca7ab80b44b3c3ca22c384b695ed0ab8b1a64030",
       "domain": "verification"
     },
     "docs/官网功能模块编辑-实测.md": {
-      "sha256": "3afbca0378048f6220e7caad1c4f7c3b1321d92d03e89917a43d72f321c139c9",
+      "sha256": "9dccecd3b7234d0d6ffe81045482b97e6a8ada1394ac5358367ac7b6d1e3dbef",
       "domain": "verification"
     },
     "docs/官网功能模块删除-实测.md": {
-      "sha256": "5e6578e4f71a6587712df18d438a18a7021bbb3cf6702d2d438be8d7b025e260",
+      "sha256": "f7a72e0db3ea0fe3f93c28b74619183267a5d8dabd364438e9efb187040c8376",
       "domain": "verification"
     },
     "docs/官网功能模块上线状态-实测.md": {
-      "sha256": "693cd2a5b91c196e25c9e43c53034fa345223125a166738c3da24ba5f4fe556d",
+      "sha256": "6097760211ca3223d3faffccd34ca5757e61e526268e8759302a9d5c0e6e2e73",
       "domain": "verification"
     },
     "docs/官网功能模块设置扩展-实测.md": {
-      "sha256": "d8cb2e21aee37d61e4679d0a90c521eb85aadb3f2ef2e29ae33bbf2e6f4b149b",
+      "sha256": "be76f5c7d1c675f13722b2758d20df6a9a67984561674c12cee28a870ab7d977",
       "domain": "verification"
     },
     "docs/官网功能模块新增-实测.md": {
-      "sha256": "2e9a37332e136132f5ce928da0fe93aa0b47e84661e227e0f4233fafcaca1b77",
+      "sha256": "c1284587c336f0f32fa819734f81ee0f4b93ac7fd7dc8777761b64a977cc0c34",
       "domain": "verification"
     },
     "docs/官网全局配置只读-实测.md": {
-      "sha256": "032effc2860ef7fb73ef06e56e7d3fc23a271c8e6f290beff6d2304a2456392f",
+      "sha256": "67e01a909eaffe68b97d5f1739aa4b77daaa1c9d1cd39190078b3afebbf759ce",
       "domain": "verification"
     },
     "docs/官网全局主题色更新-实测.md": {
-      "sha256": "900def66ae40a7a5ce136182b2daee7cc7106c1c7af9425118efc861c108f905",
+      "sha256": "a85ecc1e917b719a23caedaa81d1143be27103c16b8b1b7f1c73c17096f1333e",
       "domain": "verification"
     },
     "docs/官网页头背景色-实测.md": {
-      "sha256": "10f6f3d356e456434332d15ed8615e06c0d55ab6c14128a31fd6aa9d594b1cd6",
+      "sha256": "5b52ec109c0c2621a4eaad40ccebd331329ec80622262ecd7d8e2261cb1883ba",
       "domain": "verification"
     },
     "docs/官网页头导航样式-实测.md": {
-      "sha256": "f35689db8190e45047c38214ebe3c5c98023c31a9e7fd76edd9718a8ec6a1be1",
+      "sha256": "ffc1d8f0dc9de02e44c01b7027c9bee2675d8c9145b9b99263d16b2d69726f64",
       "domain": "verification"
     },
     "docs/官网页头搜索开关-实测.md": {
-      "sha256": "e0f84417eca9e9d147ae2ed13aac8dfa8aaef66ce324ecdcb7821703b996960d",
+      "sha256": "c9669e61978f3e0a2998a69e3437704b7aca7330b3142a4d650a84d44647a25b",
       "domain": "verification"
     },
     "docs/官网页头显示开关-实测.md": {
-      "sha256": "254340d4ff3f7c9ac9a246d9fe349815fb65ab85df6f738f423c4d1b2bb28b5c",
+      "sha256": "996348c600bdba64682708c7d0f625093a9a582a04e687b510f2eab3cac7c898",
       "domain": "verification"
     },
     "docs/官网页头字体色高度-实测.md": {
-      "sha256": "8813d21952151dff462756192f76e95e22c6e44e744912350b97017495e72281",
+      "sha256": "28a67c9cec24f10ab6f29a56fc6bfb5557c4e5100cf486380ba05523960862b2",
       "domain": "verification"
     },
     "docs/官网页头Logo-实测.md": {
-      "sha256": "a28f3d3df0018ba95a7b648719f58d54302dfcf431b4f72798cb39b6c0a6a9e1",
+      "sha256": "829bfe355cd79f1639c3e566c4c6804eea058ed52411272ba477c0640e78658c",
       "domain": "verification"
     },
     "docs/官网页尾版权更新-实测.md": {
-      "sha256": "fbe9b564c354a5941dff536493131ffa74eba35e3c3b99ea88ca4b416dad2e82",
+      "sha256": "03fbf47fa3d9a6549767f75b1bfd22b66e2cbb1d3917e54681bc7fc708cce1fb",
       "domain": "verification"
     },
     "docs/官网页尾备案号-实测.md": {
-      "sha256": "bc0c8f6f29ec7180ef402be8a2b43c9f2b0d7b280c80f643d689f692f5b94b83",
+      "sha256": "9d1efc442a9b45b9e4af40b6204144c5f078e022ef1225ddda5710eea08b7e01",
       "domain": "verification"
     },
     "docs/官网页尾背景色-实测.md": {
-      "sha256": "2b0cc72447f064fde29994ed4d2aa35f84f6bc2bfacbdd67cda2457c84210a66",
+      "sha256": "e8ff290f1d8724c0a3129507ff6c83a04498cf4d9c0f1aaff07ae0f904c24b4f",
       "domain": "verification"
     },
     "docs/官网页尾二维码标题-实测.md": {
-      "sha256": "7bb787ecbbfb642c06da5d8f703620f641b906a14c05ab7b82f9b00ae0f364cc",
+      "sha256": "858545ec9d1b10fa1a63c0a511090870e87e33f4d70a99c2b7487db65c24c66b",
       "domain": "verification"
     },
     "docs/官网页尾二维码图片-实测.md": {
-      "sha256": "01c168858e53764e8ffe58ff8bd72e3766717c51d12dbe2ac21e1ba710362064",
+      "sha256": "1228450b6b829e86950e615419e02b2a0a55f585ec885758f66ec40dc4af7ee8",
       "domain": "verification"
     },
     "docs/官网页尾联系方式开关-实测.md": {
-      "sha256": "0ad372c28826873dc97829e21e960cea9fc10f471a1f26fc11ae82ca5bcc577f",
+      "sha256": "84bf97ae25e84d4533eea514799ef6823b4db569dd3af7635df52ac408935cea",
       "domain": "verification"
     },
     "docs/官网页尾联系方式内容-实测.md": {
-      "sha256": "10c4ba211544c97b4aa10a263b12e167ea31827d5b72c5c426b050a7967592cb",
+      "sha256": "1746c62b9883ff8857292d5754dfccac08bb4dc05fbac60b0e01707c4b37b2fe",
       "domain": "verification"
     },
     "docs/官网页尾配置只读-实测.md": {
-      "sha256": "ad0e5eab9777218e6b4e2dace8a263e50adaf0634f541c4b181b9b6648945cc7",
+      "sha256": "11465c8acaeadee36ccb36cc816cd1d71ec033eac9a817354c7f03497142abaa",
       "domain": "verification"
     },
     "docs/会费发票订单导出-实测.md": {
-      "sha256": "051136ba8d3051479e74f1ad9deb67041eb8648cc00b904957ca3305d19779b7",
+      "sha256": "2121e76622325635509f60cae06372045733cbfebb0d70067d2711b5b67b2f7e",
       "domain": "verification"
     },
     "docs/会费缴纳记录导入使用说明.md": {
-      "sha256": "7371b17a15d86b7c4e31a6ca8416ebb8044751d42f4138f40a0df7d4a9a968b0",
+      "sha256": "b5f20593b4792e66afb8d0fcad94da1349bbd01af616730be7a4b58405de7c70",
       "domain": "verification"
     },
     "docs/会员跟进新建与删除-实测.md": {
@@ -3250,23 +3247,23 @@
       "domain": "verification"
     },
     "docs/会员批量到期时间-实测.md": {
-      "sha256": "77218ece41f0df54b0d9d6af0117b4ae017cbfce27f450d8db62471fe4d757d6",
+      "sha256": "dde679e7461d0b6ae95a9e1af770541523d6b7a936970247e1f7ab4dd5a79bf8",
       "domain": "verification"
     },
     "docs/会员批量分配管理员-实测.md": {
-      "sha256": "c3d0776465a90de0ea2cb10598c3563f5e33f17364c8bef4d32d99da00bdbc0a",
+      "sha256": "a18319d7aab40f9e1de5f3b873dc76bbb29ff127206bfd2ac1c31a6015073b10",
       "domain": "verification"
     },
     "docs/会员批量生成编号-实测.md": {
-      "sha256": "25757f876b57cb2b824092b0d990276976709b23ba8827040abe080048c48f62",
+      "sha256": "bae9fc0ef12218c9e140e9e68a90b243c1e22c3d586a4d08682f0d5092aaa28d",
       "domain": "verification"
     },
     "docs/会员批量退会-实测.md": {
-      "sha256": "76fb84590424fb663f75baa7d7192d78d7fedd88b9baace102aa0c047743a4ca",
+      "sha256": "f040189ed550060252042b47e6e5ed2ae8d214420825df9e4f55c0491b9bc1c6",
       "domain": "verification"
     },
     "docs/会员批量已缴费至-实测.md": {
-      "sha256": "d8222f8f9aaf9c2ec7b4f6a9b91f6a6a49281eaf5d5c03bdc4e6f4f435ad0196",
+      "sha256": "4e680c6e9d4a1aae06222e74d048a60a6b0671fd1eab5f52f216fa571bde285a",
       "domain": "verification"
     },
     "docs/会员Excel导入使用说明.md": {
@@ -3298,7 +3295,7 @@
       "domain": "verification"
     },
     "docs/活动报名名单导出-实测.md": {
-      "sha256": "b5c4e267080e529dfa49adba819fc259151fed5cf6b756d9c49135af870ddcd9",
+      "sha256": "217e3c74675f48af8532a1223af60702b6a57684ed186ef7fce1fc58a04a9523",
       "domain": "verification"
     },
     "docs/活动报名批量备注-实测.md": {
@@ -3330,11 +3327,11 @@
       "domain": "verification"
     },
     "docs/活动编辑-实测.md": {
-      "sha256": "b3b0151331eea871d10abdb74eb4db72fe9265b363d0fb210ae07230e04a9491",
+      "sha256": "b730de7e8cd62c610c5db0acad38b3e8b7dae47f122abaa14112e18e4dc0a5b7",
       "domain": "verification"
     },
     "docs/活动参会者只读-实测.md": {
-      "sha256": "e0e8d87149351115a88a4a8538d0b1fdb10e784dc4f72448e301ce94c21b4fa9",
+      "sha256": "d2a7a9ec4514cfff005172e7dbb05396f757f09afa70cbd50b2e42d8012c11cf",
       "domain": "verification"
     },
     "docs/活动参会专家查询-实测.md": {
@@ -3346,7 +3343,7 @@
       "domain": "verification"
     },
     "docs/活动创建-实测.md": {
-      "sha256": "7ca5f3cae3a58e3002f380dbedcfcb044e682e3aeb112af16ccc68507bde1542",
+      "sha256": "e66aa6fe14e194291bf0d945913f0e5b6adf6bab0e1920e3548ff0c108aee8b5",
       "domain": "verification"
     },
     "docs/活动打印配置-实测.md": {
@@ -3354,7 +3351,7 @@
       "domain": "verification"
     },
     "docs/活动列表只读-验证边界.md": {
-      "sha256": "fad38988316e786dd59556a4877ee53d41e626649929c1520c06eb0e37d04102",
+      "sha256": "d7491f9eff3c95fa3cb1bb67631e023d4723e28c4a64be6f8e81c6c8a78bc267",
       "domain": "verification"
     },
     "docs/活动流程单查询-实测.md": {
@@ -3362,11 +3359,11 @@
       "domain": "verification"
     },
     "docs/活动签到写-实测.md": {
-      "sha256": "634b718b0f9971e20281cbd0fd08d9111bd65f09f0cf09cd4b5bdb345a40a407",
+      "sha256": "2bbd6b5d812ca4e02984693a814ae3b3dd3f79a2fe6793be261cd48e642f9f99",
       "domain": "verification"
     },
     "docs/活动删除-实测.md": {
-      "sha256": "48a29a2c5768f9d839aa79051e3ea0bc120509913f7ea43f1e900b631281a91d",
+      "sha256": "8156f8804d22ad4f6c94ca88c9cc46f979b0f4362bacc3c40a9ac2819caeefba",
       "domain": "verification"
     },
     "docs/活动通行证设置-实测.md": {
@@ -3378,11 +3375,11 @@
       "domain": "verification"
     },
     "docs/活动统计只读-实测.md": {
-      "sha256": "8fbc1a7a7214a4473770037afd2032fcf07deee7352b0da480db936c1b7ddacb",
+      "sha256": "429724be8880d8da420d2572007e8dc1c374536549f610e47f676a8aae11cd2d",
       "domain": "verification"
     },
     "docs/活动详情只读-实测.md": {
-      "sha256": "bcd8cd678ed17905c65873d4603da2ff491ef1fbc4890c9bf495bc8ab2d2ecca",
+      "sha256": "1e913e27f6717555f8e7e735ea520176e886cbc8031185d3bdec9574248f4f6c",
       "domain": "verification"
     },
     "docs/活动胸卡打印配置-实测.md": {
@@ -3462,7 +3459,7 @@
       "domain": "verification"
     },
     "docs/任职离任-实测.md": {
-      "sha256": "ecb2b9892c9e97456b557cf551525097315fe042b0731e680bfe4dd1313d7b7c",
+      "sha256": "316fc018982d14094810eda697a47faedffd7b2051bc2b9a91ffbf160797aa10",
       "domain": "verification"
     },
     "docs/入会申请审核-验证.md": {
@@ -3490,71 +3487,71 @@
       "domain": "verification"
     },
     "docs/文章栏目编辑-实测.md": {
-      "sha256": "382d936b28235e39bfa7fe27fee7be07ba3c6e6530b6632fc1e5cbcd202fcea3",
+      "sha256": "870b59c61f0c5dcc558289a6c452676194ff43cd67afaf7dde99306e5d31842f",
       "domain": "verification"
     },
     "docs/文章栏目排序-实测.md": {
-      "sha256": "2f63fe8bd18599c442a51b1a5c3f9fe9090fb1eb6837ca499e756b35a462d964",
+      "sha256": "8a6704d43a0f7c26bb216d897b0d3cfd0b06e95d0eb672051f114778e0ea79a2",
       "domain": "verification"
     },
     "docs/文章栏目删除-实测.md": {
-      "sha256": "a4af09f6e1de5c8120658882557cecc290ec29b337f23ab9e7836c68255e9071",
+      "sha256": "21bd17504db56bc336eac136845d2d88048bb4cc71fd932516d1bd513db3dc96",
       "domain": "verification"
     },
     "docs/文章栏目上线下线-实测.md": {
-      "sha256": "e815a16c7ea88ae1da9adc8983504c41dfed1945d129455bcb76f1477276d97f",
+      "sha256": "40608d014228843c448592063f8de54a7b5992cd885bf59fa1848236b6a19367",
       "domain": "verification"
     },
     "docs/文章栏目设置-实测.md": {
-      "sha256": "8cf5159cd36cbcd0e8eb8a5c816e0e292474af6a4025e4bc80d09bb3357560f3",
+      "sha256": "1b9c22dad96583b89f8f16e0ed0be3e65de1c59246950ad89014d34ed66f0ba4",
       "domain": "verification"
     },
     "docs/文章栏目新增-实测.md": {
-      "sha256": "93468ffd584d79c6b9cfa90c40c36ac1e7f5f4b4c23ab883c5a4bb03f2b5ce21",
+      "sha256": "26fcd566d514d03d2cca7f54d148cf681073d85f5d3741349ed82740d5f9bc9a",
       "domain": "verification"
     },
     "docs/问卷编辑-实测.md": {
-      "sha256": "7465a086baaad0858e76834261c83d5b2955cddde855eec3056998b8972a4ad1",
+      "sha256": "f8efaac554a8f1cc6c20b966b404e2e01ae0f69881cf35a8ed6bd9ce15c1a1b2",
       "domain": "verification"
     },
     "docs/问卷答卷导出-实测.md": {
-      "sha256": "194fc6b5933b3f98c7b0cdfd4cc0fc39586a77b3b3fd181183904590967b59ca",
+      "sha256": "e7b7e7b4e4e6eca08980b61f75780617a39f3d69e65794fd2856012e5a191393",
       "domain": "verification"
     },
     "docs/问卷发布状态写-实测.md": {
-      "sha256": "f8bc2033ef46c0a79e26bc1bf7a505f1815e66d4a2bc6851e8417931336ee8dc",
+      "sha256": "cfc0683b8d2a658cbb067c75c322d987d22e82c729d655862348be8e052e0606",
       "domain": "verification"
     },
     "docs/问卷复制-实测.md": {
-      "sha256": "33e4731faa5fd88b6efcc8e21b1e76eb81e1813079de8cc7c7ae1c72ee1448fa",
+      "sha256": "ccd798d54786eb736ffafbcf7264ba34f8c5ef9cbcb5bff7c853c49993f063b9",
       "domain": "verification"
     },
     "docs/问卷列表只读-实测.md": {
-      "sha256": "ddcd040023094fd4c670ba7b3657e9c82eab8a992c528a72f5ad381b3e7a134e",
+      "sha256": "399c2e254cf9b62f8eb8b7efdfc7c900fa978a3f68ff9bc698b1f5c770a137b6",
       "domain": "verification"
     },
     "docs/问卷删除-实测.md": {
-      "sha256": "6d362935af68c2622b0170faa767de3331e60ed2de750cd30e6a71d46ec160a1",
+      "sha256": "f5fad3ee42c83385143f350a97b572933b57681882a928876db8803e688a3ec4",
       "domain": "verification"
     },
     "docs/问卷题目必填-实测.md": {
-      "sha256": "771a1a1f3b14484b39a761768bd7bc7ed4080bde0447389c0eff15639951a0bc",
+      "sha256": "2f5f50c06efbe0b99fdc281bca2b5da1e5d4cb60a69572558789eb4ef7c502dc",
       "domain": "verification"
     },
     "docs/问卷题目排序-实测.md": {
-      "sha256": "861ec5664c20c2120cdcf9fcb90fc600ea7495af5e639877741e43913487e002",
+      "sha256": "30d7ede4a1d249cf8908c3a1231e17baad95503ba246dda3ab54398e028de483",
       "domain": "verification"
     },
     "docs/问卷题目只读-实测.md": {
-      "sha256": "a2fd9b71c14d32052b03cfc3a29f096454d637858c520a09634a380ffa63d112",
+      "sha256": "b9d25f3727c5b2abe32a0bca7c0466261627501a7b3f4b4f20089e1c1fe10c71",
       "domain": "verification"
     },
     "docs/问卷详情只读-实测.md": {
-      "sha256": "1c14dc636ec65b0eda4da4987c4807e6fdfd0d32977e465c20f346a1084f4fac",
+      "sha256": "fcd144e9e9814502bb6590b235a1d37c8677b5e375ae60a1d963ff2253647ac4",
       "domain": "verification"
     },
     "docs/问卷新增草稿-实测.md": {
-      "sha256": "db550ea268ebb05452195ea0e8e44247196206d0cfde2309c2e3d47f881e6e4a",
+      "sha256": "0b672033fc54e7107e7fb60c29eaed3762380f38ab8391cc96d0fa51c264a52e",
       "domain": "verification"
     },
     "docs/相册任务与恢复使用说明.md": {
@@ -3570,7 +3567,7 @@
       "domain": "verification"
     },
     "docs/协会官网工具使用说明.md": {
-      "sha256": "63a41f1dee1625d8c50d39310788a506003754fb0edfef3e564f9eb2f65a517d",
+      "sha256": "97e00ea25bf634a4d449a752cbfc541af3bdd1a3763329a6e94bb5cb31e5f66e",
       "domain": "verification"
     },
     "docs/协会官网工具首期实现与验证.md": {
@@ -3614,11 +3611,11 @@
       "domain": "verification"
     },
     "docs/协会官网智能搭建设计.md": {
-      "sha256": "a024d919e557b3cbebecb2ea9aefdb5dc593a03dcfddfc78a0dcc20da9c91fa8",
+      "sha256": "e60ee13778273cdb25c038fa35c0695ff1e5722f6ec3e30e76d58d4bc9b213d2",
       "domain": "verification"
     },
     "docs/协会官网智能搭建实施计划.md": {
-      "sha256": "5752523871333a4c79d831f5cee3e4d7a5258af12c5e704dc514ae227c9d5e2d",
+      "sha256": "e1c6b5485ab4e11326b24e0d147fe61a629f12166306c5f6b75ab9a73eb141d7",
       "domain": "verification"
     },
     "docs/协会官网资源上传与验证.md": {
@@ -3702,47 +3699,47 @@
       "domain": "verification"
     },
     "docs/证书模板编辑-实测.md": {
-      "sha256": "b20f1f944bc7e3a42aa079444701be4aaf6e5277a7198c0420621f298b6046ee",
+      "sha256": "ddd6f7a97b79d4fea8de24104f934c43943a2e122b31759486b73dda1d532c86",
       "domain": "verification"
     },
     "docs/证书模板创建-实测.md": {
-      "sha256": "2734d338bcdeb3bb36103be8e9edae243b238b0db90e0df141d7220c470466d5",
+      "sha256": "1d06298cd9252d58624d4c8978f0b3ae980ef3adab0a45823932ba84bce3099c",
       "domain": "verification"
     },
     "docs/证书模板删除-实测.md": {
-      "sha256": "46a7e8fbee4fdde7296943d1f8fe3d85a8fe47f5c8a536b9df1283e1a2195f10",
+      "sha256": "db6e51e8992e4b63816e372bb64e74ff4d5a843128731b50321abc32199c062f",
       "domain": "verification"
     },
     "docs/证书模板页面改名-实测.md": {
-      "sha256": "1066e2deee5930582d09cde5369633e54fd0b68677095e4e99b39da63aea0bbc",
+      "sha256": "18e18a05b51f0690050a06f893a17d7eaf728d805d351d2d246b624909431b30",
       "domain": "verification"
     },
     "docs/证书模板页面删除-实测.md": {
-      "sha256": "b2ebb94436f20039a631f1789056a1bdb7af8c6406df07dca407d7cca295968f",
+      "sha256": "2f1f63143540df2988b21c617c491b08b6f7b70811275c623503caebac6cb440",
       "domain": "verification"
     },
     "docs/证书模板页面新增-实测.md": {
-      "sha256": "883ea4ce49b1083b129cd42e3f80e77bd1c1a4c91440356b9e13002f7646007a",
+      "sha256": "43d98f852c10167e409f86f17902170a6cc266da1d9967b7ffad78f4f836f136",
       "domain": "verification"
     },
     "docs/证书模板字段必填-实测.md": {
-      "sha256": "0bb514c633c21184dfb505f28a71aba0598ba8ea14267185d29c16d65d60aad0",
+      "sha256": "d6efef343d5201e8a25b96f3332b34a6223ec556216cf8bbeeafc37f81ea6b8d",
       "domain": "verification"
     },
     "docs/证书模板字段编辑-实测.md": {
-      "sha256": "301a9b910761ed6c8247cfb30a521ae7d0524ebf6ff6e3587ddb7347c1ed235f",
+      "sha256": "31d880b5873037789d742d05c02900c9e58403468b4a52d93abda82449dd8abd",
       "domain": "verification"
     },
     "docs/证书模板字段删除-实测.md": {
-      "sha256": "cefb1081127392b87c408fecc878e170e24ef31f6d65fd0cf9a33d48d21013a8",
+      "sha256": "d243f683564c1ee8b5507a5a220580341802d16e860465dc27f0be8372e12a96",
       "domain": "verification"
     },
     "docs/证书模板字段新增-实测.md": {
-      "sha256": "c0fe18734180c1f567cc1b7703a2fc70ccf7fa18cd68f3cd38ea2677b35deefd",
+      "sha256": "701a8a5fcab5c7138de4636f38ec0ddab5273b391ff41170738e25cd25fee2ac",
       "domain": "verification"
     },
     "docs/证书模板字段只读-实测.md": {
-      "sha256": "2678c353e5446f74c3b919f121d722967309a9fbf147418a3986e7957e51c6bc",
+      "sha256": "554b539122acef51520427c4b49c3d61c7d779612e11d78562868a8c89192ebd",
       "domain": "verification"
     },
     "docs/证书批量删除-实测.md": {
@@ -3750,7 +3747,7 @@
       "domain": "verification"
     },
     "docs/证书批量上线-实测.md": {
-      "sha256": "b527b946b02ba74805c3b5613e438357787ed6d3bc102f0e7b8e5ccc360c210c",
+      "sha256": "39128d64c41b84e26923072a265d0300fab9706cf74fe6463ebb62aef60b12b9",
       "domain": "verification"
     },
     "docs/CLI兼容基线.md": {
@@ -3810,7 +3807,7 @@
       "domain": "legacy-cli"
     },
     "fee-import-cli.cjs": {
-      "sha256": "f37b8f52ce63c1d4dd33f6c639fa5684342da935def4d93b66c80c3cdd730a54",
+      "sha256": "99aeeea29476bca8134f2d5dba7d9b9efb3ee23cc1db0d8672f3b279c5553cea",
       "domain": "legacy-cli"
     },
     "field-api.cjs": {
@@ -4650,7 +4647,7 @@
       "domain": "legacy-cli"
     },
     "member-offer-depart-cli.cjs": {
-      "sha256": "7aaedce3eb4c99bf3893d655e2ce241cee9bf2e8700e509622e7b4f069cc241d",
+      "sha256": "3a5c632cb275d9ee70a5ed7b968d9cb3d9bf7f4b2e59849ab0d0e34eac42342a",
       "domain": "legacy-cli"
     },
     "member-offer-detail-cli.cjs": {
@@ -7866,7 +7863,7 @@
       "domain": "legacy-cli"
     },
     "questionnaire-field-required-cli.cjs": {
-      "sha256": "19b7255d4f2eab396f020fe26753c20526aa920e1b2ce37deb96106d9867a276",
+      "sha256": "1d111029e7341b304737fd159ed92fac678c1f8518a260886dbd73bc0f87388f",
       "domain": "legacy-cli"
     },
     "questionnaire-field-sort-cli.cjs": {
@@ -7966,7 +7963,7 @@
       "domain": "distribution"
     },
     "scripts/member_fee_import_xlsx.py": {
-      "sha256": "5c8de4413a6e5063ebc0475795edd6d44633f83f2687ce2e91cce041992fe479",
+      "sha256": "1a26c22455f5e4f355635406403383cb7de31f6254b6445e1fbc2bfc5a914619",
       "domain": "distribution"
     },
     "scripts/member_import_xlsx.py": {
@@ -8158,7 +8155,7 @@
       "domain": "skills"
     },
     "skills/association-article/SKILL.md": {
-      "sha256": "ed00f3ac892e720aa9bd9ae7a4e5b24a4cac657a352fc5675474779229d26c11",
+      "sha256": "02d6fad61333f9f7e8370f319c3585e91ffaba61d78ad94c255a02de6d9b129c",
       "domain": "skills"
     },
     "skills/association-homepage/references/api.md": {
@@ -8166,11 +8163,11 @@
       "domain": "skills"
     },
     "skills/association-homepage/references/cases.md": {
-      "sha256": "152bd63f07a403328223e5daf03f8e84de9c1390638d382d6e5517653842e465",
+      "sha256": "a5f4f2195abf7e731b962b23528237971518f8d41dd481cb86622e063035d5f0",
       "domain": "skills"
     },
     "skills/association-homepage/references/staged-build.md": {
-      "sha256": "f65f3d6920c79b52f4e6717f3f3255845ca85a62465d26a7168e9391b7e4940a",
+      "sha256": "7e31111330fb71e6a87d573a56cbbcfc77215a73b7bf4d186e1dd5d73ebfe887",
       "domain": "skills"
     },
     "skills/association-homepage/references/workflow.md": {
@@ -8566,7 +8563,7 @@
       "domain": "verification"
     },
     "tests/member-fee-import.test.cjs": {
-      "sha256": "431a348b913c1a00028cc8f51f0c48784e50de1905a15ba58eb3edce9f7933dc",
+      "sha256": "226262fb4c51cc11f1d1abc05ee7743344d76d7ad360e9441c65f32026f4ff1d",
       "domain": "verification"
     },
     "tests/member-fields.test.cjs": {

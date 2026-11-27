@@ -32,3 +32,4 @@ wechat_publish_records*.txt
 # Plugin framework build and Cordis resolver cache.
 framework/dist/
 **/.cordis/
+COPY-MANIFEST.md

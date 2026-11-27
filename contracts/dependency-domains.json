@@ -587,6 +587,7 @@
   ],
   "dynamicRequests": "Generic request parameters and external consumers are runtime inputs, not statically registered endpoint contracts. Domain-level impact is conservative.",
   "pathExclusions": [
-    "framework/dist"
+    "framework/dist",
+    "COPY-MANIFEST.md"
   ]
 }
