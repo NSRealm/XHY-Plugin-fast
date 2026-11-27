@@ -1,0 +1,191 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import net from 'node:net';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { digest, type Json } from '../protocol/json.js';
+import { fail, publicError } from '../protocol/errors.js';
+import { ModuleStore } from '../registry/store.js';
+import { effectiveLimits, inspect, validateOperation } from '../registry/index.js';
+import { assertOperationAllowed, readProfile } from '../composition/profile.js';
+import { readJson } from '../registry/files.js';
+import { verifyRuntime } from '../registry/runtime.js';
+import { regularPath, durableWrite, waitForStore } from '../registry/storage.js';
+import { cleanEnvironment, nativeExecutable, processIdentity, secureDirectory } from '../windows-process/index.js';
+import type { TaskPlan } from './types.js';
+import { Journal, readJournal, projectJournal } from '../persistence/journal.js';
+import { acquireLease } from '../persistence/lease.js';
+import { effectReceipts, unresolvedEffects, hasPendingResource } from '../persistence/effects.js';
+import { verifyArtifacts } from '../persistence/artifacts.js';
+import { requireSimulationDriver, type Simulation } from '../runtime/simulation-contract.js';
+import { frameworkRoot, frameworkDigest } from '../runtime/framework.js';
+import { checkIdentity, executionServices, type ExecutionIdentity } from '../services/contracts.js';
+export { frameworkRoot, frameworkDigest } from '../runtime/framework.js';
+function storageFailureHint(directory: string) {
+  // Diagnostic-only: bounded, private, regular file. This can classify a failure, never authorize a release or success.
+  try {
+    const file = regularPath(path.join(directory, 'supervisor.log')), fd = fs.openSync(file, 'r');
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 4096) return false;
+      const bytes = Buffer.alloc(4097), size = fs.readSync(fd, bytes, 0, bytes.length, 0);
+      if (size > 4096) return false;
+      return bytes.subarray(0, size).toString('utf8').trim().split('\n').some(line => {
+        try { const value = JSON.parse(line); return value.taskSupervisor === 'failed' && value.error?.code === 'storageUnavailable'; } catch { return false; }
+      });
+    } finally { fs.closeSync(fd); }
+  } catch { return false; }
+}
+export function loadPlan(directory: string): TaskPlan {
+  const plan = readJson(path.join(regularPath(directory), 'plan.json')) as unknown as TaskPlan;
+  const { planDigest, ...body } = plan;
+  if (plan.schemaVersion !== 2 || plan.kind !== 'xhy-journal-task' || digest(body) !== planDigest) fail('versionMismatch', '需要当前日志协议的完整计划；旧任务使用原执行器');
+  return plan;
+}
+export interface SubmitOptions { store: string; profile?: string; module: string; operation: string; input: string; runDir: string; submissionId?: string; simulation?: string;
+  identity?: string; retainedIdentity?: ExecutionIdentity; retainedSimulation?: Simulation; retained?: NonNullable<TaskPlan['parentWorkflow']> }
+export async function submitTask(options: SubmitOptions) {
+  nativeExecutable();
+  const host = (readJson(path.join(frameworkRoot, 'upstream.lock.json')) as Record<string, Json>).toolchain as Record<string, string>;
+  verifyRuntime({ kind: 'node', executable: process.execPath, version: host.node!, sha256: host.executableSha256! });
+  const directory = regularPath(options.runDir), store = new ModuleStore(options.store);
+  if (fs.existsSync(directory) && !options.submissionId) fail('inputInvalid', '任务必须使用新目录，或用原 submissionId 查询同一提交');
+  if (!!options.profile === !!options.retained) fail('inputInvalid', '需要 Profile 或工作流精确引用，不能混用');
+  const profile = options.profile ? readProfile(options.profile) : undefined;
+  const inherited = options.retained ? await waitForStore(() => store.resolveReference(options.retained!.referenceOwner)) : undefined;
+  if (inherited && (inherited.reference.referenceDigest !== options.retained!.referenceDigest || inherited.reference.ownerId !== options.retained!.taskId)) fail('versionMismatch', '工作流引用归属不符');
+  const compiled = inherited?.reference.plan ?? store.explain(profile!.profile, profile!.bundles);
+  const selected = compiled.modules.find(m => m.id === options.module);
+  if (!selected) fail('inputInvalid', 'Profile 未选择指定模块');
+  const installation = inherited?.installations.find(m => m.id === selected.id && m.version === selected.version) ??
+    (!inherited ? store.list().find(m => m.id === selected.id && m.version === selected.version && m.status === 'available') : undefined);
+  if (!installation || !('runtime' in installation)) fail('dependencyUnavailable', '模块安装记录不可用');
+  const source = inspect(path.join(store.root, 'packages', installation.recordDigest, 'package'));
+  const operation = source.manifest.operations.find(o => o.id === options.operation);
+  if (!operation) fail('inputInvalid', '模块没有该操作');
+  assertOperationAllowed(selected.operationPolicy, operation);
+  const resolvedLimits = effectiveLimits(source.manifest, operation);
+  if (options.identity && (operation.executor ?? 'isolated').startsWith('legacy-')) fail('inputInvalid', operation.executor + ' 操作不接受 --identity；身份由原执行器按输入核对');
+  if ((options.simulation || options.retainedSimulation) && operation.executor === 'legacy-write-isolated') fail('inputInvalid', 'legacy-write-isolated 不接受合成写绑定');
+  if (options.retainedIdentity && !options.retained) fail('inputInvalid', '只有工作流子任务可以继承其冻结的合成身份');
+  if (options.identity && options.retainedIdentity) fail('inputInvalid', '合成身份不能重复指定');
+  const identity = options.identity ? checkIdentity(readJson(options.identity)) : options.retainedIdentity ? checkIdentity(options.retainedIdentity) : undefined;
+  const services = executionServices(source.manifest, operation, compiled.platformServices ?? {}, identity, compiled.services);
+  if (services.some(s => s.provider.frameworkDigest !== frameworkDigest())) fail('versionMismatch', '平台服务与框架版本不匹配');
+  if (options.retainedSimulation && !options.retained) fail('inputInvalid', '只有工作流子任务可以继承冻结的合成写入绑定');
+  if (options.simulation && options.retainedSimulation) fail('inputInvalid', '合成写入绑定不能重复指定');
+  if ((options.simulation || options.retainedSimulation) && (identity || services.length)) fail('inputInvalid', '合成写入演练与作用域读取服务不能混用');
+  const input = readJson(options.input); validateOperation(source, options.operation, 'input', input);
+  const simulation = options.simulation ? requireSimulationDriver('checkSimulation')(readJson(options.simulation) as unknown as Simulation)
+    : options.retainedSimulation ? requireSimulationDriver('checkSimulation')(structuredClone(options.retainedSimulation)) : undefined;
+  const taskId = randomUUID(), submissionId = options.submissionId ?? taskId;
+  if (!/^[a-zA-Z0-9._-]{1,128}$/.test(submissionId)) fail('inputInvalid', 'submissionId 必须为 1–128 位字母、数字、点、下划线或连字符');
+  const framework = frameworkDigest();
+  const requestDigest = digest({ directory, module: selected, installation: installation.recordDigest, operation: options.operation, input, framework,
+    simulation: simulation ?? null, profileDigest: compiled.digest, ...(identity ? { identity, services } : {}), ...(options.retained ? { parentWorkflow: options.retained } : {}) });
+  const submissions = regularPath(path.join(store.root, 'submissions')); fs.mkdirSync(submissions, { recursive: true });
+  const submissionKey = digest({ submissionId }), submissionFile = path.join(submissions, submissionKey + '.json');
+  const lease = acquireLease(path.join(submissions, '.lock-' + submissionKey));
+  try {
+    if (fs.existsSync(submissionFile)) {
+      const recorded = readJson(regularPath(submissionFile)) as Record<string, string>;
+      if (recorded.submissionId !== submissionId || recorded.requestDigest !== requestDigest || recorded.runDir !== directory) fail('dependencyConflict', 'submissionId 已绑定另一计划、版本或目录');
+      if (!fs.existsSync(path.join(directory, 'plan.json'))) return { taskId: recorded.taskId, submissionId, runDir: directory, acceptance: 'unknown', state: { status: 'acceptance-unknown' } };
+      const existing = loadPlan(directory);
+      if (existing.taskId !== recorded.taskId || existing.requestDigest !== requestDigest) fail('versionMismatch', '提交索引和任务计划不一致');
+      const accepted = readJournal(directory, existing).events.some(e => e.type === 'task.accepted');
+      return { taskId: existing.taskId, submissionId, runDir: directory, acceptance: accepted ? 'accepted' : 'unknown', duplicate: true, state: taskStatus(directory) };
+    }
+    if (fs.existsSync(directory)) fail('inputInvalid', '新提交不能覆盖已有任务目录');
+    durableWrite(submissionFile, { submissionId, taskId, requestDigest, runDir: directory });
+  } finally { lease.release(); }
+  fs.mkdirSync(path.dirname(directory), { recursive: true }); fs.mkdirSync(directory); secureDirectory(directory);
+  const reference = options.retained ? await waitForStore(() => store.retainTask(options.retained!.referenceOwner, taskId, options.retained!.referenceDigest)) : store.pinProfile(profile!.profile, taskId, 'task', profile!.bundles);
+  if (reference.plan.digest !== compiled.digest) fail('versionMismatch', '提交期间组合配置变化，未启动 worker');
+  // A private exact package copy decouples an executing attempt from later source edits/uninstall.
+  fs.cpSync(source.root, path.join(directory, 'package'), { recursive: true, force: false, errorOnExist: true });
+  if (inspect(path.join(directory, 'package')).digest !== selected.digest) fail('versionMismatch', '复制期间模块包发生变化');
+  for (const name of ['work', 'artifacts']) fs.mkdirSync(path.join(directory, name));
+  const body = { schemaVersion: 2 as const, kind: 'xhy-journal-task' as const, taskId, store: store.root, referenceDigest: reference.referenceDigest,
+    module: selected.id, version: selected.version, operation: options.operation, executionBoundary: operation.executor ?? 'isolated', input, config: selected.config,
+    packageDigest: selected.digest, runtime: installation.runtime, limits: resolvedLimits, frameworkDigest: framework,
+    submissionId, requestDigest, ...(identity ? { identity, services } : {}), ...(simulation ? { simulation } : {}), ...(options.retained ? { parentWorkflow: options.retained } : {}) };
+  const plan: TaskPlan = { ...body, planDigest: digest(body) };
+  durableWrite(path.join(directory, 'plan.json'), plan);
+  const control = { taskId, pipe: '\\\\.\\pipe\\xhy-task-' + randomUUID(), token: randomUUID() + randomUUID() };
+  durableWrite(path.join(directory, 'control.json'), control);
+  const journal = new Journal(directory, plan);
+  try { journal.append('task.accepted', { submissionId, requestDigest }); } finally { journal.close(); }
+  const output = fs.openSync(path.join(directory, 'supervisor.log'), 'wx');
+  let child;
+  try {
+    child = spawn(process.execPath, [path.join(frameworkRoot, 'dist/apps/supervisor/main.js'), directory], {
+      cwd: directory, detached: true, windowsHide: true, stdio: ['ignore', output, output], env: cleanEnvironment(path.join(directory, 'work')),
+    });
+  } finally { fs.closeSync(output); }
+  let startupError = false;
+  child.on('error', () => { startupError = true; }); child.unref();
+  const end = Date.now() + 10_000;
+  while (Date.now() < end) {
+    if (readJournal(directory, plan).events.some(e => e.type === 'state.recorded')) return { taskId, submissionId, runDir: directory, acceptance: 'accepted', state: taskStatus(directory) };
+    if (startupError) break;
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
+  // Acceptance is already durable; startup uncertainty must not undo it or cause resubmission.
+  return { taskId, submissionId, runDir: directory, acceptance: 'accepted', startup: 'unknown', state: taskStatus(directory) };
+}
+export function taskStatus(runDir: string): Record<string, Json> {
+  const directory = regularPath(runDir), plan = loadPlan(directory);
+  let journal = readJournal(directory, plan), state = projectJournal(journal.events);
+  if (!journal.events.length) return { taskId: plan.taskId, status: 'acceptance-unknown', cleanupStatus: 'unknown', executionBoundary: plan.executionBoundary ?? 'isolated',
+    ...(plan.executionBoundary === 'legacy-write-isolated' ? { writeTracking: 'legacy-executor' } : {}) };
+  if (state.status === 'running') {
+    const owner = processIdentity(state.supervisorPid as number, state.supervisorTicks as string);
+    if (owner.state === 'exited') {
+      // The supervisor may have committed its terminal snapshot during the process identity probe.
+      journal = readJournal(directory, plan); state = projectJournal(journal.events);
+      if (state.status === 'running') {
+        let cleanup: Json = fs.existsSync(path.join(directory, 'job-config.json')) ? 'unknown' : 'not-started';
+        if (fs.existsSync(path.join(directory, 'job-exit.json'))) {
+          const exit = readJson(path.join(directory, 'job-exit.json')) as Record<string, Json>, started = state.process as Record<string, Json> | undefined;
+          if (started && (exit.pid !== started.pid || exit.guardianPid !== started.guardianPid)) fail('versionMismatch', '清理回执绑定不一致');
+          if (exit.cleanupStatus === 'verified' && exit.activeProcesses === 0) cleanup = 'verified';
+          else if (exit.created === false && exit.cleanupStatus === 'not-started') cleanup = 'not-started';
+        }
+        state = { ...state, status: 'failed', error: { code: 'workerCrashed', phase: 'runtime', message: '任务监护进程已退出；未自动重跑' }, cleanupStatus: cleanup };
+        if (storageFailureHint(directory)) {
+          state.storageStatus = 'unavailable';
+          state.error = { code: 'storageUnavailable', phase: 'runtime', message: '监护进程报告存储读写失败；恢复后检查原任务，未自动重跑。' };
+        }
+      }
+    }
+    if (owner.state === 'unknown') state.observation = 'supervisor-unknown';
+  }
+  state.effects = effectReceipts(journal.events) as unknown as Json;
+  const orphan = plan.simulation && hasPendingResource(plan.store, plan.simulation, plan);
+  state.unresolvedEffects = Math.max(unresolvedEffects(journal.events).length, orphan ? 1 : 0);
+  if (journal.tail.length) state.unconfirmedTailBytes = journal.tail.length;
+  if (state.status !== 'running') {
+    if (state.unresolvedEffects || journal.tail.length) { state.status = 'needsReview'; state.output = null; }
+    try { state.artifacts = verifyArtifacts(directory, journal.events); }
+    catch (error) { state.status = 'needsReview'; state.error = publicError(error) as unknown as Json; state.output = null; }
+  }
+  return { ...state, executionBoundary: plan.executionBoundary ?? 'isolated',
+    ...(plan.executionBoundary === 'legacy-write-isolated' ? { writeTracking: 'legacy-executor' } : {}) };
+}
+export async function cancelTask(runDir: string) {
+  const directory = regularPath(runDir), state = taskStatus(directory);
+  if (state.status !== 'running') return state;
+  const control = readJson(path.join(directory, 'control.json')) as Record<string, string>;
+  return new Promise<Record<string, Json>>((resolve, reject) => {
+    const socket = net.createConnection(control.pipe!); let text = '', settled = false;
+    const timer = setTimeout(() => { socket.destroy(); reject(new Error('取消确认未知；请查询原任务')); }, 5000);
+    socket.on('connect', () => socket.write(JSON.stringify({ token: control.token, action: 'cancel' }) + '\n'));
+    socket.on('data', chunk => {
+      text += chunk.toString('utf8');
+      if (text.length > 4096) { socket.destroy(); return; }
+      if (text.includes('\n')) { settled = true; try { resolve(JSON.parse(text)); } catch (error) { reject(error); } socket.end(); }
+    });
+    socket.on('error', reject); socket.on('close', () => { clearTimeout(timer); if (!settled) reject(new Error('取消连接关闭，确认未知；请查询原任务')); });
+  });
+}

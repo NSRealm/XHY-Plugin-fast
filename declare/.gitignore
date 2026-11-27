@@ -1,0 +1,5 @@
+node_modules/
+.private/
+outputs/
+*.dpapi
+__pycache__/
