@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { canonicalJson, digest, type Json } from '../protocol/json.js';
 import { fail, FrameworkError } from '../protocol/errors.js';
 import { readJson, MAX_JSON_BYTES } from './files.js';
@@ -14,13 +15,17 @@ class StoreLockBusy extends FrameworkError {
   constructor() { super('storeBusy', '模块仓库正在修改或保留中断锁；先查询 store status'); }
 }
 /** Wait only for failed lock acquisition. Never replay a callback that acquired the lock, or recover a lock here. */
-export async function waitForStore<T>(work: () => T): Promise<T> {
-  const deadline = Date.now() + 5000;
+export async function waitForStore<T>(work: () => T, { signal, timeoutMs = 5000 }: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<T> {
+  const deadline = performance.now() + timeoutMs;
   while (true) {
+    signal?.throwIfAborted();
     try { return work(); }
     catch (error) {
-      if (!(error instanceof StoreLockBusy) || Date.now() >= deadline) throw error;
-      await new Promise(resolve => setTimeout(resolve, 50));
+      if (!(error instanceof StoreLockBusy)) throw error;
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) throw error;
+      await delay(Math.min(50, remaining), undefined, { signal });
+      if (performance.now() >= deadline) throw error;
     }
   }
 }
@@ -29,12 +34,18 @@ export async function waitForStore<T>(work: () => T): Promise<T> {
 export function regularPath(file: string): string {
   const resolved = path.resolve(file), parsed = path.parse(resolved);
   let current = parsed.root;
+  let existing = current;
   for (const segment of resolved.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
     if (/[. ]$/.test(segment)) fail('inputInvalid', '仓库路径不能包含 Windows 别名段');
     current = path.join(current, segment);
-    try { if (fs.lstatSync(current).isSymbolicLink()) fail('storeCorrupt', '仓库路径不能经过链接或目录联接'); }
+    try {
+      if (fs.lstatSync(current).isSymbolicLink()) fail('storeCorrupt', '仓库路径不能经过链接或目录联接');
+      existing = current;
+    }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   }
+  // Windows can report a junction as an ordinary directory through lstat.
+  if (process.platform === 'win32' && path.relative(existing, fs.realpathSync.native(existing))) fail('storeCorrupt', '仓库路径不能经过链接或目录联接');
   return resolved;
 }
 
@@ -52,12 +63,27 @@ export function durableWrite(file: string, value: unknown): void {
   try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 
+/** Retry a Windows sharing violation only while the original source and destination state still hold. */
+export function renameStorePath(source: string, destination: string, replace = false): void {
+  const deadline = performance.now() + 250;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
+    try { fs.renameSync(source, destination); return; }
+    catch (error) {
+      const remaining = deadline - performance.now();
+      if (process.platform !== 'win32' || remaining <= 0 || !['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '') ||
+          !fs.existsSync(source) || (!replace && fs.existsSync(destination))) throw error;
+      Atomics.wait(pause, 0, 0, Math.min(25, remaining));
+    }
+  }
+}
+
 export function atomicWrite(file: string, value: unknown): void {
   regularPath(file);
   const temporary = file + '.tmp-' + randomUUID();
   durableWrite(temporary, value);
   // Never unlink the old catalog as a fallback: failed replacement leaves the prior snapshot usable.
-  fs.renameSync(temporary, file);
+  renameStorePath(temporary, file, true);
 }
 
 export function readHeader(root: string): StoreHeader {
@@ -68,9 +94,12 @@ export function readHeader(root: string): StoreHeader {
   } catch { fail('storeCorrupt', '模块仓库未初始化、元数据损坏或路径不安全'); }
 }
 
-export function initializeStore(root: string): StoreHeader {
+export function initializeStore(root: string, ifMissing = false): StoreHeader {
   const resolved = regularPath(root);
-  if (fs.existsSync(resolved)) fail('inputInvalid', '初始化需要全新仓库目录');
+  if (fs.existsSync(resolved)) {
+    if (ifMissing) return readHeader(resolved);
+    fail('inputInvalid', '初始化需要全新仓库目录');
+  }
   fs.mkdirSync(path.dirname(resolved), { recursive: true });
   const stage = path.join(path.dirname(resolved), '.xhy-store-init-' + randomUUID());
   fs.mkdirSync(stage);
@@ -80,7 +109,13 @@ export function initializeStore(root: string): StoreHeader {
   const body = { schemaVersion: 1, storeId: header.storeId, revision: 0, modules: [], references: [] };
   durableWrite(path.join(stage, 'catalog.json'), { ...body, catalogDigest: digest(body) });
   // A failed initialization remains a staging directory, never a usable store.
-  fs.renameSync(stage, resolved);
+  try { renameStorePath(stage, resolved); }
+  catch (error) {
+    if (!ifMissing || !fs.existsSync(resolved) || !['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+    const published = readHeader(resolved);
+    fs.rmSync(regularPath(stage), { recursive: true, force: true });
+    return published;
+  }
   return readHeader(resolved);
 }
 

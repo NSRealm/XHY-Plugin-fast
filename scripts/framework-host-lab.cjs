@@ -15,10 +15,15 @@ const HOLD_MS = 15 * 60 * 1000;
 function requireValue(value, message) { if (!value) throw Error(message); }
 function regular(file) {
   const full = path.resolve(file);
+  let existing;
   for (let p = full; p !== path.dirname(p); p = path.dirname(p)) {
     requireValue(!/[. ]$/.test(path.basename(p)), 'Windows alias path refused');
-    if (fs.existsSync(p)) requireValue(!fs.lstatSync(p).isSymbolicLink(), 'Links and junctions refused');
+    if (fs.existsSync(p)) {
+      requireValue(!fs.lstatSync(p).isSymbolicLink(), 'Links and junctions refused');
+      existing ??= p;
+    }
   }
+  if (process.platform === 'win32' && existing) requireValue(!path.relative(existing, fs.realpathSync.native(existing)), 'Links and junctions refused');
   return full;
 }
 function within(parent, file) {

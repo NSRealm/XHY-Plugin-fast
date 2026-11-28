@@ -129,7 +129,7 @@ export function createXhyTools({ taskStore, repoRoot = REPO_ROOT }) {
           input: { type: 'object', additionalProperties: true, description: '符合该操作 inputSchema 的完整输入 JSON 对象' },
           identity: { type: 'object', additionalProperties: true, description: '可选：显式指定执行身份（association/super）；省略时自动从 input.target/identity 推导' },
           submit: { type: 'boolean', description: '写操作安全闸门：设为 true 才真正提交写任务；默认 false 仅预览阻断' },
-          readonly: { type: 'boolean', description: '设为 true 时锁定只读 Profile（allowEffects=["externalRead"]），框架层硬拦截所有写入' },
+          readonly: { type: 'boolean', description: '设为 true 时启用只读 Profile，只允许无副作用、本地操作及外部读取' },
           submissionId: { type: 'string', description: '可选：幂等提交键' },
           waitMs: { type: 'integer', description: '可选：最多等待毫秒数（0-30000，默认 5000）以便快速任务直接返回终态' },
         },

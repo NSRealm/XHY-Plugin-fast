@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { checkUpstream } from './upstream-lock.mjs';
 import { checkPython } from './python-lock.mjs';
+import { resolveTestFixtures } from './test-fixtures.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -49,6 +50,13 @@ try {
   for (const name of ['package.json', 'package-lock.json', ...manifest.files]) {
     if (path.isAbsolute(name) || name.split(/[\\/]/).some(part => part === '..') || ['node_modules', 'outputs'].includes(name)) throw Error('Invalid package allowlist');
     fs.cpSync(path.join(root, name), path.join(stage, name), { recursive: true, errorOnExist: true, force: false });
+  }
+  // The clean package runs the same DPAPI and SSL tests using only bundled fixtures.
+  const fixtureDirectory = path.join(stage, 'tests', 'fixtures');
+  fs.mkdirSync(fixtureDirectory, { recursive: true });
+  for (const [name, source] of Object.entries(resolveTestFixtures(root))) {
+    const target = path.join(fixtureDirectory, name);
+    if (!fs.existsSync(target)) fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
   }
   const sourceFiles = files(stage), contentHash = sha(canonical(sourceFiles));
   fs.writeFileSync(path.join(stage, 'bundle.manifest.json'), JSON.stringify({ schemaVersion: 1, contentHash, files: sourceFiles }, null, 2) + '\n');

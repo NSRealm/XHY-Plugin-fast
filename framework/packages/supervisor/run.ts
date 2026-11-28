@@ -51,10 +51,12 @@ export async function runTask(directory: string, serviceFactory: { create(option
   let broker: ServiceBroker | undefined, serviceFailure: WireError | null = null;
   let events = 0, queue = Promise.resolve();
   const sockets = new Set<net.Socket>();
+  const startup = new AbortController();
   const control = readJson(path.join(directory, 'control.json')) as Record<string, string>;
   const cancel = async () => {
     if (cancelRequested || state.status !== 'running') return;
     cancelRequested = true; state.cancelRequested = true; save();
+    startup.abort();
     broker?.revoke('任务取消');
     if (channel?.session.state === 'running') {
       queue = queue.then(() => channel!.send('cancel', { reason: 'user requested cancellation' })).catch(() => {});
@@ -80,7 +82,10 @@ export async function runTask(directory: string, serviceFactory: { create(option
   const stop = (error: unknown) => { failure ??= publicError(error); job?.terminate(); };
   try {
     if (frameworkDigest() !== plan.frameworkDigest) fail('versionMismatch', '框架版本与准备时不一致');
-    const store = new ModuleStore(plan.store), retained = plan.parentWorkflow ? await waitForStore(() => store.resolveReference(plan.taskId)) : store.resolveReference(plan.taskId);
+    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(control.pipe, resolve); });
+    const store = new ModuleStore(plan.store);
+    const retained = await waitForStore(() => store.resolveReference(plan.taskId), { signal: startup.signal });
+    startup.signal.throwIfAborted();
     if (retained.reference.referenceDigest !== plan.referenceDigest) fail('versionMismatch', '任务版本引用不匹配');
     verifyRuntime(plan.runtime);
     const module = inspect(path.join(directory, 'package'));
@@ -94,7 +99,6 @@ export async function runTask(directory: string, serviceFactory: { create(option
     const boot: Bootstrap = { correlation: { runId: plan.taskId, invocationId: randomUUID(), attemptId },
       pin, runtime: plan.runtime, packageRoot: module.root, entry: module.manifest.runtime.entry, files: module.files };
     durableWrite(path.join(directory, 'bootstrap.json'), boot);
-    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(control.pipe, resolve); });
     save();
     const onStart = (value: JobStart) => { state.process = value as unknown as Json; state.cleanupStatus = 'pending'; save(); if (cancelRequested) job?.terminate(); };
     const entry = path.join(frameworkRoot, plan.runtime.kind === 'node' ? 'dist/packages/supervisor/bootstrap-node.js' : 'packages/supervisor/bootstrap-python.py');
@@ -188,7 +192,14 @@ export async function runTask(directory: string, serviceFactory: { create(option
     if (state.status === 'completed') {
       state.output = result!.payload.output!; state.artifacts = verifyArtifacts(directory, journal.events);
     }
-  } catch (error) { failure ??= publicError(error); state.status = 'failed'; state.executionStatus = 'failed'; job?.terminate(); if (job) { const outcome = await job.completion; state.cleanupStatus = outcome.exit?.cleanupStatus ?? 'unknown'; } }
+  } catch (error) {
+    const cancelledBeforeStart = cancelRequested && startup.signal.aborted && (error as Error)?.name === 'AbortError' && !job;
+    if (!cancelledBeforeStart) failure ??= publicError(error);
+    state.status = cancelledBeforeStart ? 'cancelled' : 'failed';
+    state.executionStatus = state.status;
+    job?.terminate();
+    if (job) { const outcome = await job.completion; state.cleanupStatus = outcome.exit?.cleanupStatus ?? 'unknown'; }
+  }
   finally {
     if (grace) clearTimeout(grace); channel?.close();
     if (unresolvedEffects(journal.events).length) state.status = 'needsReview';

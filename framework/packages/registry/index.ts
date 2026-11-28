@@ -86,7 +86,7 @@ export function discover(root: string): Discovery[] {
 }
 
 export function assertPinned(module: Inspection): void {
-  if (inspect(module.root).digest !== module.digest) fail('versionMismatch', '模块内容与固定摘要不一致');
+  if (digest(packageFiles(module.root)) !== module.digest) fail('versionMismatch', '模块内容与固定摘要不一致');
 }
 
 export function validateOperation(module: Inspection, operationId: string, direction: 'input' | 'output', value: unknown): void {

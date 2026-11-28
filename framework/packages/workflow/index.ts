@@ -185,7 +185,12 @@ function readState(directory: string, plan: WorkflowPlan, events: JournalEvent[]
 export function workflowStatus(runDir: string) {
   const { directory, plan } = readWorkflow(runDir), journal = readJournal(directory, plan);
   if (!journal.events.some(e => e.type === 'workflow.accepted')) return { taskId: plan.taskId, status: 'acceptance-unknown' };
-  return readState(directory, plan, journal.events, journal.tail.length);
+  const state = readState(directory, plan, journal.events, journal.tail.length);
+  if (state.status !== 'interrupted') return state;
+  // The controller can commit its terminal record between reading the journal and probing its exit.
+  const latest = readJournal(directory, plan);
+  if (latest.events.at(-1)?.eventHash === journal.events.at(-1)?.eventHash && latest.tail.equals(journal.tail)) return state;
+  return readState(directory, plan, latest.events, latest.tail.length);
 }
 export function cancelWorkflow(runDir: string) {
   const { directory, plan } = readWorkflow(runDir), state = workflowStatus(directory);

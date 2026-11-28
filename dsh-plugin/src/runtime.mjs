@@ -5,7 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import frameworkRuntime from '../../packages/core/framework-runtime.cjs';
+
+const { frameworkEntry, frameworkEnvironment, frameworkIssues, selectFrameworkNode } = frameworkRuntime;
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(THIS_DIR, '../..');
@@ -28,15 +31,26 @@ function readJsonSafe(file) {
 }
 
 export function resolveFrameworkInfo(repoRoot = REPO_ROOT) {
-  const pkgPath = path.join(repoRoot, 'framework', 'package.json');
-  const cliPath = path.join(repoRoot, 'framework', 'dist', 'apps', 'cli', 'main.js');
-  const pkg = fs.existsSync(pkgPath) ? readJsonSafe(pkgPath) : null;
+  const root = path.join(repoRoot, 'framework');
+  const cliPath = frameworkEntry(root);
+  let pkg;
+  let node;
+  const issues = [];
+  try { pkg = readJsonSafe(path.join(root, 'package.json')); }
+  catch { issues.push({ code: 'XHY_FRAMEWORK_PACKAGE_INVALID', message: '缺少或无法读取框架 package.json' }); }
+  issues.push(...frameworkIssues(root, pkg));
+  try { node = selectFrameworkNode(root); }
+  catch (error) { issues.push({ code: error.code, message: error.message }); }
   return {
     name: pkg?.name ?? '@xhy/framework',
     version: pkg?.version ?? 'unknown',
     distReady: fs.existsSync(cliPath),
     cliPath,
     nodeVersion: process.version,
+    hostNodeVersion: process.version,
+    frameworkNodeVersion: node ? `v${node.version}` : null,
+    executionReady: issues.length === 0,
+    issues,
     platform: `${process.platform}-${process.arch}`,
   };
 }
@@ -54,7 +68,7 @@ export function readLegacyFreezeSummary(repoRoot = REPO_ROOT) {
   };
 }
 
-function resolveModuleDir(domain, repoRoot = REPO_ROOT) {
+export function resolveModuleDir(domain, repoRoot = REPO_ROOT) {
   if (domain === 'article-convert') {
     return path.join(repoRoot, 'article-convert', 'module');
   }
@@ -227,20 +241,16 @@ export function listLocalSessionsRedacted(repoRoot = REPO_ROOT) {
   };
 }
 
-export function runFrameworkCliAsync(args, { repoRoot = REPO_ROOT, timeoutMs = 60000, signal } = {}) {
-  const fw = resolveFrameworkInfo(repoRoot);
-  if (!fw.distReady) {
-    return Promise.reject(
-      Object.assign(
-        new Error('未找到 @xhy/framework 构建产物（framework/dist/apps/cli/main.js），请先执行：npm --prefix framework run build'),
-        { code: 'XHY_FRAMEWORK_NOT_BUILT' }
-      )
-    );
-  }
+export async function runFrameworkCliAsync(args, { repoRoot = REPO_ROOT, timeoutMs = 60000, signal } = {}) {
+  signal?.throwIfAborted();
+  const root = path.join(repoRoot, 'framework');
+  const cliPath = frameworkEntry(root);
+  if (!fs.existsSync(cliPath)) throw Object.assign(new Error('缺少框架 dist/apps/cli/main.js，请先构建或安装已验收的分发目录'), { code: 'XHY_FRAMEWORK_NOT_BUILT' });
+  const { executable } = selectFrameworkNode(root);
   return new Promise((resolve, reject) => {
     const child = execFile(
-      process.execPath,
-      [fw.cliPath, ...args],
+      executable,
+      [cliPath, ...args],
       {
         cwd: repoRoot,
         encoding: 'utf8',
@@ -248,6 +258,7 @@ export function runFrameworkCliAsync(args, { repoRoot = REPO_ROOT, timeoutMs = 6
         maxBuffer: 16 * 1024 * 1024,
         windowsHide: true,
         signal,
+        env: frameworkEnvironment(),
       },
       (error, stdout, stderr) => {
         if (error) {
@@ -257,17 +268,21 @@ export function runFrameworkCliAsync(args, { repoRoot = REPO_ROOT, timeoutMs = 6
             reject(abortErr);
             return;
           }
-          let detail = (stderr || stdout || error.message || '').trim();
+          const detail = (stderr || stdout || error.message || '').trim();
           let parsedErr = null;
           try { parsedErr = JSON.parse(stderr.trim()); } catch { /* plain text */ }
           const msg = parsedErr?.message || detail || '框架命令执行失败';
-          reject(Object.assign(new Error(msg), { code: parsedErr?.code || 'XHY_FRAMEWORK_ERROR', detail: parsedErr }));
+          reject(Object.assign(new Error(msg), {
+            code: parsedErr?.code || 'XHY_FRAMEWORK_ERROR', detail: parsedErr, exitCode: typeof error.code === 'number' ? error.code : null,
+            transportUnknown: Boolean(error.killed || error.signal || error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ||
+              (typeof error.code === 'number' && !parsedErr)),
+          }));
           return;
         }
         try {
           resolve(JSON.parse(stdout));
         } catch {
-          reject(Object.assign(new Error('框架命令返回了非 JSON 输出'), { code: 'XHY_INVALID_OUTPUT' }));
+          reject(Object.assign(new Error('框架命令返回了非 JSON 输出'), { code: 'XHY_INVALID_OUTPUT', transportUnknown: true }));
         }
       }
     );
@@ -280,7 +295,15 @@ export async function getFrameworkDigest(repoRoot = REPO_ROOT) {
   if (!fs.existsSync(modPath)) {
     throw Object.assign(new Error('框架尚未构建，请先执行 npm --prefix framework run build'), { code: 'XHY_FRAMEWORK_NOT_BUILT' });
   }
-  const { pathToFileURL } = await import('node:url');
   const mod = await import(pathToFileURL(modPath).href);
   return mod.frameworkDigest();
+}
+
+export async function getModulePackageDigest(directory, repoRoot = REPO_ROOT) {
+  const dist = path.join(repoRoot, 'framework/dist/packages');
+  const [{ packageFiles }, { digest }] = await Promise.all([
+    import(pathToFileURL(path.join(dist, 'registry/files.js')).href),
+    import(pathToFileURL(path.join(dist, 'protocol/json.js')).href),
+  ]);
+  return digest(packageFiles(directory));
 }

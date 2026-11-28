@@ -6,11 +6,11 @@ import { diagnostic, fail } from '../protocol/errors.js';
 import { digest, freezeJson, canonicalJson } from '../protocol/json.js';
 import { contract, validate } from '../protocol/schema.js';
 import { compileProfile, type Profile } from '../composition/profile.js';
-import { inspect, HOST_API } from './index.js';
+import { assertPinned, inspect, HOST_API } from './index.js';
 import { packagePath } from './files.js';
-import type { Discovery, Inspection } from './types.js';
+import type { Inspection } from './types.js';
 import { pinRuntime, verifyRuntime, type RuntimePin } from './runtime.js';
-import { atomicWrite, durableWrite, initializeStore, internalPath, lockStatus, readHeader, readSealed, recoverLock, regularPath, withStoreLock } from './storage.js';
+import { atomicWrite, durableWrite, initializeStore, internalPath, lockStatus, readHeader, readSealed, recoverLock, regularPath, renameStorePath, waitForStore, withStoreLock } from './storage.js';
 import { readJournal, projectJournal } from '../persistence/journal.js';
 import { leaseStatus } from '../persistence/lease.js';
 import type { Json } from '../protocol/json.js';
@@ -23,6 +23,9 @@ export interface Installation extends ModulePin {
 interface ModuleEntry extends ModulePin { enabled: boolean; state: 'installed' | 'removed' }
 interface ReferenceEntry { ownerId: string; kind: 'task' | 'pending'; referenceDigest: string; active: boolean }
 interface Catalog { schemaVersion: 1; storeId: string; revision: number; modules: ModuleEntry[]; references: ReferenceEntry[]; catalogDigest: string }
+interface LoadedModule { installation: Installation; inspection: Inspection }
+interface InstallOptions { executable?: string; packageDigest?: string }
+interface PreparedInstall { record: Installation; storeId: string; stage?: string }
 export interface RegistryReference {
   schemaVersion: 1; storeId: string; ownerId: string; kind: 'task' | 'pending';
   plan: ReturnType<typeof compileProfile>; pins: ModulePin[]; referenceDigest: string;
@@ -30,8 +33,9 @@ export interface RegistryReference {
 const stateValidator = contract('registry-state'), installationValidator = contract('installation'), referenceValidator = contract('registry-reference');
 const hashPattern = /^[a-f0-9]{64}$/;
 const key = (value: { id: string; version: string }) => value.id + '@' + value.version;
+const validId = (id: string) => /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/.test(id) && id.length <= 100;
 function selector(value: ModulePin): void {
-  if (!/^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/.test(value.id) || value.id.length > 100 || semver.valid(value.version) !== value.version || !hashPattern.test(value.recordDigest)) {
+  if (!validId(value.id) || semver.valid(value.version) !== value.version || !hashPattern.test(value.recordDigest)) {
     fail('inputInvalid', '需要精确模块 ID、版本和安装记录摘要');
   }
 }
@@ -50,7 +54,11 @@ export class ModuleStore {
     if (!root || typeof root !== 'string') fail('inputInvalid', '需要显式模块仓库目录');
     this.root = regularPath(root);
   }
-  initialize() { return initializeStore(this.root); }
+  initialize(ifMissing = false) {
+    const header = initializeStore(this.root, ifMissing);
+    if (ifMissing) this.#catalog();
+    return header;
+  }
   status() {
     const catalog = this.#catalog();
     return { storeId: catalog.storeId, revision: catalog.revision, installed: catalog.modules.filter(m => m.state === 'installed').length,
@@ -83,7 +91,7 @@ export class ModuleStore {
     if (existing && entry.state !== 'installed') fail('dependencyUnavailable', '所需模块已卸载，未选择其他版本');
     return entry;
   }
-  #load(pin: ModulePin): { installation: Installation; inspection: Inspection } {
+  #readInstallation(pin: ModulePin): Installation {
     selector(pin);
     const folder = 'packages/' + pin.recordDigest;
     let record: Installation;
@@ -93,19 +101,19 @@ export class ModuleStore {
       const { recordDigest, ...body } = record;
       if (digest(body) !== recordDigest || recordDigest !== pin.recordDigest || key(record) !== key(pin) || digest(record.files) !== record.packageDigest) throw Error();
     } catch { fail('versionMismatch', '固定安装记录缺失或损坏'); }
-    const inspection = inspect(internalPath(this.root, folder + '/package'));
+    return freezeJson(record);
+  }
+  #load(pin: ModulePin): LoadedModule {
+    const record = this.#readInstallation(pin);
+    const inspection = inspect(internalPath(this.root, 'packages/' + pin.recordDigest + '/package'));
     if (inspection.digest !== record.packageDigest || key(inspection.manifest) !== key(record) || inspection.manifest.runtime.kind !== record.runtime.kind) fail('versionMismatch', '安装包与固定记录不一致');
     verifyRuntime(record.runtime);
-    return { installation: freezeJson(record), inspection };
+    return { installation: record, inspection };
   }
-  #visible(catalog: Catalog): Discovery[] {
-    return catalog.modules.filter(m => m.state === 'installed' && m.enabled).map(entry => {
-      try { return this.#load(entry).inspection; }
-      catch (error) { return { root: path.join(this.root, 'packages', entry.recordDigest, 'package'), status: 'unavailable' as const, error: diagnostic(error) }; }
-    });
-  }
-  list() {
-    return this.#catalog().modules.map(entry => {
+  list(filter: { id?: string; version?: string } = {}) {
+    if ((filter.id !== undefined && !validId(filter.id)) ||
+        (filter.version !== undefined && (!filter.id || semver.valid(filter.version) !== filter.version))) fail('inputInvalid', '需要规范的模块 ID 和精确版本');
+    return this.#catalog().modules.filter(entry => (!filter.id || entry.id === filter.id) && (!filter.version || entry.version === filter.version)).map(entry => {
       if (entry.state === 'removed') return { ...entry, status: 'removed' as const };
       try {
         const { installation } = this.#load(entry);
@@ -113,54 +121,101 @@ export class ModuleStore {
       } catch (error) { return { ...entry, status: 'unavailable' as const, error: diagnostic(error) }; }
     });
   }
-  install(source: string, options: { executable?: string; packageDigest?: string } = {}) {
+  #prepareInstall(source: string, options: InstallOptions): PreparedInstall {
     const origin = regularPath(source);
     if (contains(origin, this.root) || contains(this.root, origin)) fail('inputInvalid', '安装来源与仓库目录不能重叠');
+    const catalog = this.#catalog(), checked = inspect(origin);
+    if (semver.valid(checked.manifest.version) !== checked.manifest.version) fail('manifestInvalid', '模块必须声明规范的精确版本');
+    if (options.packageDigest && options.packageDigest !== checked.digest) fail('versionMismatch', '安装来源不符合指定的包摘要');
+    const runtime = pinRuntime(checked.manifest.runtime, options.executable);
+    const body = { schemaVersion: 1 as const, id: checked.manifest.id, version: checked.manifest.version, packageDigest: checked.digest,
+      hostApi: HOST_API, dependencyMode: 'prepacked' as const, files: checked.files, runtime };
+    const record: Installation = { ...body, recordDigest: digest(body) };
+    validate(installationValidator, record, '安装记录');
+    const previous = catalog.modules.find(m => key(m) === key(record));
+    if (previous && previous.recordDigest !== record.recordDigest) fail('dependencyConflict', '同一模块版本已经绑定其他内容或解释器；请发布新版本');
+    if (previous?.state === 'installed') return { record, storeId: catalog.storeId };
+
+    const stage = internalPath(this.root, '.staging/' + randomUUID());
+    fs.mkdirSync(stage);
+    try {
+      const packageRoot = path.join(stage, 'package'); fs.mkdirSync(packageRoot);
+      for (const [relative, expected] of Object.entries(record.files)) {
+        const bytes = fs.readFileSync(packagePath(origin, relative));
+        if (createHash('sha256').update(bytes).digest('hex') !== expected) fail('versionMismatch', '复制期间安装来源发生变化');
+        const file = path.join(packageRoot, relative); fs.mkdirSync(path.dirname(file), { recursive: true });
+        const fd = fs.openSync(file, 'wx');
+        try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      }
+      assertPinned(checked);
+      assertPinned({ ...checked, root: packageRoot });
+      verifyRuntime(runtime);
+      durableWrite(path.join(stage, 'installation.json'), record);
+      return { record, storeId: catalog.storeId, stage };
+    } catch (error) {
+      this.#discardStage(stage);
+      throw error;
+    }
+  }
+  #discardStage(stage?: string) {
+    if (stage) {
+      try { fs.rmSync(regularPath(stage), { recursive: true, force: true }); } catch { /* A leftover stage never publishes an installation. */ }
+    }
+  }
+  #publishInstall({ record, storeId, stage }: PreparedInstall) {
     return withStoreLock(this.root, () => {
-      const catalog = this.#catalog(), checked = inspect(origin);
-      if (semver.valid(checked.manifest.version) !== checked.manifest.version) fail('manifestInvalid', '模块必须声明规范的精确版本');
-      if (options.packageDigest && options.packageDigest !== checked.digest) fail('versionMismatch', '安装来源不符合指定的包摘要');
-      const runtime = pinRuntime(checked.manifest.runtime, options.executable);
-      const body = { schemaVersion: 1 as const, id: checked.manifest.id, version: checked.manifest.version, packageDigest: checked.digest,
-        hostApi: HOST_API, dependencyMode: 'prepacked' as const, files: checked.files, runtime };
-      const record: Installation = { ...body, recordDigest: digest(body) };
-      validate(installationValidator, record, '安装记录');
+      const catalog = this.#catalog();
+      if (catalog.storeId !== storeId) fail('versionMismatch', '安装准备期间模块仓库发生变化');
       const previous = catalog.modules.find(m => key(m) === key(record));
       if (previous && previous.recordDigest !== record.recordDigest) fail('dependencyConflict', '同一模块版本已经绑定其他内容或解释器；请发布新版本');
       if (previous?.state === 'installed') {
-        this.#load(previous);
-        return { status: 'already-installed', enabled: previous.enabled, ...record };
+        return { status: 'already-installed' as const, enabled: previous.enabled, ...record };
       }
       const target = internalPath(this.root, 'packages/' + record.recordDigest);
       if (fs.existsSync(target)) this.#load(record); // Matching orphan from a prior interrupted catalog commit.
       else {
-        const stage = internalPath(this.root, '.staging/' + randomUUID()); fs.mkdirSync(stage);
-        const packageRoot = path.join(stage, 'package'); fs.mkdirSync(packageRoot);
-        for (const [relative, expected] of Object.entries(record.files)) {
-          const bytes = fs.readFileSync(packagePath(origin, relative));
-          if (createHash('sha256').update(bytes).digest('hex') !== expected) fail('versionMismatch', '复制期间安装来源发生变化');
-          const file = path.join(packageRoot, relative); fs.mkdirSync(path.dirname(file), { recursive: true });
-          const fd = fs.openSync(file, 'wx');
-          try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-        }
-        if (inspect(origin).digest !== record.packageDigest || inspect(packageRoot).digest !== record.packageDigest) fail('versionMismatch', '复制后的包与来源快照不一致');
-        verifyRuntime(runtime);
-        durableWrite(path.join(stage, 'installation.json'), record);
-        fs.renameSync(regularPath(stage), regularPath(target));
+        if (!stage) fail('versionMismatch', '安装准备期间模块已卸载，请重新检查后安装');
+        renameStorePath(regularPath(stage), regularPath(target));
       }
       if (previous) { previous.enabled = true; previous.state = 'installed'; }
       else catalog.modules.push({ id: record.id, version: record.version, recordDigest: record.recordDigest, enabled: true, state: 'installed' });
       this.#commit(catalog);
-      return { status: 'installed', enabled: true, ...freezeJson(record) };
+      return { status: 'installed' as const, enabled: true, ...freezeJson(record) };
     });
   }
-  setEnabled(pin: ModulePin, enabled: boolean) {
+  install(source: string, options: InstallOptions = {}) {
+    const prepared = this.#prepareInstall(source, options);
+    try {
+      const result = this.#publishInstall(prepared);
+      if (result.status === 'already-installed') this.#load(result);
+      return result;
+    } finally { this.#discardStage(prepared.stage); }
+  }
+  async installWhenAvailable(source: string, options: InstallOptions = {}) {
+    const prepared = this.#prepareInstall(source, options);
+    try {
+      const result = await waitForStore(() => this.#publishInstall(prepared));
+      if (result.status === 'already-installed') this.#load(result);
+      return result;
+    } finally { this.#discardStage(prepared.stage); }
+  }
+  #setEnabled(pin: ModulePin, enabled: boolean) {
     return withStoreLock(this.root, () => {
       const catalog = this.#catalog(), entry = this.#entry(catalog, pin);
-      if (enabled) this.#load(entry);
+      if (enabled) this.#readInstallation(entry);
       if (entry.enabled !== enabled) { entry.enabled = enabled; this.#commit(catalog); }
       return { ...entry, status: enabled ? 'enabled' : 'disabled' };
     });
+  }
+  setEnabled(pin: ModulePin, enabled: boolean) {
+    this.#entry(this.#catalog(), pin);
+    if (enabled) this.#load(pin);
+    return this.#setEnabled(pin, enabled);
+  }
+  async setEnabledWhenAvailable(pin: ModulePin, enabled: boolean) {
+    this.#entry(this.#catalog(), pin);
+    if (enabled) this.#load(pin);
+    return waitForStore(() => this.#setEnabled(pin, enabled));
   }
   resolve(pin: ModulePin) {
     return withStoreLock(this.root, () => {
@@ -170,17 +225,42 @@ export class ModuleStore {
     });
   }
   explain(profile: Profile, bundles: { source: string; profile: Profile }[] = [], override?: Profile) {
-    return withStoreLock(this.root, () => compileProfile(profile, this.#visible(this.#catalog()), bundles, override));
+    return this.prepareProfile(profile, bundles, override).plan;
   }
   pinProfile(profile: Profile, owner: string, kind: 'task' | 'pending', bundles: { source: string; profile: Profile }[] = [], override?: Profile) {
+    return this.prepareProfile(profile, bundles, override).pin(owner, kind);
+  }
+  prepareProfile(profile: Profile, bundles: { source: string; profile: Profile }[] = [], override?: Profile) {
+    const snapshot = withStoreLock(this.root, () => this.#catalog());
+    const candidates = new Map(snapshot.modules.filter(m => m.state === 'installed' && m.enabled).map(m => [key(m), m]));
+    const modules = new Map<string, LoadedModule>();
+    const plan = compileProfile(profile, (id, version) => {
+      const entry = candidates.get(key({ id, version }));
+      if (!entry) return undefined;
+      let loaded: LoadedModule;
+      try { loaded = this.#load(entry); }
+      catch { return undefined; } // An enabled but broken package is unavailable to composition.
+      modules.set(id, loaded);
+      return loaded.inspection;
+    }, bundles, override);
+    const pins = plan.modules.map(({ id, version }) => ({ id, version, recordDigest: modules.get(id)!.installation.recordDigest }));
+    return {
+      plan,
+      modules: modules as ReadonlyMap<string, LoadedModule>,
+      pin: (owner: string, kind: 'task' | 'pending') => this.#pinPreparedProfile(snapshot.storeId, plan, pins, owner, kind),
+    };
+  }
+  #pinPreparedProfile(storeId: string, plan: RegistryReference['plan'], pins: ModulePin[], owner: string, kind: 'task' | 'pending') {
     ownerId(owner);
     if (!['task', 'pending'].includes(kind)) fail('inputInvalid', '引用类型必须为 task 或 pending');
     return withStoreLock(this.root, () => {
-      const catalog = this.#catalog(), plan = compileProfile(profile, this.#visible(catalog), bundles, override);
-      const pins = plan.modules.map(module => {
-        const entry = catalog.modules.find(m => key(m) === key(module) && m.state === 'installed')!;
-        return { id: entry.id, version: entry.version, recordDigest: entry.recordDigest };
-      });
+      const catalog = this.#catalog();
+      if (catalog.storeId !== storeId) fail('versionMismatch', '组合准备期间模块仓库发生变化');
+      for (const [index, pin] of pins.entries()) {
+        const entry = this.#entry(catalog, pin);
+        if (!entry.enabled) fail('dependencyUnavailable', '组合准备期间模块已停用：' + pin.id);
+        if (this.#readInstallation(entry).packageDigest !== plan.modules[index]!.digest) fail('versionMismatch', '组合准备期间安装包摘要变化：' + pin.id);
+      }
       const body = { schemaVersion: 1 as const, storeId: catalog.storeId, ownerId: owner, kind, plan, pins };
       const reference: RegistryReference = { ...body, referenceDigest: digest(body) };
       const previous = catalog.references.find(r => r.ownerId === owner);
@@ -214,18 +294,22 @@ export class ModuleStore {
   }
   resolveReference(owner: string) {
     ownerId(owner);
-    return withStoreLock(this.root, () => {
+    const reference = withStoreLock(this.root, () => {
       const catalog = this.#catalog(), entry = catalog.references.find(r => r.ownerId === owner);
       if (!entry) fail('dependencyUnavailable', '所需版本引用不存在');
       if (!entry.active) fail('referenceReleased', '版本引用已释放');
-      const reference = this.#readReference(catalog, entry);
-      const installations = reference.pins.map(pin => this.#load(pin).installation);
-      for (const installation of installations) {
-        const module = reference.plan.modules.find(m => key(m) === key(installation));
-        if (module?.digest !== installation.packageDigest) fail('storeCorrupt', '引用计划与安装包摘要不一致');
-      }
-      return { reference, installations };
+      return this.#readReference(catalog, entry);
     });
+    const installations = reference.pins.map(pin => this.#load(pin).installation);
+    for (const installation of installations) {
+      const module = reference.plan.modules.find(m => key(m) === key(installation));
+      if (module?.digest !== installation.packageDigest) fail('storeCorrupt', '引用计划与安装包摘要不一致');
+    }
+    const catalog = this.#catalog();
+    if (catalog.storeId !== reference.storeId) fail('versionMismatch', '核验期间模块仓库发生变化');
+    const current = catalog.references.find(r => r.ownerId === owner);
+    if (!current?.active || current.referenceDigest !== reference.referenceDigest) fail('referenceReleased', '核验期间版本引用已释放');
+    return { reference, installations };
   }
   releaseReference(owner: string, expected: string) {
     ownerId(owner);

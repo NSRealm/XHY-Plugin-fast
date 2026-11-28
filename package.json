@@ -69,6 +69,8 @@
     "test:article-read-modules": "node --test tests/article-read-modules.test.cjs",
     "test:cert-module": "node --test tests/cert-module.test.cjs",
     "test:dsh-plugin": "node --test tests/dsh-plugin.test.cjs",
+    "dsh:package": "node scripts/package-dsh.mjs",
+    "dsh:benchmark": "node scripts/benchmark-dsh.mjs",
     "dsh:ui": "node dsh-plugin/standalone-ui.mjs"
   },
   "dependencies": {

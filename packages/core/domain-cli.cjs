@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { frameworkEntry, frameworkEnvironment, selectFrameworkNode } = require('./framework-runtime.cjs');
 
 function readManifest(moduleDirectory) {
   const file = path.join(moduleDirectory, 'module.json');
@@ -25,22 +26,25 @@ function buildHelp({ moduleId, moduleDir, title, cliName }) {
   node ${cliName} submit --framework <框架目录> --store <仓库> --profile <配置.json> --operation <操作ID> --input <输入.json> --run-dir <新目录> [--submission-id <幂等键>] [--submit]
   node ${cliName} status --framework <框架目录> --run-dir <任务目录>
   node ${cliName} export --framework <框架目录> --run-dir <任务目录> --out <新文件.json>
+XHY_FRAMEWORK_NODE 可指定与目标框架工具链锁匹配的 Node 绝对路径。
 可用操作（共 ${manifest.operations.length} 项）：
 ${opsLines.join('\n')}`;
 }
 
 function frameworkCli(framework) {
   const root = path.resolve(framework);
-  const entry = path.join(root, 'dist/apps/cli/main.js');
+  const entry = frameworkEntry(root);
   if (!fs.existsSync(entry)) throw Error('框架目录缺少 dist/apps/cli/main.js：' + root);
   return entry;
 }
 
 function runFramework(entry, args) {
-  const result = spawnSync(process.execPath, [entry, ...args], {
+  const { executable } = selectFrameworkNode(path.resolve(path.dirname(entry), '../../..'));
+  const result = spawnSync(executable, [entry, ...args], {
     encoding: 'utf8',
     windowsHide: true,
     maxBuffer: 32 * 1024 * 1024,
+    env: frameworkEnvironment(),
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {

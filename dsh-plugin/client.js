@@ -359,8 +359,9 @@ window.__ModuleLoader__.load({
             ),
             h('div', { style: styles.card },
               h('div', { style: styles.muted }, '@xhy/framework 宿主状态'),
-              h('div', { style: styles.statNum }, overview.framework.distReady ? '已构建就绪' : '未构建'),
-              h('div', { style: styles.muted }, `${overview.framework.nodeVersion} · ${overview.framework.platform}`)
+              h('div', { style: styles.statNum }, overview.framework.executionReady ? '可执行任务' : '执行环境待就绪'),
+              h('div', { style: styles.muted }, `宿主 ${overview.framework.hostNodeVersion} · 框架 ${overview.framework.frameworkNodeVersion ?? '未就绪'} · ${overview.framework.platform}`),
+              ...(overview.framework.issues ?? []).map(issue => h('div', { style: styles.muted, key: issue.code }, issue.message))
             ),
             h('div', { style: styles.card },
               h('div', { style: styles.muted }, '本机协会会话 / 超管凭据'),

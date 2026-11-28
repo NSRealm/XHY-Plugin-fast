@@ -58,7 +58,10 @@ export function readProfile(file: string): { profile: Profile; bundles: { source
   return { profile, bundles };
 }
 
-export function compileProfile(profile: Profile, discovered: Discovery[], bundles: { source: string; profile: Profile }[] = [], override?: Profile) {
+// The store resolves a selection against its sealed catalog. Directory discovery passes
+// a snapshot of candidates instead and rechecks their bytes before using them.
+export function compileProfile(profile: Profile, discovered: Discovery[] | ((id: string, version: string) => Inspection | undefined),
+  bundles: { source: string; profile: Profile }[] = [], override?: Profile) {
   validate(validator, profile, 'Profile');
   if ((profile.bundles?.length ?? 0) !== bundles.length) fail('inputInvalid', 'Profile 的 Bundle 尚未完整解析');
   const selections = new Map<string, { selection: Selection; source: string }>();
@@ -85,12 +88,16 @@ export function compileProfile(profile: Profile, discovered: Discovery[], bundle
   }
   const selected = [...selections.values()].filter(item => item.selection.enabled !== false).sort((a, b) => a.selection.id.localeCompare(b.selection.id, 'en'));
   const modules = selected.map(({ selection, source }) => {
-    const candidates = discovered.filter((item): item is Inspection => item.status === 'available' && item.manifest.id === selection.id && item.manifest.version === selection.version);
-    if (!candidates.length) fail('dependencyUnavailable', '模块不可用：' + selection.id + '@' + selection.version);
-    if (candidates.length !== 1) fail('dependencyConflict', '同一模块版本有多个候选：' + selection.id);
-    const module = candidates[0]!;
+    let module;
+    if (typeof discovered === 'function') module = discovered(selection.id, selection.version);
+    else {
+      const candidates = discovered.filter((item): item is Inspection => item.status === 'available' && item.manifest.id === selection.id && item.manifest.version === selection.version);
+      if (candidates.length > 1) fail('dependencyConflict', '同一模块版本有多个候选：' + selection.id);
+      module = candidates[0];
+    }
+    if (!module) fail('dependencyUnavailable', '模块不可用：' + selection.id + '@' + selection.version);
     if (selection.digest && module.digest !== selection.digest) fail('versionMismatch', 'Profile 中模块摘要不一致：' + selection.id);
-    assertPinned(module);
+    if (typeof discovered !== 'function') assertPinned(module);
     validateConfig(module, selection.config);
     const operationPolicy = extractPolicy(selection, module);
     return { module, config: selection.config, source, ...(operationPolicy ? { operationPolicy } : {}) };

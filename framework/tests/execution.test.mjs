@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { root, temporary } from './helpers.mjs';
 import { ModuleStore } from '../dist/packages/registry/store.js';
@@ -13,6 +14,7 @@ import { checkPython } from '../scripts/python-lock.mjs';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const input = { mode: 'normal', text: 'hello 中文', sourceId: '9223372036854775807' };
 const sha = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+const exec = promisify(execFile);
 
 function setup(t, mutate = () => {}) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-f2-')), tasks = [], store = new ModuleStore(path.join(cwd, 'store')); store.initialize();
@@ -62,6 +64,52 @@ test('F2 actual installed Node/Python modules execute with private artifacts and
   const [node, python] = await Promise.all([done(a), done(b)]);
   successful(a, node); successful(b, python); assert.equal(node.artifacts[0].sha256, python.artifacts[0].sha256);
   assert.notEqual(node.process.pid, python.process.pid);
+});
+
+test('two and four independent CLI submissions share a store and keep their own terminal artifacts', { timeout: 45000 }, async t => {
+  const { cwd, store } = setup(t);
+  const profileFile = path.join(cwd, 'parallel-profile.json'), inputFile = path.join(cwd, 'parallel-input.json');
+  fs.writeFileSync(profileFile, JSON.stringify({ schemaVersion: 1, id: 'concurrent-submits', modules: [{ id: 'synthetic.execution-node', version: '1.0.0', config: {} }], bindings: {} }));
+  fs.writeFileSync(inputFile, JSON.stringify(input));
+  const call = async (...args) => JSON.parse((await exec(process.execPath, [path.join(root, 'dist/apps/cli/main.js'), 'task', ...args], {
+    windowsHide: true, timeout: 20000, encoding: 'utf8',
+  })).stdout);
+  for (const count of [2, 4]) {
+    const receipts = await Promise.all(Array.from({ length: count }, (_, index) => {
+      const key = 'parallel-' + count + '-' + index, directory = path.join(cwd, key);
+      return call('submit', '--store', store.root, '--profile', profileFile, '--module', 'synthetic.execution-node', '--operation', 'run',
+        '--input', inputFile, '--run-dir', directory, '--submission-id', key);
+    }));
+    assert.equal(new Set(receipts.map(receipt => receipt.taskId)).size, count);
+    for (const receipt of receipts) assert.equal(receipt.acceptance, 'accepted');
+    const directories = receipts.map(receipt => ({ directory: receipt.runDir }));
+    const results = await Promise.all(directories.map(done));
+    for (const [index, task] of directories.entries()) {
+      successful(task, results[index]);
+      const receipt = receipts[index];
+      const observed = await call('submission-status', '--store', store.root, '--run-dir', receipt.runDir, '--submission-id', receipt.submissionId);
+      assert.equal(observed.taskId, receipt.taskId);
+      assert.equal(observed.state.journal.hash, results[index].journal.hash);
+    }
+  }
+});
+
+test('an accepted supervisor waits out a short registry lock during startup', { timeout: 30000 }, async t => {
+  const { store, start } = setup(t);
+  const lock = path.join(store.root, '.lock'), open = fs.openSync;
+  let release;
+  fs.openSync = (file, ...args) => {
+    if (typeof file === 'string' && path.basename(file) === 'supervisor.log') {
+      fs.mkdirSync(lock);
+      release = setTimeout(() => fs.rmdirSync(lock), 900);
+    }
+    return open(file, ...args);
+  };
+  try {
+    const task = await start();
+    successful(task, await done(task));
+    assert.equal(store.status().lock.locked, false);
+  } finally { fs.openSync = open; if (release) clearTimeout(release); }
 });
 
 test('F2 concurrent A faults preserve B/C output, progress, artifacts and exit evidence', { timeout: 100000 }, async t => {

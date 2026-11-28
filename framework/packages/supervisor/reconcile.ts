@@ -8,7 +8,7 @@ import { EffectCoordinator, unresolvedEffects, effectReceipts } from '../persist
 import { ModuleStore } from '../registry/store.js';
 import { inspect } from '../registry/index.js';
 import { readJson } from '../registry/files.js';
-import { regularPath, atomicWrite } from '../registry/storage.js';
+import { regularPath, atomicWrite, waitForStore } from '../registry/storage.js';
 import { verifyRuntime } from '../registry/runtime.js';
 import { processIdentity } from '../windows-process/index.js';
 import { fail } from '../protocol/errors.js';
@@ -18,7 +18,7 @@ import type { Json } from '../protocol/json.js';
 export async function reconcileTask(runDir: string) {
   const directory = regularPath(runDir), plan = loadPlan(directory);
   if (plan.frameworkDigest !== frameworkDigest()) fail('versionMismatch', '核验需要原精确框架，不能改绑旧任务');
-  const store = new ModuleStore(plan.store), retained = store.resolveReference(plan.taskId);
+  const store = new ModuleStore(plan.store), retained = await waitForStore(() => store.resolveReference(plan.taskId));
   if (retained.reference.referenceDigest !== plan.referenceDigest) fail('versionMismatch', '任务精确引用不匹配');
   verifyRuntime(plan.runtime);
   if (inspect(path.join(directory, 'package')).digest !== plan.packageDigest) fail('versionMismatch', '任务模块包摘要变化');

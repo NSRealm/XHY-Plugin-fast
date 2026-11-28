@@ -2,7 +2,7 @@
 
 面向“协会易”后台（普通协会会话、MMS 申请人会话、超管共享凭证）的 Windows 本地鉴权、契约校验与域插件化工具集。
 
-- **运行环境**：Windows 10/11，Node.js 22.13+（`@xhy/framework` 跨语言验收使用 Node 26.13.0 与 Python 3.14+）
+- **运行环境** Windows 10/11，宿主 Node.js 22.13+。域框架使用 `framework/upstream.lock.json` 固定的 Windows x64 Node 26.13.0。DSH 或域 CLI 可通过 `XHY_FRAMEWORK_NODE` 选择该解释器。离线 Python 模块使用 `framework/python.lock.json` 对应的解释器。
 - **快速入口**：先读 [功能清单.md](功能清单.md) 与 [AGENTS.md](AGENTS.md)
 - **历史变更**：完整版本演进记录见 [CHANGELOG.md](CHANGELOG.md)
 
@@ -33,7 +33,8 @@ node plugins/activity/cli.cjs help
 node xhy.cjs domain member ops --effect write
 
 # 3. DeepSeek Harness 安装与本地任务控制台预览
-dsh plugin --profile web add "github:remingtonuha54768-web/XHY-plugin-v1#main"
+$env:XHY_FRAMEWORK_NODE = 'C:\Toolchains\node-v26.13.0-win-x64\node.exe'
+dsh plugin --profile web add 'D:\Releases\xhy-dsh'
 npm run dsh:ui           # 启动 127.0.0.1:18910 独立任务控制台预览（详见 dsh-plugin/README.md）
 
 # 4. 会话登录与核验
@@ -45,12 +46,15 @@ npm run sign:check
 npm run catalog:check
 npm run dependencies:check
 npm run test:dsh-plugin  # DeepSeek Harness 原生适配壳 + Web UI + SSE 离线测试
+npm run dsh:benchmark -- --repo . --out outputs/dsh-benchmark --version local
 npm test                 # 全量 CJS + 子项目测试（scripts/run-tests.cjs）
 npm run test:unit        # 仅无浏览器单元测试
 npm run test:browser     # 仅 Edge/Patchright 浏览器测试
 npm run test:framework   # @xhy/framework TS + Win32 Job Object 测试
 npm run test:wechat      # wechat-article Python 测试
 ```
+
+已构建分发目录生成、源码安装与回退流程见 [DSH 安装与使用说明](dsh-plugin/README.md)。
 
 ## 目录结构
 

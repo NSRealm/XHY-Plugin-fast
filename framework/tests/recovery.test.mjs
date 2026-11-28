@@ -7,7 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
 import { root } from './helpers.mjs';
 import { ModuleStore } from '../dist/packages/registry/store.js';
-import { submitTask, taskStatus, cancelTask, loadPlan } from '../dist/packages/supervisor/tasks.js';
+import { submitTask, submissionStatus, taskStatus, cancelTask, loadPlan } from '../dist/packages/supervisor/tasks.js';
 import { reconcileTask } from '../dist/packages/supervisor/reconcile.js';
 import { initializeSimulation } from '../dist/packages/testkit/fake-write.js';
 import { EffectCoordinator, simulationScopeKey } from '../dist/packages/persistence/effects.js';
@@ -127,6 +127,13 @@ test('F3 cancellation after transmission preserves unknown until read-only verif
   await waitFor(() => calls(a).length, n => n === 1);
   assert.equal((await cancelTask(a.directory)).cancellation, 'requested');
   const ended = await done(a); assert.equal(ended.status, 'needsReview'); assert.equal(ended.cancelRequested, true); assert.equal(ended.effects[0].outcome, 'unknown');
+  for (let check = 0; check < 2; check++) {
+    const observed = submissionStatus(a.options.store, a.options.submissionId, a.directory);
+    assert.equal(observed.acceptance, 'accepted');
+    assert.equal(observed.state.status, 'needsReview');
+    assert.equal(observed.state.effects[0].outcome, 'unknown');
+    assert.equal(calls(a).length, 1);
+  }
   const reconciled = await reconcileTask(a.directory); assert.equal(reconciled.status, 'cancelled'); assert.equal(reconciled.effects[0].outcome, 'accepted'); assert.equal(calls(a).length, 1);
 });
 

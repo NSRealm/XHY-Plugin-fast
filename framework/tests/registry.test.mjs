@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { inspect, discover, assertPinned, validateOperation } from '../dist/packages/registry/index.js';
+import { compileSchema } from '../dist/packages/protocol/schema.js';
 import { temporary, moduleAt, mutate, sample } from './helpers.mjs';
 
 test('static inspection fingerprints a complete package and validates string IDs in input and output', () => {
@@ -79,4 +80,18 @@ test('new versions coexist statically while older inspection remains pinned', t 
   assertPinned(record); assert.equal(record.manifest.version, '1.0.0');
   mutate(old, manifest => { manifest.version = '1.0.1'; });
   assert.throws(() => assertPinned(record), { code: 'versionMismatch' });
+});
+test('compiled schema cache is content keyed and keeps reused IDs in separate documents', () => {
+  const id = 'https://synthetic.invalid/shared-schema';
+  const text = { $id: id, $defs: { value: { type: 'string' } }, $ref: '#/$defs/value' };
+  const first = compileSchema(text);
+  assert.equal(first('sample'), true);
+  assert.equal(first(3), false);
+  assert.equal(compileSchema({ $ref: text.$ref, $defs: text.$defs, $id: id }), first);
+  const different = compileSchema({ ...text, $defs: { value: { type: 'number' } } });
+  assert.notEqual(different, first);
+  assert.equal(different(3), true);
+  assert.equal(different('sample'), false);
+  for (let i = 0; i < 2; i++) assert.throws(() => compileSchema({ $ref: 'https://synthetic.invalid/external' }), { code: 'manifestInvalid' });
+  assert.equal(compileSchema(text)('sample'), true);
 });

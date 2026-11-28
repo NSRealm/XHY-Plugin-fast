@@ -35,6 +35,23 @@ test('F4 real Node/Python DAG uses verified outputs and matches standalone invoc
   assert.equal(direct.status, 'completed'); assert.deepEqual(direct.output, result.nodes[0].output); assert.equal(direct.artifacts[0].sha256, result.nodes[0].artifacts[0].sha256);
   fs.writeFileSync(path.join(flow.directory, 'workflow-state.json'), '{not-a-cache}'); successful(flow, workflowStatus(flow.directory));
   assert.equal((await launchWorkflow(flow.directory, 'resume')).status, 'completed');
+
+  await waitFor(() => processIdentity(result.supervisorPid, result.supervisorTicks), owner => owner.state === 'exited');
+  const { plan } = readWorkflow(flow.directory), journal = readJournal(flow.directory, plan);
+  const terminal = journal.events.findLastIndex(event => event.type === 'state.recorded' && event.payload.state.status === 'completed');
+  assert.ok(terminal > 0);
+  const stale = Buffer.from(journal.events.slice(0, terminal).map(event => JSON.stringify(event) + '\n').join(''));
+  const log = path.join(flow.directory, 'journal/events.jsonl'), read = fs.readFileSync;
+  let first = true;
+  fs.readFileSync = (file, ...args) => {
+    if (file === log && first) { first = false; return stale; }
+    return read(file, ...args);
+  };
+  try {
+    const observed = workflowStatus(flow.directory);
+    successful(flow, observed);
+    assert.equal(observed.journal.hash, result.journal.hash);
+  } finally { fs.readFileSync = read; }
 });
 
 test('F4 preparation rejects cycles, hidden dependencies, incompatible fields and ambiguous providers before launching', { timeout: 20000 }, async t => {

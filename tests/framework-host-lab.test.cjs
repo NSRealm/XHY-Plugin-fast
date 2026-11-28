@@ -98,7 +98,6 @@ test('committed journal prefix permits append but detects truncation, byte repla
     fs.writeFileSync(file, 'changed!!\n'); assert.throws(() => checkPrefix(dir, expected), /prefix/);
     const link = path.join(dir, 'alias'); fs.symlinkSync(path.join(dir, 'journal'), link, 'junction');
     assert.throws(() => within(dir, path.join(link, 'events.jsonl')), /Links/);
-    fs.unlinkSync(link);
     fs.linkSync(file, path.join(dir, 'hardlink')); assert.throws(() => checkPrefix(dir, expected), /regular/);
   } finally {
     assert.equal(path.dirname(path.resolve(dir)), path.resolve(os.tmpdir())); assert.ok(path.basename(dir).startsWith('xhy-host-unit-'));

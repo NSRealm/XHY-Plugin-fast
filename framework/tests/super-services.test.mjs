@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { root } from './helpers.mjs';
+import { resolveTestFixtures } from '../scripts/test-fixtures.mjs';
 import { ServiceBroker } from '../dist/packages/services/broker.js';
 import { executionServices, checkIdentity, checkProvider } from '../dist/packages/services/contracts.js';
 import {
@@ -18,9 +19,9 @@ import { inspect } from '../dist/packages/registry/index.js';
 import { frameworkDigest } from '../dist/packages/runtime/framework.js';
 import { unresolvedEffects } from '../dist/packages/persistence/effects.js';
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const TEST_CERT = path.join(REPO_ROOT, 'test-fixtures/ssl-test-only.pem');
-const TEST_KEY = path.join(REPO_ROOT, 'test-fixtures/ssl-test-only.key');
+const fixtures = resolveTestFixtures(root);
+const TEST_CERT = fixtures['ssl-test-only.pem'];
+const TEST_KEY = fixtures['ssl-test-only.key'];
 
 const FAKE_SUPER_SESSION = {
   schema: 1,
@@ -380,7 +381,7 @@ test('xhy-super sslDeploy reads DPAPI-encrypted deployPasswordFile, blocks missi
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  const protectScript = path.join(REPO_ROOT, 'protect.ps1');
+  const protectScript = fixtures['protect.ps1'];
   const secretPw = 'dpapi-protected-ssl-deploy-pw-9876';
   const cipher = execFileSync(
     'powershell',

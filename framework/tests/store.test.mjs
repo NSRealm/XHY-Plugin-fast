@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { promisify } from 'node:util';
 import { ModuleStore } from '../dist/packages/registry/store.js';
 import { withStoreLock, waitForStore } from '../dist/packages/registry/storage.js';
 import { FrameworkError } from '../dist/packages/protocol/errors.js';
@@ -16,6 +17,7 @@ function fixture(t) {
 }
 const pin = record => ({ id: record.id, version: record.version, recordDigest: record.recordDigest });
 const packageFile = (store, record, file) => path.join(store.root, 'packages', record.recordDigest, 'package', file);
+const exec = promisify(execFile);
 test('workflow registry wait acquires released locks but never repeats an entered mutation', async t => {
   const { store } = fixture(t), lock = path.join(store.root, '.lock'); fs.mkdirSync(lock);
   const timer = setTimeout(() => fs.rmdirSync(lock), 120); t.after(() => clearTimeout(timer));
@@ -25,6 +27,18 @@ test('workflow registry wait acquires released locks but never repeats an entere
   assert.equal(calls, 2); assert.equal(fs.existsSync(lock), false);
   await assert.rejects(() => waitForStore(() => withStoreLock(store.root, () => { calls++; return withStoreLock(store.root, () => ++calls); })), e => e.code === 'storeBusy');
   assert.equal(calls, 3); assert.equal(fs.existsSync(lock), false);
+});
+
+test('registry wait can be cancelled or expire without touching the current lock', async t => {
+  const { store } = fixture(t);
+  const lock = path.join(store.root, '.lock');
+  fs.mkdirSync(lock);
+  const controller = new AbortController();
+  const pending = waitForStore(() => withStoreLock(store.root, () => assert.fail('lock acquired')), { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  await assert.rejects(() => waitForStore(() => withStoreLock(store.root, () => assert.fail('lock acquired')), { timeoutMs: 80 }), { code: 'storeBusy' });
+  assert.ok(fs.existsSync(lock));
 });
 function child(t, mode, store, source) {
   const process = spawn(globalThis.process.execPath, [path.join(root, 'tests/registry-child.mjs'), mode, store.root, source], {
@@ -125,6 +139,37 @@ test('a corrupt package is unavailable without hiding a different healthy module
   assert.throws(() => store.resolve(pin(bad)), { code: 'versionMismatch' });
 });
 
+test('targeted list and final Profile selections skip unrelated installed packages', { timeout: 45000 }, t => {
+  const { directory, source, store } = fixture(t);
+  const chosen = store.install(source);
+  const others = Array.from({ length: 10 }, (_, i) => store.install(moduleAt(directory, 'other-' + i, manifest => { manifest.id = 'example.other-' + i; })));
+  const otherRoots = new Set(others.map(module => path.dirname(packageFile(store, module, 'module.json'))));
+  const original = fs.readdirSync;
+  const visited = [];
+  fs.readdirSync = (file, ...args) => {
+    if (typeof file === 'string' && otherRoots.has(file)) visited.push(file);
+    return original(file, ...args);
+  };
+  try {
+    assert.deepEqual(store.list({ id: 'example.missing', version: '1.0.0' }), []);
+    assert.equal(store.list({ id: chosen.id, version: chosen.version })[0].packageDigest, chosen.packageDigest);
+    const profileLayers = [{ source: 'bundle:synthetic', profile: profile([selection(others[0].id), selection()]) }];
+    const config = { ...profile([selection()]), bundles: ['synthetic'] };
+    const override = profile([{ ...selection(others[0].id), enabled: false }]);
+    const prepared = store.prepareProfile(config, profileLayers, override);
+    const expected = prepared.plan.digest;
+    assert.deepEqual(prepared.plan.modules.map(module => module.id), [chosen.id]);
+    assert.equal(store.pinProfile(profile(), 'unrelated-reference', 'task').pins[0].recordDigest, chosen.recordDigest);
+    assert.equal(prepared.pin('selected-reference', 'task').plan.digest, expected);
+    store.setEnabled(pin(chosen), false);
+    assert.throws(() => prepared.pin('disabled-reference', 'task'), { code: 'dependencyUnavailable' });
+    assert.equal(store.resolveReference('selected-reference').installations[0].recordDigest, chosen.recordDigest);
+    assert.deepEqual(visited, []);
+    assert.equal(store.list().length, 11);
+    assert.equal(new Set(visited).size, 10);
+  } finally { fs.readdirSync = original; }
+});
+
 test('corrupt reference metadata blocks deletion conservatively and is never silently dropped', t => {
   const { source, store } = fixture(t), record = store.install(source), reference = store.pinProfile(profile(), 'task-1', 'task');
   fs.writeFileSync(path.join(store.root, 'references', reference.referenceDigest + '.json'), '{}');
@@ -205,6 +250,25 @@ test('two real concurrent installers never publish duplicate or partial versions
   const statuses = results.map(result => { assert.ok([0, 1].includes(result.code), result.stderr); const value = JSON.parse(result.stdout); return value.status ?? value.code; });
   assert.ok(statuses.includes('installed')); assert.ok(statuses.every(status => ['installed', 'already-installed', 'storeBusy'].includes(status)));
   assert.equal(store.list().length, 1); assert.equal(store.list()[0].status, 'available');
+});
+
+test('CLI handles concurrent store initialization, install and enable using the same verified repository', { timeout: 30000 }, async t => {
+  const directory = temporary(t), source = moduleAt(directory, 'source'), store = path.join(directory, 'new-store');
+  const cli = async (...args) => JSON.parse((await exec(process.execPath, [path.join(root, 'dist/apps/cli/main.js'), ...args, '--store', store],
+    { windowsHide: true, encoding: 'utf8' })).stdout);
+  const [first, second] = await Promise.all([cli('store', 'init', '--if-missing', 'true'), cli('store', 'init', '--if-missing', 'true')]);
+  assert.equal(first.storeId, second.storeId);
+  const receipts = await Promise.all(Array.from({ length: 4 }, () => cli('module', 'install', '--directory', source)));
+  assert.equal(receipts.filter(result => result.status === 'installed').length, 1);
+  assert.ok(receipts.every(result => result.recordDigest === receipts[0].recordDigest && result.enabled));
+  const selected = ['--id', receipts[0].id, '--version', receipts[0].version];
+  const exact = [...selected, '--digest', receipts[0].recordDigest];
+  await cli('module', 'disable', ...exact);
+  assert.equal((await cli('module', 'list', ...selected))[0].status, 'disabled');
+  const enabled = await Promise.all([cli('module', 'enable', ...exact), cli('module', 'enable', ...exact)]);
+  assert.ok(enabled.every(result => result.enabled));
+  assert.equal((await cli('module', 'list', ...selected))[0].status, 'available');
+  await assert.rejects(() => cli('module', 'list', '--id', receipts[0].id), error => JSON.parse(error.stderr).code === 'inputInvalid');
 });
 
 test('anonymous interrupted locks are never cleared by a time-based heuristic', t => {

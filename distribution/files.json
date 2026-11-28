@@ -715,6 +715,7 @@
   "packages/core/cli-result.cjs": "packages/core/cli-result.cjs",
   "packages/core/diagnostics.cjs": "packages/core/diagnostics.cjs",
   "packages/core/domain-cli.cjs": "packages/core/domain-cli.cjs",
+  "packages/core/framework-runtime.cjs": "packages/core/framework-runtime.cjs",
   "packages/core/registry.cjs": "packages/core/registry.cjs",
   "packages/core/runs/capabilities.cjs": "packages/core/runs/capabilities.cjs",
   "packages/core/runs/locks.cjs": "packages/core/runs/locks.cjs",

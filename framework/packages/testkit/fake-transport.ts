@@ -108,7 +108,16 @@ export async function stopSimulation(directory: string) {
   if (before.status === 'stopped') return before;
   await requestSimulation(directory, 'stop');
   const deadline = Date.now() + 5000;
-  while (Date.now() < deadline) { const current = simulationStatus(directory); if (current.status === 'stopped') return current; await new Promise(resolve => setTimeout(resolve, 40)); }
+  while (Date.now() < deadline) {
+    try {
+      const current = simulationStatus(directory);
+      if (current.status === 'stopped') return current;
+    } catch (error) {
+      // The acknowledged owner can remove owner.json just before removing the lease directory.
+      if (!(error instanceof FrameworkError) || error.code !== 'storeBusy') throw error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
   return { ...before, status: 'stop-unknown' };
 }
 export async function sendSimulation(simulation: Simulation, request: FakeRequest, expectedFramework: string) {

@@ -75,6 +75,7 @@ if ($LASTEXITCODE -ne 0) { throw '仓库初始化失败；请使用全新目录'
 $installed = node framework/dist/apps/cli/main.js module install --store $registryPath --directory framework/examples/modules/echo | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw '安装失败' }
 node framework/dist/apps/cli/main.js module list --store $registryPath
+node framework/dist/apps/cli/main.js module list --store $registryPath --id example.echo --version 1.0.0
 node framework/dist/apps/cli/main.js profile explain --store $registryPath --profile framework/profiles/minimal.json
 
 $reference = node framework/dist/apps/cli/main.js profile pin --store $registryPath --profile framework/profiles/minimal.json --owner demo-task-1 --kind task | ConvertFrom-Json
@@ -91,6 +92,8 @@ node framework/dist/apps/cli/main.js module remove --store $registryPath --id $i
 `module resolve/enable/disable/remove` 均要求精确 `id + version + recordDigest`。`packageDigest` 是包内文件摘要，安装时可用 `--package-digest` 核对；`recordDigest` 还包括解释器记录，不能混用。相同 ID/版本不能覆盖为其他内容或解释器，卸载也保留这一约束；新内容需发布新版本。重复安装不自动启用已停用版本。
 
 `module list --directory` 的 `available` 仅表示静态检查通过；`--store` 还验证安装记录及固定解释器字节。两者都不代表业务初始化成功。坏包显示为 `unavailable`，其他正常包继续可见；共享目录损坏会报 `storeCorrupt`，不会重建为空仓库。
+
+仓库列表可用 `--id` 与 `--version` 精确筛选，返回格式仍为数组。并发初始化可用 `store init --if-missing true`，框架会核验已发布的仓库头和目录。CLI 安装与启用在正常写锁竞争时短暂等待。配置层合并后只核验最终选择的模块，固定引用时复核对应的安装记录。
 
 `profile pin` 冻结组合配置、提供者、包摘要及安装记录，owner 不允许改绑或在释放后复用。停用只阻止新组合选择，旧引用仍通过 `reference show` 解析原版本。卸载检查所有活动引用；坏引用也保留卸载保护。`reference release` 只释放本地的 `task` 保留声明，不是任务完成、取消或外部写入回滚。F3 假服务会从原任务派生 `pending` 精确引用，禁止手工释放。只有效果结清、任务终态及进程清理均有持久证据时，平台才自动退役派生引用；原 task 引用保持不变。物理 GC 未实现。
 
@@ -135,6 +138,8 @@ node framework/scripts/package-check.mjs --out outputs/framework-package-check
 
 脚本先构建，再按白名单生成带文件摘要的 `.tgz`，解压到仓库外的新临时目录，执行离线 `npm ci`、工具链检查、组合/协议演示、CLI 仓库生命周期、Node/Python 真实任务及假服务响应丢失后的核验与重复提交检查，最后运行全套框架测试。打包入口的任务检查发生在包外重建之前。清空 `NODE_PATH/NODE_OPTIONS/PYTHONPATH`，Python 还使用 `-I -S -B`。报告和日志保存在指定目录，临时验证目录可回查；解释器本身不包含在框架包内。
 
+验收包在 `tests/fixtures/` 中携带 DPAPI 脚本和公开的 SSL 合成测试样本。两组超管测试使用包内文件和本地模拟传输。
+
 它是框架自身的开发验证包，不是旧 `distribution.cjs` 的业务运行版本。根项目源码 ZIP 包含 framework 源码；旧自包含业务分发仅附带说明，不捎带这套新运行时。不要在已封存的旧分发目录内安装新依赖，否则会改变其文件摘要。
 
 ## 本地任务执行
@@ -156,6 +161,8 @@ Python 使用相同 task 命令；安装时 `module install --runtime <精确Pyt
 新提交需要新目录，固定 Profile、模块/解释器/框架摘要及版本引用。建议显式提供 `--submission-id <唯一稳定键>`；相同键和相同请求返回原 taskId，摘要或目录冲突拒绝，准备中断返回 unknown，不另起执行。CLI 在 task.accepted 落盘后返回 accepted；这不代表执行成功，最终检查 status、cleanupStatus、effects 和 artifacts。CLI 退出不会取消任务。status 只读，cancel 请求协作取消，250 ms 后可终止该调用的 Job。
 
 报告分别记录输出、进度、产物 SHA-256、原生退出与清理。守护进程被强杀时 OS 仍会清理 Job，但确认丢失，报告保留 cleanupStatus=unknown。`task status` 在任务失败时也正常输出状态，调用者必须检查 status/error；进程退出码仅表示查询命令是否成功。
+
+提交返回异常且已经取得原提交键和目录时，使用 `task submission-status --store <仓库> --submission-id <原键> --run-dir <原目录>`。查询从已登记的提交和任务日志读取受理状态。提交状态未知时继续查询原目录，已有任务通过 `task status` 或 `task reconcile` 回查。
 
 当前 `journal/events.jsonl` 是事实来源，`state.json` 只是可丢弃缓存。日志记录 taskId、planDigest、序号、前一摘要与事件摘要，每次确认前 fsync。尾部残片由 reconcile 保存证据后截断；完整帧损坏直接拒绝。产物独立保存、fsync、journal 提交后才可见，孤立文件不作为已提交产物。终态查询和核验会复核产物摘要，缺失或改变时不报告 completed。
 

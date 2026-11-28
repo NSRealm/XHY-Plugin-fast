@@ -6,9 +6,15 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
+const { createHash } = require('node:crypto');
+const { execFile, execFileSync } = require('node:child_process');
+const { promisify } = require('node:util');
 const { pathToFileURL } = require('node:url');
 
 const ROOT = path.resolve(__dirname, '..');
+const load = file => import(pathToFileURL(file).href);
+const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+const articleInput = require('../test-fixtures/dsh-article-convert.json');
 
 test('DSH bundle manifest, exports, and cordis.patch.yml satisfy DeepSeek Harness 0.2.x contract', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
@@ -103,6 +109,14 @@ test('dsh-plugin host half loads in real @deepseek-ai/cordis Context, registers 
     }, {}),
     { code: 'XHY_READONLY_BLOCKED' }
   );
+  await assert.rejects(() => registeredTools.get('xhy_task_submit').execute({
+    domain: 'site', operation: 'website.list', input: {},
+    identity: { kind: 'association', shId: '90071992547409931230', branchId: '0', adminId: '1' },
+  }, {}), { code: 'XHY_IDENTITY_MISMATCH' });
+  await assert.rejects(() => registeredTools.get('xhy_task_submit').execute({
+    domain: 'member', operation: 'list', input: {},
+    identity: { kind: 'super', scope: 'all' },
+  }, {}), { code: 'XHY_IDENTITY_MISMATCH' });
 
   // 5. WebServer prefix + exact SSE routes mounted with auth: 'required'
   const apiRoute = registeredRoutes.find(r => r.kind === 'prefix' && r.path === '/api/xhy-admin');
@@ -138,6 +152,190 @@ test('dsh-plugin host half loads in real @deepseek-ai/cordis Context, registers 
   const tasksHttp = await fetch(`http://127.0.0.1:${port}/api/xhy-admin/tasks`).then(r => r.json());
   assert.equal(tasksHttp.ok, true);
   assert.deepEqual(tasksHttp.tasks, []);
+  assert.equal(fs.existsSync(path.join(tmp, 'framework-store')), false);
+  assert.equal(fs.existsSync(path.join(tmp, 'runs')), false);
+});
+
+test('framework discovery and write preview work when the executable bundle is missing', async t => {
+  const { resolveFrameworkInfo, getFrameworkDigest } = await load(path.join(ROOT, 'dsh-plugin/src/runtime.mjs'));
+  const { XhyTaskStore } = await load(path.join(ROOT, 'dsh-plugin/src/task-store.mjs'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-missing-dist-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const framework = path.join(dir, 'framework');
+  fs.mkdirSync(framework);
+  for (const name of ['package.json', 'upstream.lock.json']) fs.copyFileSync(path.join(ROOT, 'framework', name), path.join(framework, name));
+  const moduleDir = path.join(dir, 'plugins/article/module');
+  fs.mkdirSync(path.dirname(moduleDir), { recursive: true });
+  fs.cpSync(path.join(ROOT, 'plugins/article/module'), moduleDir, { recursive: true });
+  const tasks = new XhyTaskStore({ repoRoot: dir, dataDir: path.join(dir, 'data') });
+  const info = resolveFrameworkInfo(dir);
+  assert.equal(info.distReady, false);
+  assert.equal(info.executionReady, false);
+  assert.ok(info.issues.some(issue => issue.code === 'XHY_FRAMEWORK_NATIVE_UNAVAILABLE'));
+  await assert.rejects(() => getFrameworkDigest(dir), { code: 'XHY_FRAMEWORK_NOT_BUILT' });
+  const preview = await tasks.submitTask({ domain: 'article', operation: 'delete', input: {} });
+  assert.equal(preview.preview, true);
+  assert.equal(fs.existsSync(tasks.dataDir), false);
+  const prior = process.env.XHY_FRAMEWORK_NODE;
+  try {
+    process.env.XHY_FRAMEWORK_NODE = path.join(dir, 'foreign-node.exe');
+    fs.writeFileSync(process.env.XHY_FRAMEWORK_NODE, 'different binary');
+    assert.ok(resolveFrameworkInfo(dir).issues.some(issue => issue.code === 'XHY_FRAMEWORK_NODE_MISMATCH'));
+  } finally {
+    if (prior === undefined) delete process.env.XHY_FRAMEWORK_NODE;
+    else process.env.XHY_FRAMEWORK_NODE = prior;
+  }
+});
+
+test('DSH consults only the exact module and shares cold preparation without caching installed state', async t => {
+  const { XhyTaskStore } = await load(path.join(ROOT, 'dsh-plugin/src/task-store.mjs'));
+  const { getModulePackageDigest } = await load(path.join(ROOT, 'dsh-plugin/src/runtime.mjs'));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-dsh-install-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const directory = path.join(ROOT, 'plugins/member/module');
+  const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'module.json')));
+  const packageDigest = await getModulePackageDigest(directory);
+  const record = { id: manifest.id, version: manifest.version, packageDigest, recordDigest: 'a'.repeat(64), enabled: true };
+  const calls = [];
+  let listed = [];
+  const tasks = new XhyTaskStore({ dataDir, async runFramework(args) {
+    calls.push(args.slice(0, 2).join(' '));
+    if (args[0] === 'store') {
+      assert.deepEqual(args.slice(-2), ['--if-missing', 'true']);
+      fs.mkdirSync(tasks.storeDir);
+      fs.writeFileSync(path.join(tasks.storeDir, 'catalog.json'), '{}');
+      return { storeId: 'synthetic' };
+    }
+    if (args[1] === 'list') {
+      assert.deepEqual(args.slice(-4), ['--id', manifest.id, '--version', manifest.version]);
+      return listed;
+    }
+    if (args[1] === 'install') {
+      assert.deepEqual(args.slice(-2), ['--package-digest', packageDigest]);
+      listed = [{ ...record, state: 'installed', status: 'available' }];
+      return { ...record, status: 'installed' };
+    }
+    assert.equal(args[1], 'enable');
+    assert.equal(args.at(-1), record.recordDigest);
+    return { ...record, state: 'installed', status: 'enabled' };
+  } });
+  const [a, b] = await Promise.all([tasks.ensureDomainInstalled('member'), tasks.ensureDomainInstalled('member')]);
+  assert.deepEqual(a, b);
+  assert.deepEqual(calls, ['store init', 'module list', 'module install']);
+  assert.equal((await tasks.buildProfile('member', a)).modules[0].digest, packageDigest);
+  calls.length = 0;
+  assert.deepEqual(await tasks.ensureDomainInstalled('member'), a);
+  assert.deepEqual(calls, ['module list']);
+  listed = [{ ...record, enabled: false, state: 'installed', status: 'disabled' }];
+  calls.length = 0;
+  await tasks.ensureDomainInstalled('member');
+  assert.deepEqual(calls, ['module list', 'module enable']);
+  for (const [response, code] of [
+    [{ modules: [] }, 'XHY_INVALID_OUTPUT'],
+    [[{ ...record, state: 'installed', status: 'unavailable', error: { code: 'manifestInvalid', message: 'synthetic broken package' } }], 'manifestInvalid'],
+    [[{ ...record, state: 'installed', status: 'available', packageDigest: 'f'.repeat(64) }], 'versionMismatch'],
+  ]) {
+    listed = response;
+    calls.length = 0;
+    await assert.rejects(() => tasks.ensureDomainInstalled('member'), { code });
+    assert.deepEqual(calls, ['module list']);
+  }
+});
+
+test('DSH keeps a durable receipt on partial submission and only reads the original status', async t => {
+  const { XhyTaskStore } = await load(path.join(ROOT, 'dsh-plugin/src/task-store.mjs'));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-dsh-receipt-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const taskId = 'fixture-task-id';
+  const calls = [];
+  let bound;
+  const store = new XhyTaskStore({ dataDir, async runFramework(args) {
+    calls.push(args[1]);
+    const option = name => args[args.indexOf('--' + name) + 1];
+    const receipt = { taskId, submissionId: option('submission-id'), runDir: option('run-dir') };
+    if (args[1] === 'submit') {
+      bound = receipt;
+      throw Object.assign(new Error('synthetic interrupted acceptance'), { code: 'storeBusy', detail: { submission: receipt } });
+    }
+    assert.deepEqual(receipt, bound);
+    return { ...receipt, acceptance: 'unknown', state: { status: 'acceptance-unknown' } };
+  } });
+  store.ensureDomainInstalled = async () => ({ moduleId: 'article.wechat-input', version: '1.0.0' });
+  const result = await store.submitTask({ domain: 'article-convert', operation: 'convert', input: articleInput, submissionId: 'fixture-submission' });
+  assert.equal(result.accepted.acceptance, 'unknown');
+  assert.equal(result.task.taskId, taskId);
+  assert.equal((await store.getTaskStatus(taskId)).status, 'acceptance-unknown');
+  assert.equal((await store.reconcileTask(taskId)).status, 'acceptance-unknown');
+  assert.deepEqual(calls, ['submit', 'submission-status', 'submission-status', 'submission-status']);
+});
+
+test('offline article conversion through registered public DSH tools', { timeout: 120000, skip: !process.env.XHY_PYTHON && 'requires locked XHY_PYTHON' }, async t => {
+  const repoRoot = process.env.XHY_DSH_TEST_ROOT ?? ROOT;
+  const { Context } = await load(path.join(repoRoot, 'framework/node_modules/@deepseek-ai/cordis/lib/index.js'));
+  const plugin = await load(path.join(repoRoot, 'dsh-plugin/index.mjs'));
+  const { resolveFrameworkInfo } = await load(path.join(repoRoot, 'dsh-plugin/src/runtime.mjs'));
+  const { XhyTaskStore } = await load(path.join(repoRoot, 'dsh-plugin/src/task-store.mjs'));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-dsh-convert-'));
+  const defs = new Map();
+  const ctx = new Context();
+  const { promise: ready, resolve: registered } = Promise.withResolvers();
+  ctx.provide('tools', { register(def) { defs.set(def.name, def); if (defs.size === 6) registered(); return () => defs.delete(def.name); } });
+  const fork = ctx.plugin(plugin, { repoRoot, dataDir });
+  t.after(() => { fork.dispose(); fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+  const info = resolveFrameworkInfo(repoRoot);
+  assert.equal(info.executionReady, true, JSON.stringify(info.issues));
+  await ready;
+  const submit = args => defs.get('xhy_task_submit').execute({ domain: 'article-convert', operation: 'convert', input: articleInput, waitMs: 0, ...args }, {});
+  const status = taskId => defs.get('xhy_task_status').execute({ taskId }, {});
+  const submitWith = submissionId => submit({ submissionId });
+
+  async function verify(result) {
+    assert.equal(result.accepted.acceptance, 'accepted');
+    const deadline = performance.now() + 20000;
+    let state = await status(result.accepted.taskId);
+    while (!['completed', 'failed', 'needsReview', 'cancelled'].includes(state.status) && performance.now() < deadline) {
+      state = await status(result.accepted.taskId);
+    }
+    assert.equal(state.status, 'completed', JSON.stringify(state.error));
+    assert.equal(state.cleanupStatus, 'verified');
+    assert.equal(state.output.count, 1);
+    assert.equal(state.output.files.length, 2);
+    for (const file of state.output.files) {
+      const bytes = fs.readFileSync(path.join(state.runDir, 'artifacts', file.artifact.artifactId));
+      assert.equal(sha(bytes), file.artifact.sha256);
+      if (file.path === 'articles.json') assert.match(bytes.toString(), /90071992547409931230/);
+      else assert.equal(bytes.toString(), '<p>中文</p>');
+    }
+  }
+  const cold = await Promise.all(['offline-cold-a', 'offline-cold-b'].map(submitWith));
+  for (const result of cold) await verify(result);
+  const warm = await Promise.all(['offline-warm-a', 'offline-warm-b', 'offline-warm-c', 'offline-warm-d'].map(submitWith));
+  for (const result of warm) await verify(result);
+  const exec = promisify(execFile);
+  const childScript = `
+    import { pathToFileURL } from 'node:url';
+    const [moduleFile, repoRoot, dataDir, submissionId, input] = process.argv.slice(1);
+    const { XhyTaskStore } = await import(pathToFileURL(moduleFile).href);
+    const result = await new XhyTaskStore({ repoRoot, dataDir }).submitTask({
+      domain: 'article-convert', operation: 'convert', input: JSON.parse(input), submissionId,
+    });
+    console.log(JSON.stringify(result));
+  `;
+  const acrossHosts = await Promise.all(['offline-host-a', 'offline-host-b'].map(async submissionId => {
+    const result = await exec(process.execPath, ['--input-type=module', '-e', childScript, path.join(repoRoot, 'dsh-plugin/src/task-store.mjs'),
+      repoRoot, dataDir, submissionId, JSON.stringify(articleInput)], { windowsHide: true, encoding: 'utf8', timeout: 30000 });
+    return JSON.parse(result.stdout);
+  }));
+  for (const result of acrossHosts) await verify(result);
+  assert.equal(new XhyTaskStore({ repoRoot, dataDir }).findTask(cold[0].accepted.taskId).runDir, cold[0].accepted.runDir);
+  const duplicate = await submitWith('offline-cold-a');
+  assert.equal(duplicate.accepted.duplicate, true);
+  assert.equal(duplicate.accepted.taskId, cold[0].accepted.taskId);
+  await assert.rejects(() => submit({ submissionId: 'offline-cold-a', input: { ...articleInput, categoryIds: ['2'] } }), { code: 'dependencyConflict' });
+  const node = process.env.XHY_FRAMEWORK_NODE ?? process.execPath;
+  const catalog = JSON.parse(execFileSync(node, [info.cliPath, 'module', 'list', '--store', path.join(dataDir, 'framework-store')], { encoding: 'utf8' }));
+  assert.equal(catalog.length, 1);
+  assert.equal(catalog[0].enabled, true);
 });
 
 test('dsh-plugin/client.js loads via DSH ModuleLoader, registers settings.section & tool.call.toolview, and renders cleanly', () => {
