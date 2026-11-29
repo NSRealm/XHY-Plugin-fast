@@ -19,6 +19,7 @@ import { verifyArtifacts } from '../persistence/artifacts.js';
 import { requireSimulationDriver, type Simulation } from '../runtime/simulation-contract.js';
 import { assertFrameworkNode, frameworkRoot, frameworkDigest } from '../runtime/framework.js';
 import { checkIdentity, executionServices, type ExecutionIdentity } from '../services/contracts.js';
+import { invoiceApprovalEnv } from '../services/invoice-mark.js';
 export { frameworkRoot, frameworkDigest } from '../runtime/framework.js';
 function storageFailureHint(directory: string) {
   // Diagnostic-only: bounded, private, regular file. This can classify a failure, never authorize a release or success.
@@ -147,8 +148,12 @@ export async function submitTask(options: SubmitOptions) {
     const output = fs.openSync(path.join(directory, 'supervisor.log'), 'wx');
     let child;
     try {
+      const env = cleanEnvironment(path.join(directory, 'work'));
+      if (selected.id === 'invoice' && operation.id === 'orders.mark-invoiced' && process.env[invoiceApprovalEnv]) {
+        env[invoiceApprovalEnv] = process.env[invoiceApprovalEnv];
+      }
       child = spawn(process.execPath, [path.join(frameworkRoot, 'dist/apps/supervisor/main.js'), directory], {
-        cwd: directory, detached: true, windowsHide: true, stdio: ['ignore', output, output], env: cleanEnvironment(path.join(directory, 'work')),
+        cwd: directory, detached: true, windowsHide: true, stdio: ['ignore', output, output], env,
       });
     } finally { fs.closeSync(output); }
     let startupError = false;

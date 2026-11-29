@@ -44,11 +44,12 @@ test('legacy root CLIs are frozen as a compatibility layer (no new root business
     `已冻结的兼容层脚本被意外移除（如需退役须显式更新 contracts/legacy-cli-freeze.json）：${missing.join(', ')}`
   );
 
-  // Verify all 10 native Node business domains remain pure isolated @2.0.1 with zero legacy CLI imports
+  // Verify all 10 native Node business domains retain the reviewed version and executor.
   const domains = ['activity', 'album', 'article', 'cert', 'invoice', 'journal', 'member', 'person', 'questionnaire', 'site'];
   for (const dom of domains) {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'plugins', dom, 'module', 'module.json'), 'utf8'));
-    assert.equal(manifest.version, '2.0.1', `domain ${dom} must be 2.0.1`);
+    const expectedVersion = dom === 'invoice' ? '2.1.6' : '2.0.1';
+    assert.equal(manifest.version, expectedVersion, `domain ${dom} version`);
     for (const op of manifest.operations) {
       assert.equal(op.executor, 'isolated', `domain ${dom}.${op.id} must be native isolated`);
     }

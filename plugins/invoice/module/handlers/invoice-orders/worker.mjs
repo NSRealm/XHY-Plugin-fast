@@ -45,36 +45,8 @@ export async function list(input, _config, context = {}) {
 
   const outTradeNo = a.outTradeNo ?? '';
   const keyword = a.keyword ?? '';
-  const payload = {
-    shId: t.shId,
-    page: a.page,
-    size: a.size,
-    orderType: null,
-    payStatus: null,
-    invoiceStatus: '',
-    subjectId: null,
-    keyword: keyword || null,
-    adminId: null,
-    orderStatus: '',
-    feeId: null,
-    payType: '',
-    outTradeNo,
-    checkStatus: '',
-    invoiceTo: null,
-    invoiceKeyword: null,
-    startTime: '',
-    endTime: '',
-  };
-
-  const res = await callService(context, 'xhy.admin.read/v1', {
-    method: 'json',
-    path: '/pay_notify/orderList',
-    params: payload,
-  });
-  const data = res?.data;
-  if (!data || !Array.isArray(data.list)) fail('响应缺少 data.list');
+  const data = await fetchOrderPage(context, t.shId, { page: a.page, size: a.size, outTradeNo, keyword });
   const total = Number(data.total);
-  if (!Number.isSafeInteger(total) || total < 0) fail('响应 data.total 无效');
   const payCount = Number(data.payCount ?? 0);
   if (!Number.isSafeInteger(payCount) || payCount < 0) fail('响应 data.payCount 无效');
 
@@ -127,4 +99,38 @@ export async function list(input, _config, context = {}) {
     },
     observedAt: new Date().toISOString(),
   };
+}
+
+export async function fetchOrderPage(context, shId, { page, size, outTradeNo = '', keyword = '' }) {
+  const payload = {
+    shId,
+    page,
+    size,
+    orderType: null,
+    payStatus: null,
+    invoiceStatus: '',
+    subjectId: null,
+    keyword: keyword || null,
+    adminId: null,
+    orderStatus: '',
+    feeId: null,
+    payType: '',
+    outTradeNo,
+    checkStatus: '',
+    invoiceTo: null,
+    invoiceKeyword: null,
+    startTime: '',
+    endTime: '',
+  };
+
+  const res = await callService(context, 'xhy.admin.read/v1', {
+    method: 'json',
+    path: '/pay_notify/orderList',
+    params: payload,
+  });
+  const data = res?.data;
+  if (!data || !Array.isArray(data.list)) fail('响应缺少 data.list');
+  const total = Number(data.total);
+  if (!Number.isSafeInteger(total) || total < 0) fail('响应 data.total 无效');
+  return data;
 }

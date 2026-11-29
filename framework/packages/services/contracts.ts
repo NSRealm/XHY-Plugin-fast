@@ -48,6 +48,14 @@ const adminRequestInput = object(
     path: { type: 'string', pattern: '^/[A-Za-z0-9_/-]+$', maxLength: 240 },
     params: { anyOf: [{ type: 'object' }, { type: 'array' }] },
     timeoutMs: { type: 'integer', minimum: 1000, maximum: 300000 },
+    invoiceSelection: {
+      type: 'array', minItems: 1, maxItems: 100,
+      items: object({
+        notifyId: positiveDigitsField,
+        outTradeNo: { type: 'string', minLength: 1, maxLength: 100 },
+        invoiceStatus: { enum: [-1, 0] },
+      }),
+    },
   },
   ['method', 'path', 'params']
 );
@@ -76,6 +84,9 @@ const adminRequestOutput = object(
   },
   ['errno', 'data', 'identity']
 );
+const adminWriteOutput = {
+  oneOf: [adminRequestOutput, object({ status: { const: 'blocked' }, reason: { type: 'string' } })],
+};
 const adminReadOutput = object(
   {
     errno: { type: 'integer' },
@@ -237,7 +248,7 @@ export const serviceContracts = {
   'synthetic.request/v1': { providerKind: 'synthetic-read' as const, operation: 'read', effect: 'externalRead' as const, input: object({ key: idField }), output: object({ ...principal, key: idField, value: { type: 'string', maxLength: 4096 } }) },
   'xhy.identity/v1': { providerKind: 'xhy-admin' as const, operation: 'identify', effect: 'none' as const, input: object({}), output: adminIdentityOutput },
   'xhy.admin.read/v1': { providerKind: 'xhy-admin' as const, operation: 'read', effect: 'externalRead' as const, input: adminReadInput, output: adminReadOutput },
-  'xhy.admin.write/v1': { providerKind: 'xhy-admin' as const, operation: 'write', effect: 'externalWrite' as const, input: adminRequestInput, output: adminRequestOutput },
+  'xhy.admin.write/v1': { providerKind: 'xhy-admin' as const, operation: 'write', effect: 'externalWrite' as const, input: adminRequestInput, output: adminWriteOutput },
   'xhy.admin.upload/v1': { providerKind: 'xhy-admin' as const, operation: 'upload', effect: 'externalWrite' as const, input: adminUploadInput, output: adminUploadOutput },
   'xhy.admin.ledger/v1': { providerKind: 'xhy-admin' as const, operation: 'ledger', effect: 'none' as const, input: adminLedgerInput, output: adminLedgerOutput },
   'xhy.super.read/v1': { providerKind: 'xhy-super' as const, operation: 'read', effect: 'externalRead' as const, input: superRequestInput, output: superRequestOutput },

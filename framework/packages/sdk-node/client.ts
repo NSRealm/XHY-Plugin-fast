@@ -37,7 +37,11 @@ export class WorkerClient {
       const id = payload.requestId as string, waiter = this.#pending.get(id);
       this.#pending.delete(id);
       // Cancellation may already have rejected the local promise; session still records late receipts.
-      if (payload.error) waiter?.reject(remoteError(payload.error)); else waiter?.resolve(payload);
+      if (payload.error) {
+        const error = remoteError(payload.error);
+        if (type === 'service.response' && payload.receipt) Object.assign(error, { receipt: payload.receipt });
+        waiter?.reject(error);
+      } else waiter?.resolve(payload);
     }
   }
   start(features: readonly string[] = FEATURES, requiredFeatures: readonly string[] = []): Promise<Payload> {

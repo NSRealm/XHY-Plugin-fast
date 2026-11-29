@@ -54,6 +54,7 @@ window.__ModuleLoader__.load({
       prepared: '#64748b',
       failed: '#dc2626',
       needsReview: '#d97706',
+      approvalRequired: '#d97706',
       cancelled: '#6b7280',
       preview: '#7c3aed',
     };
@@ -65,7 +66,11 @@ window.__ModuleLoader__.load({
       prepared: '已准备',
       failed: '失败',
       needsReview: '待人工核验',
+      approvalRequired: '需用户授权',
       cancelled: '已取消',
+      cancelling: '等待子任务结束',
+      interrupted: '执行中断',
+      partial_failed: '部分失败',
       preview: '预览未提交',
     };
 
@@ -212,6 +217,13 @@ window.__ModuleLoader__.load({
       const [selectedTask, setSelectedTask] = useState(null);
       const [tasksErr, setTasksErr] = useState('');
       const [sseStatus, setSseStatus] = useState('connecting');
+      const [apiKeyword, setApiKeyword] = useState('');
+      const [apiResults, setApiResults] = useState(null);
+      const [apiError, setApiError] = useState('');
+      const [batchId, setBatchId] = useState('');
+      const [batchResult, setBatchResult] = useState(null);
+      const [batchError, setBatchError] = useState('');
+      const [batchPending, setBatchPending] = useState(false);
 
       const loadOverview = useCallback(async () => {
         try {
@@ -242,15 +254,19 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (typeof EventSource !== 'function') return undefined;
         let es;
+        let refresh;
         try {
           es = new EventSource(API_BASE + '/events', { withCredentials: true });
           es.addEventListener('ready', () => setSseStatus('connected'));
-          es.addEventListener('update', () => { void loadTasks(); });
+          es.addEventListener('update', event => {
+            if (JSON.parse(event.data).type === 'batch.updated' || refresh) return;
+            refresh = setTimeout(() => { refresh = undefined; void loadTasks(); }, 400);
+          });
           es.onerror = () => setSseStatus('reconnecting');
         } catch {
           setSseStatus('offline');
         }
-        return () => { try { es?.close(); } catch { /* ignore */ } };
+        return () => { clearTimeout(refresh); es?.close(); };
       }, [loadTasks]);
 
       useEffect(() => {
@@ -324,6 +340,33 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const searchApis = async (offset = 0, keyword = apiKeyword) => {
+        setApiError('');
+        try {
+          const params = new URLSearchParams({ keyword, offset: String(offset), limit: '20' });
+          const data = await apiGet('/api-search?' + params);
+          setApiResults({ ...data, offset, keyword });
+        } catch (error) {
+          setApiError(String(error?.message ?? error));
+        }
+      };
+
+      const inspectBatch = async (action = 'status', offset = 0, id = batchId.trim()) => {
+        if (!id || batchPending) return;
+        setBatchPending(true);
+        setBatchError('');
+        const endpoint = '/batches/' + encodeURIComponent(id);
+        const page = '?offset=' + offset + '&limit=20';
+        try {
+          const data = action === 'cancel' ? await apiPost(endpoint + '/cancel' + page, {}) : await apiGet(endpoint + page);
+          setBatchResult({ ...data.batch, offset });
+        } catch (error) {
+          setBatchError(String(error?.message ?? error));
+        } finally {
+          setBatchPending(false);
+        }
+      };
+
       const sessions = overview?.sessions?.sessions || [];
 
       return h('div', { style: styles.root },
@@ -338,9 +381,11 @@ window.__ModuleLoader__.load({
           h('div', { style: styles.tabs },
             [
               ['overview', '总览与会话'],
-              ['domains', '域与操作 (202)'],
+              ['domains', '域与操作'],
+              ['api-search', '接口搜索'],
               ['submit', '提交任务'],
               ['tasks', `任务监控 (${tasks.length})`],
+              ['batches', '只读批次'],
             ].map(([id, label]) =>
               h('button', { key: id, type: 'button', style: styles.tab(tab === id), onClick: () => setTab(id) }, label)
             )
@@ -543,7 +588,49 @@ window.__ModuleLoader__.load({
             }, submitting ? '提交中...' : '提交至 @xhy/framework')
           ),
           submitErr && h('div', { style: styles.warnBanner }, submitErr),
+          submitResult?.task?.output?.status === 'needsReview' && h('div', { style: styles.warnBanner }, '平台受理后仍有订单需核对，请查看逐单结果。'),
           submitResult && h('pre', { style: styles.pre }, JSON.stringify(submitResult, null, 2))
+        ),
+
+        tab === 'api-search' && h('div', { style: styles.card },
+          h('form', { onSubmit: event => { event.preventDefault(); void searchApis(); }, style: { display: 'flex', gap: '8px' } },
+            h('input', { style: styles.input, 'aria-label': '接口关键词', placeholder: '接口路径、名称或参数', maxLength: 200,
+              value: apiKeyword, onChange: event => setApiKeyword(event.target.value) }),
+            h('button', { type: 'submit', style: styles.btn(true) }, '搜索')
+          ),
+          apiError && h('div', { style: styles.warnBanner }, apiError),
+          apiResults && h(Fragment, null,
+            h('p', { style: styles.muted }, `快照 ${apiResults.frontendVersion} · ${apiResults.totalMatched} 条匹配`),
+            h('p', { style: styles.muted }, apiResults.note),
+            apiResults.items.map((item, index) => h('div', { key: index, style: { margin: '8px 0' } },
+              h('strong', null, `${item.method} ${item.path}`),
+              h('div', { style: styles.muted }, [item.service, item.encoding, item.pathKind, item.contractStatus].filter(Boolean).join(' · ')),
+              item.domainOpRefs.length > 0 && h('div', { style: styles.muted }, item.domainOpRefs.join(' · ')),
+              item.verifiedReadPilot && h('div', { style: styles.muted }, `xhy_verified_read · ${item.verifiedReadPilot.contractId}`)
+            )),
+            apiResults.offset > 0 && h('button', { type: 'button', style: styles.btn(), onClick: () => void searchApis(apiResults.offset - 20, apiResults.keyword) }, '上一页'),
+            apiResults.truncated && h('button', { type: 'button', style: styles.btn(), onClick: () => void searchApis(apiResults.offset + 20, apiResults.keyword) }, '下一页')
+          )
+        ),
+
+        tab === 'batches' && h('div', { style: styles.card },
+          h('form', { onSubmit: event => { event.preventDefault(); void inspectBatch(); }, style: { display: 'flex', gap: '8px' } },
+            h('input', { style: { ...styles.input, minWidth: '260px' }, 'aria-label': '只读批次 ID', placeholder: 'xhy_task_batch_read 返回的批次 ID',
+              value: batchId, onChange: event => setBatchId(event.target.value) }),
+            h('button', { type: 'submit', disabled: batchPending, style: styles.btn(true) }, '查询批次')
+          ),
+          batchError && h('div', { style: styles.warnBanner }, batchError),
+          batchResult && h(Fragment, null,
+            h('p', null, `${batchResult.domain}.${batchResult.operation} · ${STATUS_LABELS[batchResult.status] || batchResult.status}`),
+            h('p', { style: styles.muted }, batchResult.batchId),
+            batchResult.nextAction && h('button', { type: 'button', style: styles.btn(false, true), disabled: batchPending || batchResult.cancelRequested,
+              onClick: () => void inspectBatch('cancel', batchResult.offset, batchResult.batchId) }, batchResult.cancelRequested ? '已请求取消' : '取消此批次'),
+            h('pre', { style: styles.pre }, JSON.stringify(batchResult, null, 2)),
+            batchResult.offset > 0 && h('button', { type: 'button', style: styles.btn(), disabled: batchPending,
+              onClick: () => void inspectBatch('status', batchResult.offset - 20, batchResult.batchId) }, '上一页'),
+            batchResult.offset + batchResult.items.length < batchResult.counts.total && h('button', { type: 'button', style: styles.btn(), disabled: batchPending,
+              onClick: () => void inspectBatch('status', batchResult.offset + 20, batchResult.batchId) }, '下一页')
+          )
         ),
 
         // ── TAB 4: Tasks & Receipts Monitor ──
@@ -594,6 +681,7 @@ window.__ModuleLoader__.load({
               `已接受远端写入摘要（${selectedTask.acceptedWriteCount} 笔）：`,
               h('pre', { style: styles.pre }, JSON.stringify(selectedTask.acceptedWrites || [], null, 2))
             ),
+            selectedTask.output?.status === 'needsReview' && h('div', { style: styles.warnBanner }, '平台受理后仍有订单需核对，请查看逐单结果。'),
             h('pre', { style: styles.pre }, JSON.stringify(selectedTask, null, 2))
           )
         )
@@ -605,10 +693,13 @@ window.__ModuleLoader__.load({
       if (!meta || typeof meta !== 'object' || !String(meta.kind || '').startsWith('xhy-task-')) {
         return null;
       }
-      const status = meta.status || (meta.preview ? 'preview' : 'unknown');
+      let status = meta.status || (meta.preview ? 'preview' : 'unknown');
+      if (meta.invoiceNeedsReview) status = 'needsReview';
+      if (meta.invoiceApprovalRequired) status = 'approvalRequired';
+      const statusLabel = STATUS_LABELS[status] || status;
       return h('div', { style: { ...styles.card, margin: '6px 0', padding: '10px 12px' } },
         h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
-          h('span', { style: badgeStyle(STATUS_COLORS[status]) }, STATUS_LABELS[status] || status),
+          h('span', { style: badgeStyle(STATUS_COLORS[status]) }, meta.preview && meta.taskId ? '只读预检 · ' + statusLabel : statusLabel),
           h('strong', { style: { fontSize: '13px' } }, `${meta.domain || 'xhy'}.${meta.operation || ''}`),
           meta.taskId && h('span', { style: { ...styles.muted, fontFamily: 'monospace' } }, meta.taskId)
         ),
@@ -617,7 +708,9 @@ window.__ModuleLoader__.load({
         ),
         meta.unresolvedEffects > 0 && h('div', { style: styles.warnBanner },
           `存在 ${meta.unresolvedEffects} 笔未决写回执（unresolvedEffects），请使用 xhy_task_status(action="reconcile") 只读核验。`
-        )
+        ),
+        meta.invoiceNeedsReview && h('div', { style: styles.warnBanner }, '开票结果待核对，请查看写入回执和逐单结果。'),
+        meta.invoiceApprovalRequired && h('div', { style: styles.warnBanner }, '本批包含无需开票的订单。实际提交时，请在当前对话的授权卡片核对整批并授权。')
       );
     }
 

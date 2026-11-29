@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "id": "invoice",
-  "version": "2.0.1",
+  "version": "2.1.6",
   "hostApi": "^1.0.0",
   "kind": "business",
   "runtime": {
@@ -24,6 +24,16 @@
       "interface": "invoice.orders.export/v1",
       "operation": "orders.export",
       "version": "1.0.0"
+    },
+    {
+      "interface": "invoice.orders.mark-invoiced.preview/v1",
+      "operation": "orders.mark-invoiced.preview",
+      "version": "1.0.0"
+    },
+    {
+      "interface": "invoice.orders.mark-invoiced/v1",
+      "operation": "orders.mark-invoiced",
+      "version": "1.0.0"
     }
   ],
   "requires": [
@@ -35,6 +45,18 @@
     },
     {
       "interface": "xhy.admin.read/v1",
+      "version": "^1.0.0",
+      "optional": false,
+      "scope": "identity"
+    },
+    {
+      "interface": "xhy.admin.write/v1",
+      "version": "^1.0.0",
+      "optional": false,
+      "scope": "identity"
+    },
+    {
+      "interface": "xhy.admin.ledger/v1",
       "version": "^1.0.0",
       "optional": false,
       "scope": "identity"
@@ -88,6 +110,32 @@
         "timeoutMs": 60000,
         "maxParallel": 4
       }
+    },
+    {
+      "id": "orders.mark-invoiced.preview",
+      "group": "orders",
+      "summary": "逐单预检开票资格（只读）",
+      "inputSchema": "schemas/orders.mark-invoiced.input.json",
+      "outputSchema": "schemas/orders.mark-invoiced.output.json",
+      "effect": "externalRead",
+      "identityType": "association",
+      "executor": "isolated",
+      "resourceScopes": [],
+      "retryPolicy": "never",
+      "limits": { "timeoutMs": 300000, "maxParallel": 2 }
+    },
+    {
+      "id": "orders.mark-invoiced",
+      "group": "orders",
+      "summary": "经逐单预检后标记已开票并回查（无需开票订单需对话授权）",
+      "inputSchema": "schemas/orders.mark-invoiced.input.json",
+      "outputSchema": "schemas/orders.mark-invoiced.output.json",
+      "effect": "externalWrite",
+      "identityType": "association",
+      "executor": "isolated",
+      "resourceScopes": ["association.invoice.orders"],
+      "retryPolicy": "never",
+      "limits": { "timeoutMs": 300000, "maxParallel": 1 }
     }
   ],
   "contributes": [],

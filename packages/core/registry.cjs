@@ -29,7 +29,7 @@ function loadRegistry(root = ROOT, {responseValidators = {}} = {}) {
     const c = read(ref);
     if (!validateContract(c)) fail('契约结构无效：' + ajv.errorsText(validateContract.errors));
     unique(contracts, c.contractId, c);
-    if (!['admin-person-list-v1', 'album-discovery-v1', 'album-create-v1', 'album-readback-query-v2', 'article-migrate-v1', 'site-build-v2', 'questionnaire-form-v1', 'member-applications-v1', 'activity-registration-note-v1', 'activity-checkin-v1', 'activity-registration-inspect-v1', 'activity-registration-agenda-v1', 'activity-registration-tags-v1', 'activity-print-settings-v1', 'activity-registration-reminder-v1', 'activity-registration-answers-v1', 'activity-payment-inspect-v1', 'activity-registration-review-v1'].includes(catalog.bindings[c.contractId]?.adapterId)) fail('未注册适配器');
+    if (!['admin-person-list-v1', 'album-discovery-v1', 'album-create-v1', 'album-readback-query-v2', 'article-migrate-v1', 'site-build-v2', 'questionnaire-form-v1', 'member-applications-v1', 'activity-registration-note-v1', 'activity-checkin-v1', 'activity-registration-inspect-v1', 'activity-registration-agenda-v1', 'activity-registration-tags-v1', 'activity-print-settings-v1', 'activity-registration-reminder-v1', 'activity-registration-answers-v1', 'activity-payment-inspect-v1', 'activity-registration-review-v1', 'invoice-mark-invoiced-v1', 'verified-read-v1'].includes(catalog.bindings[c.contractId]?.adapterId)) fail('未注册适配器');
     if ((c.method === 'GET') !== (c.encoding === 'query')) fail('HTTP 方法与编码失配');
     if (c.contractId === 'admin.person.list.v1' &&
       (c.path !== '/user/manage/getPersonList' || c.method !== 'POST' || c.encoding !== 'json' || c.effect !== 'read' ||
@@ -68,7 +68,7 @@ function loadRegistry(root = ROOT, {responseValidators = {}} = {}) {
     if (c.contractIds.some(ref => !contracts[ref])) fail('能力引用未知契约');
     if (c.contractIds.some(ref => contracts[ref].authKind !== c.authKind)) fail('能力身份失配');
     if (c.mode === 'read' && c.contractIds.some(ref => contracts[ref].effect !== 'read')) fail('只读能力包含副作用');
-    if (c.lifecycle === 'ready' && !['person-list-v1', 'album-create-v1', 'article-migrate-v1', 'site-build-v2', 'questionnaire-form-v1', 'member-applications-v1', 'activity-registration-note-v1', 'activity-checkin-v1', 'activity-registration-inspect-v1', 'activity-registration-agenda-v1', 'activity-registration-tags-v1', 'activity-print-settings-v1', 'activity-registration-reminder-v1', 'activity-registration-answers-v1', 'activity-payment-inspect-v1', 'activity-registration-review-v1'].includes(c.implementationId)) fail('能力尚未实现');
+    if (c.lifecycle === 'ready' && !['person-list-v1', 'album-create-v1', 'article-migrate-v1', 'site-build-v2', 'questionnaire-form-v1', 'member-applications-v1', 'activity-registration-note-v1', 'activity-checkin-v1', 'activity-registration-inspect-v1', 'activity-registration-agenda-v1', 'activity-registration-tags-v1', 'activity-print-settings-v1', 'activity-registration-reminder-v1', 'activity-registration-answers-v1', 'activity-payment-inspect-v1', 'activity-registration-review-v1', 'invoice-mark-invoiced-v1'].includes(c.implementationId)) fail('能力尚未实现');
     for (const file of c.testRefs) {
       const actual = path.resolve(__dirname, '../..', file);
       if (!actual.startsWith(path.resolve(__dirname, '../..') + path.sep) || !fs.existsSync(actual)) fail('测试引用无效');

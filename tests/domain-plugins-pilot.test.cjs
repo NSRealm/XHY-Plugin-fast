@@ -19,24 +19,24 @@ function writeJson(file, value) {
   fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n', 'utf8');
 }
 
-test('all 10 Node domain plugins are native isolated @2.0.1 and enforce read-only policy & progressive discovery', { timeout: 120000 }, async t => {
+test('Node domains are native isolated and enforce read-only policy and progressive discovery', { timeout: 120000 }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-domain-pilot-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = path.join(dir, 'store');
   callFw('store', 'init', '--store', store);
 
-  // Verify ALL 10 Node domain plugins are version 2.0.1 and pure native isolated
-  const domains = ['activity', 'album', 'article', 'cert', 'invoice', 'journal', 'member', 'person', 'questionnaire', 'site'];
+  // Verify the reviewed module versions and isolated executors.
+  const domains = ['activity', 'album', 'article', 'cert', 'invoice', 'journal', 'member', 'person', 'questionnaire', 'site', 'verified-read'];
   let totalOps = 0;
   for (const domain of domains) {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'plugins', domain, 'module', 'module.json'), 'utf8'));
-    assert.equal(manifest.version, '2.0.1', domain + ' must be @2.0.1');
+    assert.equal(manifest.version, { invoice: '2.1.6', 'verified-read': '1.0.0' }[domain] ?? '2.0.1', domain + ' version');
     for (const op of manifest.operations) {
       assert.equal(op.executor, 'isolated', `${domain}.${op.id} must be native isolated`);
     }
     totalOps += manifest.operations.length;
   }
-  assert.equal(totalOps, 201, '10 Node domain plugins must total 201 native isolated operations');
+  assert.equal(totalOps, 204, '11 Node domains provide 204 native isolated operations');
 
   // Install member@2.0.1 and verify progressive ops discovery + readonly policy hard-block
   const installed = callFw('module', 'install', '--store', store, '--directory', path.join(ROOT, 'plugins', 'member', 'module'));

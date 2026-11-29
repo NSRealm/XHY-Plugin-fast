@@ -9,6 +9,8 @@ import {
   readLegacyFreezeSummary,
   resolveFrameworkInfo,
 } from './runtime.mjs';
+import { searchConsoleApiCatalog } from './api-index.mjs';
+import { XhyBatchStore } from './batch-store.mjs';
 
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -97,7 +99,7 @@ export function createSseHub({ heartbeatMs = 25000 } = {}) {
   };
 }
 
-export function createApiHandler({ taskStore, sseHub, repoRoot = REPO_ROOT }) {
+export function createApiHandler({ taskStore, sseHub, repoRoot = REPO_ROOT, batchStore = new XhyBatchStore({ taskStore, repoRoot }) }) {
   return async function handle(req, res) {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const marker = '/api/xhy-admin';
@@ -129,6 +131,27 @@ export function createApiHandler({ taskStore, sseHub, repoRoot = REPO_ROOT }) {
       }
       if (method === 'GET' && route === '/domains') {
         return sendJson(res, 200, { ok: true, ...listDomains(repoRoot) });
+      }
+      if (method === 'GET' && route === '/api-search') {
+        return sendJson(res, 200, { ok: true, ...searchConsoleApiCatalog(Object.fromEntries(url.searchParams), repoRoot) });
+      }
+      if (method === 'POST' && route === '/batches/read') {
+        const batch = await batchStore.submitBatchRead(await readJsonBody(req));
+        return sendJson(res, 202, { ok: true, batch });
+      }
+      const batchRoute = /^\/batches\/(batch-[a-f0-9-]{36})(\/cancel)?$/.exec(route);
+      if (batchRoute) {
+        const options = {
+          includeItems: url.searchParams.get('includeItems') !== '0',
+          limit: url.searchParams.get('limit') ?? 50,
+          offset: url.searchParams.get('offset') ?? 0,
+        };
+        if (method === 'GET' && !batchRoute[2]) {
+          return sendJson(res, 200, { ok: true, batch: await batchStore.getBatchStatus(batchRoute[1], options) });
+        }
+        if (method === 'POST' && batchRoute[2]) {
+          return sendJson(res, 200, { ok: true, batch: await batchStore.cancelBatch(batchRoute[1], options) });
+        }
       }
       const mOps = /^\/domains\/([a-z0-9-]+)\/ops$/.exec(route);
       if (method === 'GET' && mOps) {

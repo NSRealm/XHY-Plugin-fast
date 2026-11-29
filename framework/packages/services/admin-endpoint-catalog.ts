@@ -122,6 +122,7 @@ export const ADMIN_EXACT_ENDPOINTS: ReadonlyMap<string, AdminEndpointEffect> = n
   ["form /memberOffer/quickAddOffer", "write"],
   ["get /memberShip/getRecordByMemberId", "read"],
   ["form /memberShip/importRecordList", "write"],
+  ["form /pay_notify/batchInvoice", "write"],
   ["json /pay_notify/exportOrderList", "read"],
   ["get /pay_notify/invoice/detail", "read"],
   ["json /pay_notify/orderList", "read"],

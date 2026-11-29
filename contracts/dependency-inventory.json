@@ -409,10 +409,13 @@
         "workflows": [
           "invoice.detail.inspect",
           "invoice.orders.list",
-          "invoice.orders.export"
+          "invoice.orders.export",
+          "invoice.orders.mark-invoiced.preview",
+          "invoice.orders.mark-invoiced"
         ],
         "tests": [
-          "node plugins/invoice/module/selftest.mjs"
+          "node plugins/invoice/module/selftest.mjs",
+          "node --test tests/invoice-native.test.cjs tests/invoice-mark-invoiced.test.cjs"
         ]
       },
       {
@@ -575,17 +578,38 @@
         ]
       },
       {
-        "id": "dsh-plugin",
+        "id": "plugin-verified-read",
         "prefixes": [
-          "dsh-plugin/"
+          "plugins/verified-read/"
         ],
         "dependsOn": [
           "framework",
           "core"
         ],
         "workflows": [
+          "verified-read.query"
+        ],
+        "tests": [
+          "node --test tests/verified-read.test.cjs",
+          "npm run catalog:check"
+        ]
+      },
+      {
+        "id": "dsh-plugin",
+        "prefixes": [
+          "dsh-plugin/"
+        ],
+        "dependsOn": [
+          "framework",
+          "core",
+          "plugin-verified-read"
+        ],
+        "workflows": [
           "dsh.tools",
           "dsh.task-console",
+          "dsh.api-search",
+          "dsh.verified-read",
+          "dsh.batch-read",
           "dsh.bundle"
         ],
         "tests": [
@@ -608,7 +632,9 @@
     "dynamicRequests": "Generic request parameters and external consumers are runtime inputs, not statically registered endpoint contracts. Domain-level impact is conservative.",
     "pathExclusions": [
       "framework/dist",
-      "COPY-MANIFEST.md"
+      "COPY-MANIFEST.md",
+      "docs/未收录能力扩展与逃生舱实现文档.md",
+      "docs/未收录能力扩展与逃生舱设计方案.md"
     ]
   },
   "files": {
@@ -633,7 +659,7 @@
       "domain": "legacy-cli"
     },
     "功能清单.md": {
-      "sha256": "8c46d653bad34010427f978bb2c0abe333d98cc640cc4e2a2362fe105fb764a9",
+      "sha256": "6fb8fc8d65ab18f9d816cbe7441b0865b44379a5b368742b728efcd5b43b9e56",
       "domain": "legacy-cli"
     },
     "官网管理与SSL工具使用说明.md": {
@@ -1013,7 +1039,7 @@
       "domain": "legacy-cli"
     },
     "contracts/catalog.json": {
-      "sha256": "f9e7bbfaea59303218f3f41960fc7bbfc31eafb6e49207cb9ee6ba5432a6beb6",
+      "sha256": "a4ce4e4585d83131d1ff68b2f66a52c47917396b46bd82699c38137c3b185979",
       "domain": "core"
     },
     "contracts/catalog.schema.json": {
@@ -1029,7 +1055,7 @@
       "domain": "core"
     },
     "contracts/dependency-domains.json": {
-      "sha256": "3b1eaed53b9f477ffe1a9f75e084e98dbabe7e9d7356cab2163e8f6368bac9bf",
+      "sha256": "023bb6031159ca278780396974e6826fee757203107e86981ad79a837d1bf068",
       "domain": "core"
     },
     "contracts/endpoints/admin.activity.agendas.list.v1.json": {
@@ -1348,6 +1374,10 @@
       "sha256": "1c155449bd3507ebc7d80b091b9b9397c30370ade7c5935d1c82d68e5266f816",
       "domain": "core"
     },
+    "contracts/endpoints/admin.cert.template.defaults.inspect.v1.json": {
+      "sha256": "a3a33ebbb44fa3d35c27d8843b005ef402f314d179040a20d8003d1a8c256ff5",
+      "domain": "core"
+    },
     "contracts/endpoints/admin.cert.template.field.remove.v1.json": {
       "sha256": "486e64dd5ec32842604ff26d6cf77957e12208d15e200c55f1a46f900c0a74b5",
       "domain": "core"
@@ -1402,6 +1432,10 @@
     },
     "contracts/endpoints/admin.invoice.detail.inspect.v1.json": {
       "sha256": "452023e40990a9c359c45c163234cae12ddaf19ced124112026b96f98716856f",
+      "domain": "core"
+    },
+    "contracts/endpoints/admin.invoice.mark-invoiced.v1.json": {
+      "sha256": "66b71ae749d0a260a3ce5df1032b57d7c5d2dce91de6aba943cf271adcc1c2b2",
       "domain": "core"
     },
     "contracts/endpoints/admin.invoice.orders.export.v1.json": {
@@ -1788,6 +1822,10 @@
       "sha256": "89611989444eb0a028a40011b359c63b8aeedcf28bc2d58c572f73ad70740da4",
       "domain": "core"
     },
+    "contracts/endpoints/admin.site.slides.list.v1.json": {
+      "sha256": "611a3e191af94876da545a09789f261f4b52bef476376ff2f874adde47606a8b",
+      "domain": "core"
+    },
     "contracts/endpoints/admin.site.status.v1.json": {
       "sha256": "6bc49fad806c4d4445522da3243c236307f48326f3da8e0d723634eb8a189685",
       "domain": "core"
@@ -2140,6 +2178,10 @@
       "sha256": "3250089fad8fd78d8bb337cf45f88edc84976ff0ab632845619fa67f122ff934",
       "domain": "core"
     },
+    "contracts/schemas/cert-template-defaults-inspect.input.json": {
+      "sha256": "baec521d53d99af0d793acb8ba1bde623c56c3fa89abcc1d854ac027e5a5075a",
+      "domain": "core"
+    },
     "contracts/schemas/cert-template-detail.input.json": {
       "sha256": "15cc41ae8bd6db765f8ae1309b556ab52b673e8dd8ce1d0d5945b988a60548fd",
       "domain": "core"
@@ -2198,6 +2240,10 @@
     },
     "contracts/schemas/invoice-detail.input.json": {
       "sha256": "dea04613a76604e2924f695224112c8dfbd4c318fdad2c2c866a7e4bbb5a0c77",
+      "domain": "core"
+    },
+    "contracts/schemas/invoice-mark-invoiced.input.json": {
+      "sha256": "3ac97a22d9b171b9fc9d09c58f05bb554f492e877b554c8a47b5c3f900c507d4",
       "domain": "core"
     },
     "contracts/schemas/invoice-orders-export.input.json": {
@@ -2588,6 +2634,10 @@
       "sha256": "65318edde9caac00dc460a815cdab5889cf80cf58d6fa61972b0c4211bbd58da",
       "domain": "core"
     },
+    "contracts/schemas/site-slides-list.input.json": {
+      "sha256": "25e313fd8eb113358913ba988a5e8a31365c1758aa01ff8255b936efca0625e5",
+      "domain": "core"
+    },
     "contracts/schemas/site-snapshot.input.json": {
       "sha256": "3dedc6404dc48acb910ea9df6c58542dc2a9fb8269555c0b3119d9cc23eba253",
       "domain": "core"
@@ -2598,6 +2648,10 @@
     },
     "contracts/schemas/site-update.request.json": {
       "sha256": "0091d34897c650b4c294622b80a25fb8952a3c184b128fd68d1712f2aab29753",
+      "domain": "core"
+    },
+    "contracts/verified-read-pilot.json": {
+      "sha256": "4bc68449345efe94012b95df07617e311ac7afe88e9e4fe4ca33cbd5eeabaab8",
       "domain": "core"
     },
     "create-member.cjs": {
@@ -2865,7 +2919,7 @@
       "domain": "declare"
     },
     "distribution/files.json": {
-      "sha256": "105a2d6f748a790a32a5222270f04caf23e50c6bb9809d6868fcbd69855cff86",
+      "sha256": "aedad688da74ee03046a1e819f05bf7b58798168b3566f0edde8ae07bd9449d0",
       "domain": "distribution"
     },
     "distribution/package-lock.json": {
@@ -3801,7 +3855,7 @@
       "domain": "verification"
     },
     "dsh-plugin/client.js": {
-      "sha256": "b484cc5ab6e118361cf83041aa7ccdc155c500231cbdeafd6a84fb250fd049da",
+      "sha256": "42336b3ef950b0ba80c06961d1415c4828dcc7e38f3d7c0a889c17fd54a48856",
       "domain": "dsh-plugin"
     },
     "dsh-plugin/cordis.patch.yml": {
@@ -3809,31 +3863,39 @@
       "domain": "dsh-plugin"
     },
     "dsh-plugin/index.mjs": {
-      "sha256": "3efed4e1ba473cf16187038c7f0f03f90774e8642fbce5cc9dc0f84497e421db",
+      "sha256": "e7a9d9a322db4cf22f2abfac600cc0f265b4fdbf967f6587bef9f3cbe52666ca",
       "domain": "dsh-plugin"
     },
     "dsh-plugin/README.md": {
-      "sha256": "cd32f4298a0a33969ad7f53cc213077bbba3ee10fb731c79cfbf77157b8d41cc",
+      "sha256": "b825bd8a622637d70acc7575fc056e87d92a663d64bf054a1f29a2078b032be9",
+      "domain": "dsh-plugin"
+    },
+    "dsh-plugin/src/api-index.mjs": {
+      "sha256": "b83faf62f67cb2e1b61c6fa12e89d45076a9c6ed540c18c92abd1562548a6f13",
+      "domain": "dsh-plugin"
+    },
+    "dsh-plugin/src/batch-store.mjs": {
+      "sha256": "4de19503be3649420ce7c794a432c9207ae5201dad8c1c89186f64d25e443acc",
       "domain": "dsh-plugin"
     },
     "dsh-plugin/src/http-api.mjs": {
-      "sha256": "8f1fdf3a6e598ec5de8e531c17fa9c4b400ad5c1acafdb82236e4cad9da4b34c",
+      "sha256": "75accfdd2ec75ed9a8a4c27f4598c1dccaaf67c9a08d4132897242a03bc03eb2",
       "domain": "dsh-plugin"
     },
     "dsh-plugin/src/runtime.mjs": {
-      "sha256": "51cb498c87aaac6a97b2b62da725f76833ccdf53f7617ea338837cdeb767e160",
+      "sha256": "b6ce48c21ec3c598f50d86fefc85ee2a53a79dc514ee2d5f51cb9404a46df1a6",
       "domain": "dsh-plugin"
     },
     "dsh-plugin/src/task-store.mjs": {
-      "sha256": "7f1feb441bee1610c7a9d506de0003c1476c7253f846f118aad84a0e60f0a280",
+      "sha256": "e47aae4f8cbb544be11e1618cd7df52d88e3a6b9407aeb0ede135a83b8f287e6",
       "domain": "dsh-plugin"
     },
     "dsh-plugin/src/tools.mjs": {
-      "sha256": "41132085b8ff3ea71f6f9e618b6bd38c8e650d05fbf1ff89c7ba80bf6eb7b818",
+      "sha256": "1fc05da040346701ce0cef8fde40c758b77c3cf46acf7a2b5f81e35c4df2ca4c",
       "domain": "dsh-plugin"
     },
     "dsh-plugin/standalone-ui.mjs": {
-      "sha256": "939beedfc63950794063aebd7407cab57427f01490fcdf024527678ed7e1aa7d",
+      "sha256": "04b5124349b1693cca06be1277f357ae4a907122c117d4f7da5d3c98766634aa",
       "domain": "dsh-plugin"
     },
     "examples/expert-form-986.plan.json": {
@@ -4265,7 +4327,7 @@
       "domain": "framework"
     },
     "framework/packages/sdk-node/client.ts": {
-      "sha256": "b9a79b1e08f4852253de85c194d907b1b557d528bd3208700f0af673fb8a00b6",
+      "sha256": "c97d7c283bb0ffdbff996ce63388985d93d37ccf44526bcf71b89f634b784ca7",
       "domain": "framework"
     },
     "framework/packages/sdk-python/xhy_bus.py": {
@@ -4273,15 +4335,19 @@
       "domain": "framework"
     },
     "framework/packages/services/admin-endpoint-catalog.ts": {
-      "sha256": "246007aa7e245428a0089459115a4ea03f436f4cffc8e71a2f45e458b72bb5b8",
+      "sha256": "bd1bedc254f50cc4c1a6eefa9070cfc007056b26d54808dfab2d38b3c03ba55b",
       "domain": "framework"
     },
     "framework/packages/services/broker.ts": {
-      "sha256": "da9e3067d68310ae7006019beaa3ecbac830ac0802abba7dc860462174102dab",
+      "sha256": "85f965c2e8167cca4f1353e1f5b65a5731bb00c5ba7237487ea52294049893dd",
       "domain": "framework"
     },
     "framework/packages/services/contracts.ts": {
-      "sha256": "2d73c4fb9922b64e80938682f619961c7e673cac06a70ce05cc8288c90c1c102",
+      "sha256": "6a50743923bbdd973c57731c3a022f9d293535112d6fcadc75bea851bcfe60f1",
+      "domain": "framework"
+    },
+    "framework/packages/services/invoice-mark.ts": {
+      "sha256": "c7a2b2ad90e3483d4d734d0eaa635eb02e4577cadc147b77de4aa323396f0f86",
       "domain": "framework"
     },
     "framework/packages/services/provider.ts": {
@@ -4289,7 +4355,7 @@
       "domain": "framework"
     },
     "framework/packages/services/xhy-admin.ts": {
-      "sha256": "8a4f1e179ffe98e8aad1cbad7bbbf5999ca14c5adddf56081387c3d5bd2d209b",
+      "sha256": "aa1c06790ab9feeaa08e70f697256f6fab8aebeab2d68259204242c5d6d0fbf1",
       "domain": "framework"
     },
     "framework/packages/services/xhy-super.ts": {
@@ -4313,11 +4379,11 @@
       "domain": "framework"
     },
     "framework/packages/supervisor/run.ts": {
-      "sha256": "d64eac5164a5c7a9c3d0c918e758aa241a7be35a9ba23bde126b7cce6d3f517c",
+      "sha256": "56f8988297d636908d63149774f5abd790bfbbba6427bf3e5431d230a9051deb",
       "domain": "framework"
     },
     "framework/packages/supervisor/tasks.ts": {
-      "sha256": "ea45968635958784c856124cb7da1a28d2a391c5415ab92d8a299ddb425f63c6",
+      "sha256": "b1645d2bf832ddaddc1e4a2005e583e52b550e4837050135730cb5957c4d9ab6",
       "domain": "framework"
     },
     "framework/packages/supervisor/types.ts": {
@@ -4501,7 +4567,7 @@
       "domain": "framework"
     },
     "framework/tests/production-services.test.mjs": {
-      "sha256": "c950c9aaab98b7ecbe293cb9cb627724d98611ff57d3d42426dd45c2f0c2fe21",
+      "sha256": "bfcfa6f65258a691b1ac9841048a21a988511da00cf1b5028430ea00f501e24a",
       "domain": "framework"
     },
     "framework/tests/profile.test.mjs": {
@@ -4861,7 +4927,7 @@
       "domain": "legacy-cli"
     },
     "package.json": {
-      "sha256": "d9b4351a695ca5d5d0800e9a4f617c68f12dfa6512505a1e5028b1e8016ba957",
+      "sha256": "f885469afc3e01afc6b80866a08d0f0846dc36db40e966e84692f70131830f11",
       "domain": "legacy-cli"
     },
     "packages/core/cli-result.cjs": {
@@ -4881,7 +4947,7 @@
       "domain": "core"
     },
     "packages/core/registry.cjs": {
-      "sha256": "a822c5fd70a067a870d59dabb4fdad6cda73543f24260d519caa4037ba1ef255",
+      "sha256": "d45823e900cc4cfa8ef9fcd4aad6b56e21ffc4c4373ca22eed4b5f63223c4724",
       "domain": "core"
     },
     "packages/core/runs/capabilities.cjs": {
@@ -5241,7 +5307,7 @@
       "domain": "reusable-domain"
     },
     "packaging/skill-files.json": {
-      "sha256": "33e03532d3c7677b490fb1a539ea12b9538e673b13a56d95e833f3cd1eb57a9b",
+      "sha256": "4457fcf1c18956a5998486728ae20f08162e923c77c7328462f3eac7296a0662",
       "domain": "distribution"
     },
     "patchright-login.test.cjs": {
@@ -6580,8 +6646,12 @@
       "sha256": "68848698b6a57ecaf24ba0b6ea6a4a77609ee6db82eb6b1ccf631e4a5fb94972",
       "domain": "plugin-invoice"
     },
+    "plugins/invoice/module/handlers/invoice-mark-invoiced/worker.mjs": {
+      "sha256": "f78edc543767b9f6e93da36af6eabc3aa8f8f69f97aa0e4bd8c709734e88a2c1",
+      "domain": "plugin-invoice"
+    },
     "plugins/invoice/module/handlers/invoice-orders/worker.mjs": {
-      "sha256": "193206ab79c2505f2168685763c9541750e0443c3dba0a3dbf2099ec54e20ec6",
+      "sha256": "35f1d41f82f4d44c3a53102459d4f574e73f1f47100a038e501a9b2eea8ae78d",
       "domain": "plugin-invoice"
     },
     "plugins/invoice/module/handlers/invoice-orders-export/worker.mjs": {
@@ -6589,7 +6659,7 @@
       "domain": "plugin-invoice"
     },
     "plugins/invoice/module/module.json": {
-      "sha256": "edb792f04a25ea84e16651fc4c7332934c28713c5bea5561258ad9c9bf54b713",
+      "sha256": "4772f8e856851c1ba7af58dc1a94a0aefc5259d29a49f5345af2c8c72882e855",
       "domain": "plugin-invoice"
     },
     "plugins/invoice/module/schemas/config.json": {
@@ -6620,20 +6690,28 @@
       "sha256": "b08d8d02dfd451ad4038b44870ca59609375af8ae8c7b1a22541ea39314a21d7",
       "domain": "plugin-invoice"
     },
+    "plugins/invoice/module/schemas/orders.mark-invoiced.input.json": {
+      "sha256": "024e32dc7399b10c19af6d343b63d61bf08ff6bfdf8e73ec8579e6e45d0e0717",
+      "domain": "plugin-invoice"
+    },
+    "plugins/invoice/module/schemas/orders.mark-invoiced.output.json": {
+      "sha256": "8f77e3c840366123c757ff197853c4372ed771b5b10e4b91eacade10ab46b98c",
+      "domain": "plugin-invoice"
+    },
     "plugins/invoice/module/selftest.mjs": {
       "sha256": "de2dac65f8628e7b4de8eeb22f76898e87edccaf164c99c4b417e4a1d28f1026",
       "domain": "plugin-invoice"
     },
     "plugins/invoice/module/worker.mjs": {
-      "sha256": "01cbf3f9aa7d13cd4d3df1b041d551b5d08f2b27ccef3d3dc8e03396569d9004",
+      "sha256": "e675f22965e8c244f195ab2ff494ea6e84a524dabbf7524ebed642095508ae5d",
       "domain": "plugin-invoice"
     },
     "plugins/invoice/profile.example.json": {
-      "sha256": "dee6f41c63ea6b5ccf44c387cdb6a0179a96dbff8c559370ea17133f6e016dfa",
+      "sha256": "d104debcb8ac810a0b66f9087960df47919fd78dc31334764a3ed050ec33a735",
       "domain": "plugin-invoice"
     },
     "plugins/invoice/README.md": {
-      "sha256": "a54b19b42b799c0a165ca567ddb558b6c0e1c99fa9224de30f1e15673a2580b8",
+      "sha256": "01a5a04ebb08df207188fc89be36773dbd711238575067bee2d3e23587d4091e",
       "domain": "plugin-invoice"
     },
     "plugins/journal/cli.cjs": {
@@ -7908,6 +7986,46 @@
       "sha256": "ed5f6148ecb90440da1620146fe59dbe76b16d7002c7e334ef37bff32b2c2505",
       "domain": "plugin-site"
     },
+    "plugins/verified-read/cli.cjs": {
+      "sha256": "76999a4fcf9768d2b1762effd7e6d2ee74db24b9d8b6d58ef5ff5d35a0423997",
+      "domain": "plugin-verified-read"
+    },
+    "plugins/verified-read/module/module.json": {
+      "sha256": "62fa3a2886455fb54071e43870229bd749309940f5a9f8398f5c5ff56528d431",
+      "domain": "plugin-verified-read"
+    },
+    "plugins/verified-read/module/policy.mjs": {
+      "sha256": "d15f548aa324ff33abb415760c82a5a68dd91af377bb24f663d6e9cac69675b5",
+      "domain": "plugin-verified-read"
+    },
+    "plugins/verified-read/module/schemas/config.json": {
+      "sha256": "8491177ce18b8c2860389a81e3022162f5ba7d98024abf04251bf0eb8d16bd57",
+      "domain": "plugin-verified-read"
+    },
+    "plugins/verified-read/module/schemas/query.input.json": {
+      "sha256": "f61dc05c0a8ca3950bceee3373b06b9ca726eaf77952da9f7a3e56ef33e054b8",
+      "domain": "plugin-verified-read"
+    },
+    "plugins/verified-read/module/schemas/query.output.json": {
+      "sha256": "22d6645d66a76d7cb0882089449d3d2375dda9923ee8f13d74bbd04a96f9b00b",
+      "domain": "plugin-verified-read"
+    },
+    "plugins/verified-read/module/selftest.mjs": {
+      "sha256": "e5c36eb48f4d5be1a19c53a4f69f23e6444f339b6346cc8bee3adbe628b0145f",
+      "domain": "plugin-verified-read"
+    },
+    "plugins/verified-read/module/worker.mjs": {
+      "sha256": "1805c213038eb4ef7e703ec7fd5d99d8ca8e795326f06a9dae2b4ad35320c205",
+      "domain": "plugin-verified-read"
+    },
+    "plugins/verified-read/profile.example.json": {
+      "sha256": "0ecf792d2eecf7b2f4e5b2a1c26548cdd70a99f0f92da28fc53c451d0148e43d",
+      "domain": "plugin-verified-read"
+    },
+    "plugins/verified-read/README.md": {
+      "sha256": "e7e6c688d4f961c019245a1dc96b2c9f6ffa81013f727e3f0b3536f68a457e94",
+      "domain": "plugin-verified-read"
+    },
     "probe-candidates.cjs": {
       "sha256": "eabb7157aea16131c53221e7c9d13c9a8d33a92ccd02927ca188d9b3b06bbd45",
       "domain": "legacy-cli"
@@ -7933,7 +8051,7 @@
       "domain": "legacy-cli"
     },
     "README.md": {
-      "sha256": "36320d4f5014d70a7299d45fe8c8b8b50482df68385dbd903d42f1be850cf582",
+      "sha256": "e5ff96467d2fa1b927e33447465fcf3c85c5c7ffe68f9f22c87ae8ff8874227b",
       "domain": "legacy-cli"
     },
     "scripts/analyze-impact.cjs": {
@@ -8041,7 +8159,7 @@
       "domain": "distribution"
     },
     "scripts/package-dsh.mjs": {
-      "sha256": "5d4442c695a1621165fda02ceea24e5e89341ad9ecaee2d7e41b6cca7c63f605",
+      "sha256": "ebbd60dbdaf3c0f90c09e85e8101c8dee99d13f7468c0f063f153f41e85e4741",
       "domain": "distribution"
     },
     "scripts/recovery.cjs": {
@@ -8069,7 +8187,11 @@
       "domain": "distribution"
     },
     "scripts/sync-admin-endpoint-catalog.cjs": {
-      "sha256": "207c9fde8dbe819c6bfab33a5912013f85a0e82cf22315a901cc08030bb6c522",
+      "sha256": "0e32f20e6dfcf5dcb4c2dc8f501d907afee97a90fa1314ba19324fc5c8aaf4ae",
+      "domain": "distribution"
+    },
+    "scripts/sync-verified-read.cjs": {
+      "sha256": "ebaaeec100420379517658c214612450113990c3d14ee85d993ee5c7dda75563",
       "domain": "distribution"
     },
     "scripts/verify-distribution.cjs": {
@@ -8365,7 +8487,7 @@
       "domain": "legacy-cli"
     },
     "test-fixtures/cli-baseline.json": {
-      "sha256": "71cd4cd4939188dc84f95ce9b9cd0c1e7741a3abe2d43662bd123a24b76eaf67",
+      "sha256": "92a3080986abb8b4ed9d29c6e704869b17479dfec831f433c78391b686204cb9",
       "domain": "verification"
     },
     "test-fixtures/cli-manifest.json": {
@@ -8481,7 +8603,7 @@
       "domain": "verification"
     },
     "tests/contracts.test.cjs": {
-      "sha256": "f542f64c4f761e5dbe7ed3ea81ac2d9f03d411c4662ef28876603a81b2a290ad",
+      "sha256": "5454e69bbbfd2f86d68e92690a32b2c2f3e74f5426f964cd81dd5755350b1b8a",
       "domain": "verification"
     },
     "tests/dependency-registry.test.cjs": {
@@ -8497,11 +8619,19 @@
       "domain": "verification"
     },
     "tests/domain-plugins-pilot.test.cjs": {
-      "sha256": "c56b54da1e79718ebd203fad6d3aa0412e17b9ed538e8f280e3648a15e93b6c4",
+      "sha256": "bfbd683f98a091c6256c8058bc07339c5e987383cc27eae9c20a63ee97f3d361",
+      "domain": "verification"
+    },
+    "tests/dsh-api-search.test.cjs": {
+      "sha256": "01770fd59a85375d07f23acf5572eac79b4f7e413d3ced35290edf77e1371ac4",
+      "domain": "verification"
+    },
+    "tests/dsh-batch-read.test.cjs": {
+      "sha256": "df83148036cdc596516006fd787ca7eb2ed7733c0ea6b12022e2e825c7937f3d",
       "domain": "verification"
     },
     "tests/dsh-plugin.test.cjs": {
-      "sha256": "3374781e05a3420ad4fb24c3d014a8c0309a158d28d02db41efb4128adbff7f2",
+      "sha256": "7e9ef4b097ec7617aa21adf33d725c0ce1b033a83a3646e9e97d763b7bb80225",
       "domain": "verification"
     },
     "tests/expert-form.test.cjs": {
@@ -8612,8 +8742,12 @@
       "sha256": "40bb4fdf504f2e17d6a8236708872d51bc565942cdc4415abe1505ed2b233b07",
       "domain": "verification"
     },
+    "tests/invoice-mark-invoiced.test.cjs": {
+      "sha256": "3c1b55eaa5097ca3ed7d33114ce71163f87f30ff4c3210c861c0870c392ee819",
+      "domain": "verification"
+    },
     "tests/invoice-native.test.cjs": {
-      "sha256": "721e22f52c69d2dacbb267dd04c123fedf3238d673a4f816d52aa2758d4ab431",
+      "sha256": "41e9f2776d2bd4b5843fbb807e7e168ab8c90c54d670832202520f61bda011f6",
       "domain": "verification"
     },
     "tests/journal-module.test.cjs": {
@@ -8629,7 +8763,7 @@
       "domain": "verification"
     },
     "tests/legacy-cli-freeze.test.cjs": {
-      "sha256": "2e8faa85de8f107a78c22aa7b441e1f4062ea4f6da25e1a5233ba8071547421b",
+      "sha256": "cb327098a4888df7df5cc46ddffce4329e1e42917b83b36714ecdc89ff3f8abf",
       "domain": "verification"
     },
     "tests/member-application-writes.test.cjs": {
@@ -8673,7 +8807,7 @@
       "domain": "verification"
     },
     "tests/read-modules.test.cjs": {
-      "sha256": "ecaf903f018ff19efa55d0ff21a321e145ca134982630594ee4392ed98c2518b",
+      "sha256": "3410207dab0c01e678e0b6d62ee35200cfa8493d6c10ab3b84bd7dcafd56865c",
       "domain": "verification"
     },
     "tests/recovery.test.cjs": {
@@ -8754,6 +8888,10 @@
     },
     "tests/skills.test.cjs": {
       "sha256": "857288d1f6bd6ebb3e52717264709513d50c68797e75baeb82160497585b288a",
+      "domain": "verification"
+    },
+    "tests/verified-read.test.cjs": {
+      "sha256": "32bc9c922cfcb65e4d4a21b5c3b3bdd88d6ca76ef234e217229e422d9ca8b01d",
       "domain": "verification"
     },
     "tests/write-modules.test.cjs": {

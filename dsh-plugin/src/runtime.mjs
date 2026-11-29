@@ -24,6 +24,7 @@ const NODE_DOMAINS = [
   'person',
   'questionnaire',
   'site',
+  'verified-read',
 ];
 
 function readJsonSafe(file) {
@@ -275,7 +276,7 @@ export async function findSystemPython(runtime, repoRoot = REPO_ROOT) {
     { code: 'XHY_PYTHON_UNAVAILABLE' });
 }
 
-export async function runFrameworkCliAsync(args, { repoRoot = REPO_ROOT, frameworkNode, timeoutMs = 60000, signal } = {}) {
+export async function runFrameworkCliAsync(args, { repoRoot = REPO_ROOT, frameworkNode, timeoutMs = 60000, signal, invoiceApproval } = {}) {
   signal?.throwIfAborted();
   const root = path.join(repoRoot, 'framework');
   const cliPath = frameworkEntry(root);
@@ -285,6 +286,11 @@ export async function runFrameworkCliAsync(args, { repoRoot = REPO_ROOT, framewo
     throw Object.assign(new Error('准备任务期间系统 Node 已变化，请重新发起。'), { code: 'versionMismatch' });
   }
   const { executable } = selected;
+  const env = frameworkEnvironment();
+  const approvalKey = 'XHY_DSH_INVOICE_APPROVAL';
+  for (const name of Object.keys(env)) if (name.toUpperCase() === approvalKey) delete env[name];
+  // Keep the per-submission binding out of the tool arguments, task files and worker environment.
+  if (invoiceApproval) env[approvalKey] = invoiceApproval;
   return new Promise((resolve, reject) => {
     const child = execFile(
       executable,
@@ -296,7 +302,7 @@ export async function runFrameworkCliAsync(args, { repoRoot = REPO_ROOT, framewo
         maxBuffer: 16 * 1024 * 1024,
         windowsHide: true,
         signal,
-        env: frameworkEnvironment(),
+        env,
       },
       (error, stdout, stderr) => {
         if (error) {

@@ -43,23 +43,46 @@ function makeMockContext(handler) {
   };
 }
 
-test('invoice@2.0.1 passes framework static inspect as pure native isolated plugin', () => {
+test('invoice passes framework static inspection and the read-only profile excludes write and ledger grants', async () => {
   const res = JSON.parse(execFileSync(process.execPath, [
     FW_CLI, 'module', 'inspect', '--directory', path.join(ROOT, 'plugins/invoice/module'),
   ], { encoding: 'utf8', windowsHide: true }));
   assert.equal(res.status, 'available');
   assert.equal(res.manifest.id, 'invoice');
-  assert.equal(res.manifest.version, '2.0.1');
-  assert.deepEqual(res.manifest.requires.map(r => r.interface).sort(), ['xhy.admin.read/v1', 'xhy.identity/v1']);
-  assert.equal(res.manifest.operations.length, 3);
+  assert.equal(res.manifest.version, '2.1.6');
+  assert.deepEqual(res.manifest.requires.map(r => r.interface).sort(),
+    ['xhy.admin.ledger/v1', 'xhy.admin.read/v1', 'xhy.admin.write/v1', 'xhy.identity/v1']);
+  assert.equal(res.manifest.operations.length, 5);
   for (const op of res.manifest.operations) {
     assert.equal(op.executor, 'isolated');
-    assert.equal(op.effect, 'externalRead');
+    assert.equal(op.effect, op.id === 'orders.mark-invoiced' ? 'externalWrite' : 'externalRead');
     assert.equal(op.identityType, 'association');
   }
+  const { inspect } = await import('../framework/dist/packages/registry/index.js');
+  const { compileProfile, assertOperationAllowed } = await import('../framework/dist/packages/composition/profile.js');
+  const { executionServices, checkIdentity, checkProvider } = await import('../framework/dist/packages/services/contracts.js');
+  const { frameworkDigest } = await import('../framework/dist/packages/runtime/framework.js');
+  const mod = inspect(path.join(ROOT, 'plugins/invoice/module'));
+  const provider = checkProvider({
+    id: 'xhy-admin-prod', kind: 'xhy-admin', origin: 'https://www.shanghuiyi.com',
+    sessionDir: path.join(os.tmpdir(), 'fake-invoice-sessions'), protectScript: path.join(ROOT, 'protect.ps1'),
+    frameworkDigest: frameworkDigest(),
+  });
+  const compiled = compileProfile({
+    schemaVersion: 1, id: 'invoice-readonly-test', platformProviders: [provider], bindings: {},
+    modules: [{ id: 'invoice', version: res.manifest.version, allowEffects: ['externalRead'], config: { schemaVersion: 1 } }],
+  }, [mod]);
+  const identity = checkIdentity({ kind: 'association', shId: '455', branchId: '0', adminId: '42' });
+  const readOps = mod.manifest.operations.filter(op => op.effect === 'externalRead');
+  for (const op of readOps) {
+    assert.deepEqual(executionServices(mod.manifest, op, compiled.platformServices, identity, compiled.services)
+      .map(grant => grant.interface).sort(), ['xhy.admin.read/v1', 'xhy.identity/v1']);
+  }
+  const writeOp = mod.manifest.operations.find(op => op.id === 'orders.mark-invoiced');
+  assert.throws(() => assertOperationAllowed(compiled.modules[0].operationPolicy, writeOp), { code: 'identityDenied' });
 });
 
-test('invoice@2.0.1 native handlers execute orders.list, detail, and orders.export via ServiceBroker contracts without legacy CLI', async t => {
+test('native invoice handlers continue to execute orders.list, detail, and orders.export through their service contracts', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-invoice-native-'));
   const prevCwd = process.cwd();
   t.after(() => { process.chdir(prevCwd); fs.rmSync(dir, { recursive: true, force: true }); });

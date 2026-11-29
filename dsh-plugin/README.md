@@ -1,6 +1,6 @@
 # DeepSeek Harness 原生 `.dsh-plugin` 适配壳与任务界面（P6）
 
-本目录为 `shanghuiyi-admin-tools` 提供 **DeepSeek Harness (`dsh` 0.2.x)** 原生插件适配壳与 Web UI 任务控制台，遵循“复用同一套 `@xhy/framework` 与 11 个原生隔离域插件、零业务代码复制”原则。
+本目录为 `shanghuiyi-admin-tools` 提供 **DeepSeek Harness (`dsh` 0.2.x)** 原生插件适配壳与 Web UI 任务控制台，复用 `@xhy/framework` 和 12 个隔离域插件。
 
 ## 一、在 DeepSeek Harness 中安装
 
@@ -60,27 +60,39 @@ npm pack --ignore-scripts --pack-destination $output
 Pop-Location
 ```
 
-可加 `--framework-evidence $frameworkEvidence` 使用同一次构建对应的验收产物。发布目录包含可发布的清单，打包时会核对框架、锁文件、JobHost 和依赖在归档中均可读取。维护者可将生成的 `.tgz` 发布到 npm，或将该目录完整写入 Git 发布快照，并将 `dsh-v0.1.1` 标签指向该快照。标签版本与 npm 版本一致。GitHub 地址需指向包含构建产物的发布标签。
+可加 `--framework-evidence $frameworkEvidence` 使用同一次构建对应的验收产物。打包会收集发布范围内的 Git 跟踪文件和依赖快照已登记的新增文件，并校验新增文件摘要。归档检查涵盖框架、锁文件、JobHost 和依赖。维护者可将生成的 `.tgz` 发布到 npm，或将该目录完整写入 Git 发布快照，并将 `dsh-v0.1.1` 标签指向该快照。标签版本与 npm 版本一致。GitHub 地址需指向包含构建产物的发布标签。
 
 > 也可以用独立预览服务器在浏览器直接体验同一套任务控制台（仅监听 `127.0.0.1:18910`）：
 > `npm run dsh:ui`
 
 ---
 
-## 二、向模型暴露的 6 个渐进发现工具（`ctx.tools`）
+## 二、模型可用的 10 个工具
 
-避免把 202 个操作一次性塞爆模型上下文，Host 半身（[index.mjs](index.mjs)）通过 6 个渐进式元工具代理全部 11 域 / 202 项操作：
+先选域和操作，再按需展开 Schema。工具覆盖 12 域的 205 项操作。
 
 | 工具名 | 并发安全 | 作用 |
 | --- | :---: | --- |
-| `xhy_domains` | ✅ | 第 0 级：列出 11 个业务域与 `@xhy/framework` 就绪状态 |
+| `xhy_domains` | ✅ | 列出业务域与 `@xhy/framework` 就绪状态 |
 | `xhy_ops` | ✅ | 第 1 级：按域、读/写、分组或关键词筛选操作摘要 |
 | `xhy_op_schema` | ✅ | 第 2 级：展开单操作的输入/输出 JSON Schema 与限额 |
 | `xhy_sessions` | ✅ | 只读查看本机 DPAPI 会话元数据与超管/SSL 凭据存在性（绝不输出令牌） |
-| `xhy_task_submit` | ❌ | 提交任务至 `@xhy/framework`；写操作默认仅预览阻断，须显式 `submit: true` |
+| `xhy_task_submit` | ❌ | 向框架提交任务。实际写入须显式设置 `submit: true` |
 | `xhy_task_status` | 视动作 | 查询 `status`、协作取消 `cancel`、或只读核验恢复 `reconcile`（绝不重发写入） |
+| `xhy_api_search` | ✅ | 离线搜索 1,897 条前端接口记录，查看证据状态和对应域操作 |
+| `xhy_verified_read` | ✅ | 以普通协会身份执行已纳入试点的精确只读契约 |
+| `xhy_task_batch_read` | ✅ | 为同一身份和目标异步提交同一只读操作，返回批次 ID |
+| `xhy_batch_status` | 视动作 | 分页查询子任务、取消整批及查看取消回执 |
 
-`xhy_domains.framework.distReady` 表示 CLI 文件可读。`executionReady` 汇总系统 Node、运行依赖、JobHost 和框架文件的核验。缺件和错配见 `issues`。写操作的默认本地预览在检查框架或模块之前返回。
+`xhy_domains.framework.distReady` 表示 CLI 文件可读。`executionReady` 汇总系统 Node、运行依赖、JobHost 和框架文件的核验。缺件和错配见 `issues`。发票标记默认提交只读逐单预检，需要框架就绪和普通协会会话。实际标记同时要求 `submit: true` 和 `input.args.dryRun: false`。含无需开票订单的批次还需用户在当前对话的 Harness 授权卡片核对并选择「允许一次」。详情见 [发票域使用说明](../plugins/invoice/README.md)。
+
+接口搜索支持关键词、路径前缀、服务、编码、路径类型和契约状态筛选，最多每页 50 条。服务、HTTP 方法、编码和路径共同匹配契约。历史在线证据记录决定 `verified-read` 与 `verified-write`，静态发现用 `static-candidate-only` 表示。返回的 `domainOpRefs` 可以直接用于查操作 Schema。
+
+结果带有 `verifiedReadPilot` 时，可把该对象中的契约 ID、方法和路径用于 `xhy_verified_read`。再通过 `xhy_op_schema` 查看 `verified-read.query` 的参数要求。首批契约和结果产物格式见 [只读试点说明](../plugins/verified-read/README.md)。
+
+只读批次接收 1–100 项 `items`，每项包含 `input` 和可选 `key`。`sharedInput` 可提供共同的目标、身份和参数，单项可以补充 `args`。并发上限为 4，调用最多短等 15 秒。结果可用 `pickFields` 按路径裁剪。导出使用插件数据目录 `batch-exports` 下绝对路径指定的新 JSON 文件。
+
+通过 `xhy_batch_status` 的 `action: "cancel"` 停止继续派发，并按原任务记录向已受理、受理待核对和运行中的子任务请求取消。遇到受理未确认或控制通道暂时不可用时，调度器继续回查原任务并重试取消，确认终止前显示 `cancelling`。宿主重启后可用原批次 ID 查询已派发任务，尚未派发的任务记为 `interrupted`。关键词查询返回的记录需要结合业务明细核对归属。
 
 离线验收可用 [合成文章输入](../test-fixtures/dsh-article-convert.json) 调 `xhy_task_submit`，设置 `domain=article-convert`、`operation=convert`、`waitMs=0`。用回执的任务 ID 调 `xhy_task_status`，等待 `completed`，按对应回执核对 `articles.json` 与正文 HTML 的 SHA-256。
 
@@ -94,8 +106,10 @@ Pop-Location
 
 浏览器半身（[client.js](client.js)）通过 DSH 标准 `window.__ModuleLoader__.load` 加载，挂载到：
 - `settings.section`（id：`xhy-admin`，导航名：**协会易工作台**）：
-  1. **总览与会话**：`@xhy/framework` 构建状态、11 域 / 202 操作统计、旧根 CLI 冻结状态、本机协会会话与超管凭据元数据；
+  1. **总览与会话**展示框架就绪状态、操作统计及本机会话；
   2. **域与操作浏览器**：按读/写与关键词筛选，查看完整 Schema 并一键生成任务输入模板；
   3. **提交任务**：内置只读锁（`allowEffects: ["externalRead"]`）与写操作二次勾选确认（`--submit`）；
   4. **任务监控与回执**：经 SSE（`/api/xhy-admin/events`）实时刷新任务状态、醒目展示 `businessWriteAccepted: true`（写后失败防重发警告）与 `acceptedWrites` 回执，支持一键取消与只读 `reconcile`。
+  5. **接口搜索**支持查询接口快照和对应域操作。
+  6. **只读批次**按批次 ID 查询进度、分页查看子项或请求取消。
 - `tool.call.toolview`（`xhy_task_submit`、`xhy_task_status`）：在对话流中直接渲染结构化任务状态与未决回执警告卡片。

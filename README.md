@@ -4,21 +4,22 @@
 
 - **运行环境** Windows 10/11。域框架使用电脑已安装的 Windows x64 Node 24 或更新版本。离线文章转换使用已安装的 64 位 Python 3.10–3.x。DSH 通过 PATH 选择 Node，并通过 PATH 或 Windows Python Launcher 查找 Python。
 - **DSH 安装** 在桌面版填写已发布的 npm 包名或 GitHub 发布标签地址。生成发布包与验证安装的步骤见 [DSH 安装说明](dsh-plugin/README.md)。
+- **订单开票状态** 先逐单预检。含「无需开票」订单的批次提交时，需用户在 DeepSeek Harness 对话中授权。见 [发票域使用说明](plugins/invoice/README.md)。
 - **快速入口**：先读 [功能清单.md](功能清单.md) 与 [AGENTS.md](AGENTS.md)
 - **历史变更**：完整版本演进记录见 [CHANGELOG.md](CHANGELOG.md)
 
 ## 架构概览
 
-项目采用 **“共享内核 + 11 个业务域插件 + Framework 宿主（Operation 级控制）”** 架构：
+项目采用 **“共享内核 + 12 个业务域插件 + Framework 宿主（Operation 级控制）”** 架构：
 
-1. **业务域插件（`plugins/<domain>/` + `article-convert/`）**：将原 145 个 Node 单功能碎片模块聚合为 10 个 Node 标准业务域插件（`activity`、`album`、`article`、`cert`、`invoice`、`journal`、`member`、`person`、`questionnaire`、`site`，共 201 个操作），连同 1 个独立 Python 域插件（`article-convert`，1 个操作），原 146 个插件目录收敛为 **11 域 / 202 个操作（79 读 / 123 写）**，覆盖 catalog 185 项业务能力、16 项聚合层扩展操作（超管字段池、专家登记表、超管官网/SSL、证书单删、个人免冠寸照预检/上传/回查）与 1 项本地离线转换。
+1. **业务域插件（`plugins/<domain>/` + `article-convert/`）**包含 11 个 Node 域和 1 个 Python 域，共 **12 域 / 205 项操作（81 读 / 124 写）**。各域入口和操作分类见 [功能清单](功能清单.md)。
 2. **两级渐进发现**：面向 Agent 与命令行提供低上下文开销发现流——先查域清单（`domains`），再查域内操作摘要（`ops`），按需展开单操作 Schema（`op-schema`）。
 3. **Operation 级安全与限额控制（`framework/`）**：
    - 支持在 `module.json` 的单个 `operation` 上声明独立 `limits`（读操作并发 `maxParallel: 4`，写操作 `maxParallel: 1`）、`group` 与 `summary`；
    - 支持在 `profile.json` 中通过 `allowEffects: ["externalRead"]`、`allowOperations`、`denyOperations` 在 prepare 阶段硬拦截未授权写入；
    - 统一由 `packages/core/domain-cli.cjs` 要求所有 `externalWrite` 提交显式携带 `--submit`，并对报告导出强制 SHA-256 校验。
 4. **底层执行与安全基座**：`shy-api.cjs`、`website-api.cjs`、`mms-api.cjs` 统一采用无损 JSON 解析保护 64 位长 ID、严格 `errno === 0` 校验、Windows DPAPI 本地加密存储（`protect.ps1` UTF-8）与 `packages/core/write-guard.cjs` 写前 `--out` 预占。
-5. **DeepSeek Harness 原生 `.dsh-plugin` 适配壳与 Web 任务台（`dsh-plugin/`）**：遵循 DeepSeek Harness 0.2.x 插件协议（`package.json#dsh`、`dsh-plugin/cordis.patch.yml`、`index.mjs` + `client.js`），提供 6 个渐进式 Agent 工具（`xhy_domains`、`xhy_ops`、`xhy_op_schema`、`xhy_sessions`、`xhy_task_submit`、`xhy_task_status`）、同源 `/api/xhy-admin` + SSE 实时事件流，以及接入 `settings.section` 与 `tool.call.toolview` 的可视化工作台（零重复业务逻辑，直连 `@xhy/framework`）。
+5. **DeepSeek Harness 原生适配壳与 Web 任务台（`dsh-plugin/`）**提供 10 个 Agent 工具。使用 `xhy_api_search` 离线找接口与已封装操作，使用 `xhy_verified_read` 执行已纳入试点的只读契约。批量查询使用 `xhy_task_batch_read` 和 `xhy_batch_status`。工作台通过同源 `/api/xhy-admin` 接入 `@xhy/framework`。安装和工具参数见 [DSH 安装与使用说明](dsh-plugin/README.md)。
 6. **旧版根 CLI 兼容层冻结**：根目录既有 106 个 `*-cli.cjs` 业务脚本已冻结为向后兼容层（受 `contracts/legacy-cli-freeze.json`、`tests/legacy-cli-freeze.test.cjs` 与 `tests/cli-compatibility.test.cjs` 守护），仅维护兼容与关键安全修复；新增业务能力统一落在 `plugins/<domain>/`。
 
 ## 常用命令

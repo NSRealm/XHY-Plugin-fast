@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApiHandler, createSseHub } from './src/http-api.mjs';
 import { XhyTaskStore } from './src/task-store.mjs';
+import { XhyBatchStore } from './src/batch-store.mjs';
 import { REPO_ROOT } from './src/runtime.mjs';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -75,7 +76,8 @@ export function createStandaloneServer(options = {}) {
     dataDir: options.dataDir,
     onChange: ev => sseHub.broadcast(ev),
   });
-  const apiHandler = createApiHandler({ taskStore, sseHub, repoRoot });
+  const batchStore = new XhyBatchStore({ taskStore, repoRoot, onChange: ev => sseHub.broadcast(ev) });
+  const apiHandler = createApiHandler({ taskStore, batchStore, sseHub, repoRoot });
   const clientSource = fs.readFileSync(path.join(THIS_DIR, 'client.js'), 'utf8');
 
   const server = http.createServer((req, res) => {
@@ -98,6 +100,7 @@ export function createStandaloneServer(options = {}) {
     sseHub,
     taskStore,
     close() {
+      batchStore.close();
       sseHub.close();
       return new Promise(resolve => server.close(() => resolve()));
     },

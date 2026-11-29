@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ServiceBroker } from '../dist/packages/services/broker.js';
+import { bindInvoiceApproval } from '../dist/packages/services/invoice-mark.js';
 import { executionServices, checkIdentity, checkProvider } from '../dist/packages/services/contracts.js';
 import {
   signAdminParams,
@@ -251,6 +252,109 @@ test('ServiceBroker xhy.admin.write/v1 records durable receipts, blocks replay, 
   assert.equal(rejected.error.code, 'inputInvalid');
   assert.equal(unresolvedEffects(eventsC).length, 0);
   brokerC.revoke();
+});
+
+test('invoice writes recheck live orders and require a fresh chat approval bound to the exact submission', async t => {
+  t.after(resetAdminTransport);
+  const provider = makeProvider();
+  const { shId, branchId, adminId } = FAKE_SESSION;
+  const identity = checkIdentity({ kind: 'association', shId, branchId, adminId });
+  const services = [{ provider, interface: 'xhy.admin.write/v1', operation: 'write', effect: 'externalWrite', serviceVersion: '1.0.0', source: 'platform', scope: 'identity' }];
+  const orderId = '9223372036854775801';
+  const currentOrders = [
+    { id: orderId, outTradeNo: 'NO_INVOICE', payStatus: 1, invoiceStatus: '-1', shId, branchId },
+    { id: '22', outTradeNo: 'PENDING', payStatus: 1, invoiceStatus: 0, shId, branchId },
+  ];
+  const invoiceSelection = [
+    { notifyId: orderId, outTradeNo: 'NO_INVOICE', invoiceStatus: -1 },
+    { notifyId: '22', outTradeNo: 'PENDING', invoiceStatus: 0 },
+  ];
+  const batch = { method: 'form', path: '/pay_notify/batchInvoice', params: { shId, notifyIds: '22,' + orderId }, invoiceSelection };
+  const submissionId = 'fixture-invoice';
+  const binding = { submissionId, value: bindInvoiceApproval(submissionId, FAKE_SESSION, invoiceSelection) };
+  let trace = [];
+  registerAdminTransport({
+    loadSession: () => FAKE_SESSION,
+    fetcher: async (url, init) => {
+      if (new URL(url).pathname.endsWith('/pay_notify/orderList')) {
+        const params = JSON.parse(init.body);
+        trace.push('read:' + params.outTradeNo);
+        assert.equal(params.shId, shId);
+        const list = currentOrders.filter(order => order.outTradeNo === params.outTradeNo);
+        return { ok: true, status: 200, text: async () => JSON.stringify({ errno: 0, data: { list, total: list.length } }) };
+      }
+      const params = new URLSearchParams(init.body);
+      trace.push('write:' + params.get('notifyIds'));
+      assert.equal(params.get('shId'), shId);
+      assert.equal(params.has('invoiceSelection'), false);
+      return { ok: true, status: 200, text: async () => '{"errno":0,"data":{}}' };
+    },
+  });
+  const invoke = async (input, { invoiceApproval, invocationSignal } = {}) => {
+    trace = [];
+    const events = [];
+    const correlation = { runId: randomUUID(), invocationId: randomUUID(), attemptId: randomUUID() };
+    const broker = new ServiceBroker({
+      correlation, identity, services, invocationSignal,
+      invoiceApproval,
+      record: (type, payload) => events.push({ type, payload }),
+    });
+    try {
+      const result = await broker.invokeService(correlation, broker.grants()[0].serviceHandle, 'write', input, 'invoice');
+      return { ...result, events };
+    } finally { broker.revoke(); }
+  };
+  const noSend = result => {
+    assert.equal(result.receipt.outcome, 'not_sent');
+    assert.equal(trace.some(entry => entry.startsWith('write:')), false);
+    assert.equal(result.events.some(event => event.type === 'effect.prepared'), false);
+  };
+
+  const missing = await invoke({ method: batch.method, path: batch.path, params: batch.params });
+  noSend(missing);
+  assert.equal(missing.error.code, 'inputInvalid');
+  assert.deepEqual(trace, []);
+  noSend(await invoke({ ...batch, params: { shId, notifyIds: orderId } }));
+
+  const mismatched = await invoke({ ...batch, invoiceSelection: [{ ...invoiceSelection[0], invoiceStatus: 0 }, invoiceSelection[1]] });
+  noSend(mismatched);
+  assert.equal(mismatched.output.status, 'blocked');
+  assert.deepEqual(trace, ['read:NO_INVOICE']);
+
+  const denied = await invoke(batch);
+  noSend(denied);
+  assert.match(denied.output.reason, /对话中授权/);
+  assert.deepEqual(trace, ['read:NO_INVOICE', 'read:PENDING']);
+
+  const abort = new AbortController();
+  abort.abort();
+  noSend(await invoke(batch, { invoiceApproval: binding, invocationSignal: abort.signal }));
+  assert.deepEqual(trace, []);
+  noSend(await invoke(batch, { invoiceApproval: { ...binding, submissionId: 'other-submission' } }));
+  noSend(await invoke(batch, { invoiceApproval: { ...binding, value: '0000000000000.' + binding.value.split('.')[1] } }));
+
+  currentOrders[1].payStatus = 0;
+  const changed = await invoke(batch, { invoiceApproval: binding });
+  noSend(changed);
+  assert.match(changed.output.reason, /发送前未能确认/);
+  assert.deepEqual(trace, ['read:NO_INVOICE', 'read:PENDING']);
+  currentOrders[1].payStatus = 1;
+  currentOrders[0].invoiceStatus = 0;
+  const changedInvoice = await invoke({ ...batch, invoiceSelection: [{ ...invoiceSelection[0], invoiceStatus: 0 }, invoiceSelection[1]] },
+    { invoiceApproval: binding });
+  noSend(changedInvoice);
+  assert.match(changedInvoice.output.reason, /范围、状态或授权有效期已变化/);
+  currentOrders[0].invoiceStatus = '-1';
+
+  const approved = await invoke(batch, { invoiceApproval: binding });
+  assert.equal(approved.receipt.outcome, 'accepted');
+  assert.deepEqual(trace, ['read:NO_INVOICE', 'read:PENDING', 'write:22,' + orderId]);
+  assert.equal(approved.events.find(event => event.type === 'effect.authorized').payload.invoiceApproval, 'dsh-chat');
+
+  const pending = await invoke({ ...batch, params: { shId, notifyIds: '22' }, invoiceSelection: [invoiceSelection[1]] });
+  assert.equal(pending.receipt.outcome, 'accepted');
+  assert.deepEqual(trace, ['read:PENDING', 'write:22']);
+  assert.equal(pending.events.find(event => event.type === 'effect.authorized').payload.invoiceApproval, undefined);
 });
 
 test('mixed read/write domain plugin omits xhy.admin.write/v1 from externalRead operations (least privilege)', t => {

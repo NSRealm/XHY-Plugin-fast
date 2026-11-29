@@ -407,10 +407,13 @@
       "workflows": [
         "invoice.detail.inspect",
         "invoice.orders.list",
-        "invoice.orders.export"
+        "invoice.orders.export",
+        "invoice.orders.mark-invoiced.preview",
+        "invoice.orders.mark-invoiced"
       ],
       "tests": [
-        "node plugins/invoice/module/selftest.mjs"
+        "node plugins/invoice/module/selftest.mjs",
+        "node --test tests/invoice-native.test.cjs tests/invoice-mark-invoiced.test.cjs"
       ]
     },
     {
@@ -573,17 +576,38 @@
       ]
     },
     {
-      "id": "dsh-plugin",
+      "id": "plugin-verified-read",
       "prefixes": [
-        "dsh-plugin/"
+        "plugins/verified-read/"
       ],
       "dependsOn": [
         "framework",
         "core"
       ],
       "workflows": [
+        "verified-read.query"
+      ],
+      "tests": [
+        "node --test tests/verified-read.test.cjs",
+        "npm run catalog:check"
+      ]
+    },
+    {
+      "id": "dsh-plugin",
+      "prefixes": [
+        "dsh-plugin/"
+      ],
+      "dependsOn": [
+        "framework",
+        "core",
+        "plugin-verified-read"
+      ],
+      "workflows": [
         "dsh.tools",
         "dsh.task-console",
+        "dsh.api-search",
+        "dsh.verified-read",
+        "dsh.batch-read",
         "dsh.bundle"
       ],
       "tests": [
@@ -606,6 +630,8 @@
   "dynamicRequests": "Generic request parameters and external consumers are runtime inputs, not statically registered endpoint contracts. Domain-level impact is conservative.",
   "pathExclusions": [
     "framework/dist",
-    "COPY-MANIFEST.md"
+    "COPY-MANIFEST.md",
+    "docs/未收录能力扩展与逃生舱实现文档.md",
+    "docs/未收录能力扩展与逃生舱设计方案.md"
   ]
 }

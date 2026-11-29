@@ -29,7 +29,7 @@ test('DSH bundle manifest, exports, and cordis.patch.yml satisfy DeepSeek Harnes
   assert.ok(fs.existsSync(path.join(ROOT, 'dsh-plugin/client.js')));
 });
 
-test('dsh-plugin host half loads in real @deepseek-ai/cordis Context, registers 6 tools, enforces write preview gate, and mounts /api/xhy-admin', async t => {
+test('dsh-plugin host loads in real Cordis, registers ten tools, enforces write preview and mounts HTTP routes', async t => {
   const cordisMod = await import(pathToFileURL(path.join(ROOT, 'framework/node_modules/@deepseek-ai/cordis/lib/index.js')).href);
   const plugin = await import(pathToFileURL(path.join(ROOT, 'dsh-plugin/index.mjs')).href);
 
@@ -64,18 +64,18 @@ test('dsh-plugin host half loads in real @deepseek-ai/cordis Context, registers 
   await new Promise(r => setTimeout(r, 30));
   t.after(() => fork.dispose());
 
-  // 1. All 6 progressive-disclosure tools registered
+  // 1. All ten tools are registered.
   assert.deepEqual(
     [...registeredTools.keys()].sort(),
-    ['xhy_domains', 'xhy_op_schema', 'xhy_ops', 'xhy_sessions', 'xhy_task_status', 'xhy_task_submit']
+    ['xhy_api_search', 'xhy_batch_status', 'xhy_domains', 'xhy_op_schema', 'xhy_ops', 'xhy_sessions', 'xhy_task_batch_read', 'xhy_task_status', 'xhy_task_submit', 'xhy_verified_read']
   );
   assert.equal(promptSections.length, 1);
   assert.match(promptSections[0].text, /xhy_domains/);
 
   // 2. Execute discovery tools directly
   const domainsRes = await registeredTools.get('xhy_domains').execute({}, {});
-  assert.equal(domainsRes.totals.domains, 11);
-  assert.equal(domainsRes.totals.operations, 202);
+  assert.equal(domainsRes.totals.domains, 12);
+  assert.equal(domainsRes.totals.operations, 205);
   assert.equal(registeredTools.get('xhy_domains').isParallelSafe({}), true);
 
   const opsRes = await registeredTools.get('xhy_ops').execute({ domain: 'article', effect: 'read' }, {});
@@ -132,9 +132,25 @@ test('dsh-plugin host half loads in real @deepseek-ai/cordis Context, registers 
 
   const ov = await fetch(`http://127.0.0.1:${port}/api/xhy-admin/overview`).then(r => r.json());
   assert.equal(ov.ok, true);
-  assert.equal(ov.totals.domains, 11);
-  assert.equal(ov.totals.operations, 202);
+  assert.equal(ov.totals.domains, 12);
+  assert.equal(ov.totals.operations, 205);
   assert.equal(ov.legacyFreeze.policy, 'frozen-compatibility-layer');
+
+  const apiSearch = await fetch(`http://127.0.0.1:${port}/api/xhy-admin/api-search?keyword=orderList&contractStatus=verified-read`).then(r => r.json());
+  assert.equal(apiSearch.ok, true);
+  assert.ok(apiSearch.items.some(item => item.domainOpRefs.includes('invoice.orders.list')));
+  const genericRead = registeredTools.get('xhy_verified_read');
+  await assert.rejects(() => genericRead.execute({
+    target: { shId: '455' }, identity: { adminId: '42' },
+    args: { contractId: 'admin.cert.template.defaults.inspect.v1', method: 'get', path: '/form/delete', params: {} },
+  }, {}), { code: 'identityDenied' });
+  assert.equal(registeredTools.get('xhy_batch_status').isParallelSafe({ action: 'cancel' }), false);
+  const forbiddenBatch = await fetch(`http://127.0.0.1:${port}/api/xhy-admin/batches/read`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ domain: 'invoice', operation: 'orders.mark-invoiced', items: [{ input: {} }] }),
+  });
+  assert.equal(forbiddenBatch.status, 400);
+  assert.equal((await forbiddenBatch.json()).code, 'XHY_BATCH_WRITE_FORBIDDEN');
 
   const opsHttp = await fetch(`http://127.0.0.1:${port}/api/xhy-admin/domains/site/ops?effect=write`).then(r => r.json());
   assert.equal(opsHttp.ok, true);
@@ -271,7 +287,7 @@ test('DSH keeps a durable receipt on partial submission and only reads the origi
     assert.deepEqual(receipt, bound);
     return { ...receipt, acceptance: 'unknown', state: { status: 'acceptance-unknown' } };
   } });
-  const oldStore = path.join(dataDir, 'framework-stores', 'original-runtime');
+  const oldStore = path.join(dataDir, 'framework-stores', 'a'.repeat(32));
   store.ensureDomainInstalled = async () => ({ moduleId: 'article.wechat-input', version: '1.0.1', storeDir: oldStore });
   const result = await store.submitTask({ domain: 'article-convert', operation: 'convert', input: articleInput, submissionId: 'fixture-submission' });
   assert.equal(result.accepted.acceptance, 'unknown');
@@ -279,7 +295,48 @@ test('DSH keeps a durable receipt on partial submission and only reads the origi
   assert.equal(result.task.storeDir, oldStore);
   assert.equal((await store.getTaskStatus(taskId)).status, 'acceptance-unknown');
   assert.equal((await store.reconcileTask(taskId)).status, 'acceptance-unknown');
-  assert.deepEqual(calls, ['submit', 'submission-status', 'submission-status', 'submission-status']);
+  const restarted = new XhyTaskStore({ dataDir, runFramework: store.runFramework });
+  assert.equal((await restarted.getSubmissionTask('fixture-submission')).taskId, taskId);
+  assert.equal(await restarted.getSubmissionTask('another-submission'), null);
+  assert.deepEqual(calls, ['submit', 'submission-status', 'submission-status', 'submission-status', 'submission-status']);
+});
+
+test('verified-read submission pins the supplied scope and forces a read-only framework profile', async t => {
+  const { XhyTaskStore } = await import('../dsh-plugin/src/task-store.mjs');
+  const { createXhyTools } = await import('../dsh-plugin/src/tools.mjs');
+  const expected = { kind: 'association', shId: '455', branchId: '2', adminId: '42' };
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-dsh-verified-read-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const input = {
+    target: { shId: '455', branchId: '2' }, identity: { adminId: '42' },
+    args: { contractId: 'admin.cert.template.defaults.inspect.v1', method: 'get', path: '/cert/getDefaultCert', params: {} },
+  };
+  let submits = 0;
+  const taskStore = new XhyTaskStore({ repoRoot: ROOT, dataDir, async runFramework(args) {
+    const option = flag => args[args.indexOf('--' + flag) + 1];
+    assert.deepEqual(args.slice(0, 2), ['task', 'submit']);
+    assert.equal(option('module'), 'verified-read');
+    assert.equal(option('operation'), 'query');
+    const profile = JSON.parse(fs.readFileSync(option('profile'), 'utf8'));
+    assert.deepEqual(profile.modules[0].allowEffects, ['none', 'local', 'externalRead']);
+    assert.deepEqual(JSON.parse(fs.readFileSync(option('identity'), 'utf8')), expected);
+    submits++;
+    return {
+      acceptance: 'accepted', submissionId: option('submission-id'), taskId: 'verified-fixture',
+      runDir: option('run-dir'), state: { status: 'completed' },
+    };
+  } });
+  taskStore.ensureDomainInstalled = async () => ({ moduleId: 'verified-read', version: '1.0.0' });
+  const tool = createXhyTools({ taskStore, repoRoot: ROOT }).find(def => def.name === 'xhy_verified_read');
+  const result = await tool.execute({ ...input, waitMs: 0 }, {});
+  assert.equal(result.task.readonly, true);
+  assert.equal(result.task.effect, 'externalRead');
+  assert.equal(submits, 1);
+
+  await assert.rejects(taskStore.submitTask({
+    domain: 'verified-read', operation: 'query', input, identity: { ...expected, branchId: '0' },
+  }), { code: 'identityDenied' });
+  assert.equal(submits, 1);
 });
 
 test('offline article conversion through registered public DSH tools', { timeout: 120000 }, async t => {
@@ -292,7 +349,7 @@ test('offline article conversion through registered public DSH tools', { timeout
   const defs = new Map();
   const ctx = new Context();
   const { promise: ready, resolve: registered } = Promise.withResolvers();
-  ctx.provide('tools', { register(def) { defs.set(def.name, def); if (defs.size === 6) registered(); return () => defs.delete(def.name); } });
+  ctx.provide('tools', { register(def) { defs.set(def.name, def); if (defs.size === 10) registered(); return () => defs.delete(def.name); } });
   const fork = ctx.plugin(plugin, { repoRoot, dataDir });
   t.after(() => { fork.dispose(); fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const info = resolveFrameworkInfo(repoRoot);
@@ -418,6 +475,10 @@ test('dsh-plugin/client.js loads via DSH ModuleLoader, registers settings.sectio
     meta: { kind: 'xhy-task-status', domain: 'article', operation: 'migrate', taskId: 't-1', status: 'failed', businessWriteAccepted: true, acceptedWriteCount: 1, unresolvedEffects: 0 },
   });
   assert.equal(warnCard.type, 'div');
+  const preflightCard = clientMod.__test.XhyToolCard({
+    meta: { kind: 'xhy-task-submit', domain: 'invoice', operation: 'orders.mark-invoiced', preview: true, taskId: 'preview-1', status: 'completed' },
+  });
+  assert.match(JSON.stringify(preflightCard), /只读预检 · 已完成/);
   assert.equal(clientMod.__test.XhyToolCard({ meta: { kind: 'other' } }), null);
 });
 

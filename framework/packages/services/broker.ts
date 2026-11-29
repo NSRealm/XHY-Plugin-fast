@@ -29,6 +29,7 @@ import {
   type AdminUploadInput,
   type AssociationSession,
 } from './xhy-admin.js';
+import { checkInvoiceMark, invoiceMarkPath, type InvoiceApprovalBinding } from './invoice-mark.js';
 import {
   buildSuperRequest,
   executeSuperRequest,
@@ -45,7 +46,16 @@ type State = Record<string, Json>;
 interface Grant { binding: BoundService; revoked: boolean; controller: AbortController }
 export interface ServiceReceipt { effectId: string; outcome: 'not_sent' | 'accepted' | 'rejected' | 'unknown'; verification: 'not_run' | 'passed' | 'failed'; receiptDigest: string }
 export interface ServiceInvokeResult { output?: Record<string, Json>; receipt?: ServiceReceipt; error?: FrameworkError }
-export interface BrokerOptions { correlation: Correlation; identity: ExecutionIdentity; services: BoundService[]; stateDir?: string; workDir?: string; record(type: string, value: State): void }
+export interface BrokerOptions {
+  correlation: Correlation;
+  identity: ExecutionIdentity;
+  services: BoundService[];
+  stateDir?: string;
+  workDir?: string;
+  invocationSignal?: AbortSignal;
+  invoiceApproval?: InvoiceApprovalBinding;
+  record(type: string, value: State): void;
+}
 
 interface HeldLedgerLock { lockPath: string; filePath: string; origin: string; shId: string; branchId: string; namespace: string; key: string }
 
@@ -385,24 +395,48 @@ export class ServiceBroker {
         identityDigest: identityKey(this.identity),
       };
       // Validate endpoint effect contract, scope, path, and file BEFORE recording prepared/sending, so pre-send blocks yield not_sent
+      const notSentReceipt = () => {
+        const receiptBody = { effectId: effectId!, effectKey, outcome: 'not_sent' as const, verification: 'not_run' as const };
+        const receiptDigest = digest({ intent, ...receiptBody });
+        return { effectId: effectId!, outcome: receiptBody.outcome, verification: receiptBody.verification, receiptDigest };
+      };
       let res;
+      let approvedByUser = false;
       try {
         if (isUpload) {
           prevalidateAdminUpload(provider, session, uploadInput!, this.options.workDir);
         } else {
           assertAdminEndpointAllowed(reqInput.method, reqInput.path, 'write');
           buildAdminRequest(session, reqInput.method, reqInput.path, reqInput.params);
+          if (reqInput.path === invoiceMarkPath) {
+            const signal = this.options.invocationSignal
+              ? AbortSignal.any([grant.controller.signal, this.options.invocationSignal])
+              : grant.controller.signal;
+            const decision = await checkInvoiceMark(provider, session, reqInput, signal, this.options.invoiceApproval);
+            if ('blocked' in decision || signal.aborted) {
+              const reason = 'blocked' in decision ? decision.blocked : '任务已结束，未发送开票写入。';
+              const output = { status: 'blocked', reason };
+              const receipt = notSentReceipt();
+              validateServiceValue(grant.binding.interface, 'output', output);
+              this.options.record('service.responded', { ...requestMeta, status: 'ok', outputDigest: digest(output), receiptDigest: receipt.receiptDigest });
+              return { output, receipt };
+            }
+            approvedByUser = decision.approvedByUser;
+          } else if (reqInput.invoiceSelection !== undefined) {
+            fail('inputInvalid', '只有标记已开票接口接受开票预检范围', 'service');
+          }
         }
       } catch (preError) {
-        const receiptBody = { effectId: effectId!, effectKey, outcome: 'not_sent' as const, verification: 'not_run' as const };
-        const receiptDigest = digest({ intent, ...receiptBody });
+        const receipt = notSentReceipt();
         const err = preError instanceof FrameworkError ? preError : new FrameworkError('inputInvalid', '写请求预检失败，未发送', 'service');
-        this.options.record('service.responded', { ...requestMeta, status: 'error', error: publicError(err) as unknown as Json, receiptDigest });
-        return { receipt: { effectId: effectId!, outcome: 'not_sent', verification: 'not_run', receiptDigest }, error: err };
+        this.options.record('service.responded', { ...requestMeta, status: 'error', error: publicError(err) as unknown as Json, receiptDigest: receipt.receiptDigest });
+        return { receipt, error: err };
       }
 
       this.options.record('effect.prepared', { intent });
-      this.options.record('effect.authorized', { effectKey, attemptId: this.correlation.attemptId, requestDigest: intent.requestDigest! });
+      this.options.record('effect.authorized', { effectKey, attemptId: this.correlation.attemptId, requestDigest: intent.requestDigest!,
+        ...(approvedByUser ? { invoiceApproval: 'dsh-chat' } : {}),
+      });
 
       res = isUpload
         ? await executeAdminUpload(provider, session, uploadInput!, grant.controller.signal, this.options.workDir)

@@ -6,6 +6,7 @@ import { assertJson, type Json } from '../protocol/json.js';
 import { fail, FrameworkError } from '../protocol/errors.js';
 import type { AssociationIdentity, XhyAdminProvider } from './contracts.js';
 import { lookupAdminEndpointEffect, type AdminEndpointEffect, type AdminHttpMethod } from './admin-endpoint-catalog.js';
+import type { InvoiceSelection } from './invoice-mark.js';
 
 export interface AdminCookie {
   name: string;
@@ -37,6 +38,7 @@ export interface AdminRequestInput {
   params: Record<string, Json> | Json[];
   timeoutMs?: number;
   allowedErrnos?: number[];
+  invoiceSelection?: InvoiceSelection[];
 }
 
 export interface AdminCosUploadInput {

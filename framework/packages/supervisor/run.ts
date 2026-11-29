@@ -18,9 +18,12 @@ import { commitArtifact, verifyArtifacts } from '../persistence/artifacts.js';
 import { EffectCoordinator, effectReceipts, unresolvedEffects } from '../persistence/effects.js';
 import { executionServices } from '../services/contracts.js';
 import type { ServiceBroker, BrokerOptions } from '../services/broker.js';
+import { invoiceApprovalEnv } from '../services/invoice-mark.js';
 
 export async function runTask(directory: string, serviceFactory: { create(options: BrokerOptions): ServiceBroker; release(broker: ServiceBroker): void }) {
   const plan = loadPlan(directory);
+  const invoiceApproval = plan.module === 'invoice' && plan.operation === 'orders.mark-invoiced' && process.env[invoiceApprovalEnv];
+  delete process.env[invoiceApprovalEnv];
   const identity = processIdentity(process.pid);
   if (identity.state !== 'alive' || !identity.ticks) fail('isolationUnavailable', '无法固定监护进程身份');
   const journal = new Journal(directory, plan);
@@ -107,7 +110,11 @@ export async function runTask(directory: string, serviceFactory: { create(option
     const hasWriteService = boundServices.some(s => s.effect === 'externalWrite');
     const features = (plan.simulation || hasWriteService) ? ['artifacts/1', 'services/1', 'effects/1'] : boundServices.length ? ['artifacts/1', 'services/1'] : ['artifacts/1'];
     const session = new ProtocolSession('host', boot.correlation, pin, features);
+    const invocationLifetime = new AbortController();
+    void job.completion.then(() => invocationLifetime.abort(), () => invocationLifetime.abort());
     if (plan.identity) broker = serviceFactory.create({ correlation: boot.correlation, identity: plan.identity, services: boundServices, stateDir: path.join(plan.store, 'state'), workDir: path.join(directory, 'work'),
+      invocationSignal: invocationLifetime.signal,
+      ...(invoiceApproval && plan.submissionId ? { invoiceApproval: { submissionId: plan.submissionId, value: invoiceApproval } } : {}),
       record(type, value) { journal.append(type, value); state.serviceRequests = journal.events.filter(e => e.type === 'service.requested').length;
         state.serviceErrors = journal.events.filter(e => e.type === 'service.responded' && e.payload.status === 'error').length; } });
     coordinator = plan.simulation ? new EffectCoordinator(journal, store, plan.simulation, plan.frameworkDigest, plan.referenceDigest) : null;

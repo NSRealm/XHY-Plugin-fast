@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogVersion": "0.6.86",
+  "catalogVersion": "0.6.89",
   "services": {
     "admin": {
       "origin": "https://www.shanghuiyi.com",
@@ -103,6 +103,7 @@
     "endpoints/admin.activity.detail.inspect.v1.json",
     "endpoints/admin.activity.participants.list.v1.json",
     "endpoints/admin.invoice.orders.list.v1.json",
+    "endpoints/admin.invoice.mark-invoiced.v1.json",
     "endpoints/admin.invoice.detail.inspect.v1.json",
     "endpoints/admin.activity.stats.inspect.v1.json",
     "endpoints/admin.questionnaire.create.v1.json",
@@ -158,6 +159,8 @@
     "endpoints/admin.cert.template.page.remove.v1.json",
     "endpoints/admin.cert.template.page.update.v1.json",
     "endpoints/admin.cert.template.default.v1.json",
+    "endpoints/admin.cert.template.defaults.inspect.v1.json",
+    "endpoints/admin.site.slides.list.v1.json",
     "endpoints/admin.activity.registrations.export.v1.json",
     "endpoints/admin.site.module.settings.v1.json",
     "endpoints/admin.invoice.orders.export.v1.json",
@@ -560,6 +563,10 @@
       "adapterId": "admin-person-list-v1",
       "adapterVersion": "0.1.1"
     },
+    "admin.invoice.mark-invoiced.v1": {
+      "adapterId": "invoice-mark-invoiced-v1",
+      "adapterVersion": "1.0.0"
+    },
     "admin.invoice.detail.inspect.v1": {
       "adapterId": "admin-person-list-v1",
       "adapterVersion": "0.1.1"
@@ -775,6 +782,14 @@
     "admin.cert.template.page.update.v1": {
       "adapterId": "admin-person-list-v1",
       "adapterVersion": "0.1.1"
+    },
+    "admin.cert.template.defaults.inspect.v1": {
+      "adapterId": "verified-read-v1",
+      "adapterVersion": "1.0.0"
+    },
+    "admin.site.slides.list.v1": {
+      "adapterId": "verified-read-v1",
+      "adapterVersion": "1.0.0"
     },
     "admin.cert.template.default.v1": {
       "adapterId": "admin-person-list-v1",
@@ -2204,6 +2219,23 @@
       "dependencies": [],
       "testRefs": [
         "tests/member-modules.test.cjs"
+      ]
+    },
+    {
+      "capabilityId": "invoice.orders.mark-invoiced",
+      "title": "标记服务订单已开票并逐单回查",
+      "mode": "write",
+      "authKind": "admin",
+      "lifecycle": "ready",
+      "implementationId": "invoice-mark-invoiced-v1",
+      "contractIds": [
+        "admin.invoice.mark-invoiced.v1"
+      ],
+      "dependencies": [
+        "invoice.orders.list"
+      ],
+      "testRefs": [
+        "tests/invoice-mark-invoiced.test.cjs"
       ]
     },
     {
@@ -10155,6 +10187,42 @@
       },
       "sourceRef": "docs/插件化基础框架-业务迁移-会员字段元数据.md",
       "notes": "历史实测记录回填（docs/插件化基础框架-业务迁移-会员字段元数据.md）：会员字段元数据只读迁移：新增 `member.fields.list@1.0.0` legacy-isolated 模块与 `member-meta-cli.cjs`。225 个人会员 2 页面 / 75 字段，完整报告留任务 work。catalog 0.5.35。"
+    },
+    {
+      "evidenceId": "ev-invoice-mark-invoiced-225-20261129",
+      "contractId": "admin.invoice.mark-invoiced.v1",
+      "kind": "online-write",
+      "environment": "production",
+      "observedAt": "2026-11-29T15:47:59.797Z",
+      "outcome": "passed",
+      "aspects": ["encoding", "response-shape", "readback"],
+      "scope": { "authKind": "admin", "shId": "225", "branchId": "0" },
+      "sourceRef": "plugins/invoice/README.md",
+      "notes": "普通协会会话写入一笔已支付的待开票订单。单次受理，独立回查确认由 0 变为 1。"
+    },
+    {
+      "evidenceId": "ev-cert.template.defaults.inspect-20261124",
+      "contractId": "admin.cert.template.defaults.inspect.v1",
+      "kind": "online-read",
+      "environment": "production",
+      "observedAt": "2026-11-24",
+      "outcome": "passed",
+      "aspects": ["encoding", "response-shape"],
+      "scope": { "authKind": "admin", "shId": "225" },
+      "sourceRef": "docs/个人会员默认证书模板-实测.md",
+      "notes": "历史默认模板设置与恢复记录使用此 GET 读取并核对完整默认配置。"
+    },
+    {
+      "evidenceId": "ev-site.slides.list-20261117",
+      "contractId": "admin.site.slides.list.v1",
+      "kind": "online-read",
+      "environment": "production",
+      "observedAt": "2026-11-17",
+      "outcome": "passed",
+      "aspects": ["encoding", "response-shape"],
+      "scope": { "authKind": "admin", "shId": "225" },
+      "sourceRef": "docs/插件化基础框架-只读业务迁移-个人详情相册官网.md",
+      "notes": "历史官网盘点含 11 条轮播。请求参数和响应分页字段见 skills/association-homepage/references/api.md 的轮播列表记录。"
     },
     {
       "evidenceId": "ev-member.tags.batch-prod-20261117",

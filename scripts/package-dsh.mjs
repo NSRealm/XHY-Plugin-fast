@@ -69,9 +69,21 @@ const sourcePaths = [
   'package.json', 'package-lock.json', 'README.md', '功能清单.md', 'dsh-plugin', 'plugins', 'article-convert', 'packages', 'contracts',
   'shy-api.cjs', 'protect.ps1', 'sign.cjs', 'chamber-session-path.cjs', 'credential-protect.cjs', 'session-store.cjs', 'mobile-store.cjs',
   'test-fixtures/dsh-article-convert.json', 'test-fixtures/ssl-test-only.key', 'test-fixtures/ssl-test-only.pem',
+  'skills/interface-maintenance/references/console-admin-api.json',
 ];
 const tracked = execFileSync('git', ['ls-files', '-z', '--', ...sourcePaths], { cwd: root, encoding: 'utf8', windowsHide: true }).split('\0').filter(Boolean);
-const releaseFiles = new Set([...tracked, 'packages/core/framework-runtime.cjs', 'test-fixtures/dsh-article-convert.json']);
+const releaseFiles = new Set([...tracked, 'packages/core/framework-runtime.cjs', 'test-fixtures/dsh-article-convert.json',
+  'skills/interface-maintenance/references/console-admin-api.json']);
+// Include registered additions within the release scope before they are staged in Git.
+const inventory = read(path.join(root, 'contracts', 'dependency-inventory.json'));
+for (const [name, record] of Object.entries(inventory.files)) {
+  if (releaseFiles.has(name) || !sourcePaths.some(source => name === source || name.startsWith(source + '/'))) continue;
+  const file = relativePath(root, name);
+  if (!fs.existsSync(file) || !fs.lstatSync(file).isFile() || sha(fs.readFileSync(file)) !== record.sha256) {
+    throw Error('Registered DSH release input is missing or changed: ' + name + '. Update the dependency inventory before packaging.');
+  }
+  releaseFiles.add(name);
+}
 if (publishVersion) releaseFiles.delete('package-lock.json');
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', windowsHide: true }).trim();
 const { frameworkDigest } = await import('../framework/dist/packages/runtime/framework.js');

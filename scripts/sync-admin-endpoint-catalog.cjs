@@ -11,7 +11,6 @@ const OUT_FILE = path.join(ROOT, 'framework', 'packages', 'services', 'admin-end
 // that are not yet individually materialized in contracts/endpoints/*.json.
 const VERIFIED_EXTRA_ADMIN_ENDPOINTS = [
   ['json', '/CosInfo/insertCosInfo', 'write'],
-  ['get', '/cert/getDefaultCert', 'read'],
   ['form', '/cert/deleteMemberCert', 'write'],
   ['get', '/expertApply/getApplyDocTemplate', 'read'],
   ['get', '/expertApply/getExpertApplyFields', 'read'],
@@ -22,7 +21,6 @@ const VERIFIED_EXTRA_ADMIN_ENDPOINTS = [
   ['get', '/infoApp/category/articleCategories', 'read'],
   ['form', '/infoApp/category/downLine', 'write'],
   ['get', '/infoApp/category/parent_list', 'read'],
-  ['get', '/infoApp/homeSlide/list', 'read'],
   ['get', '/infoApp/web/headSetting', 'read'],
   ['get', '/infoApp/web/navBars', 'read'],
 ];

@@ -20,7 +20,7 @@ function edit(root, file, mutate) {
 }
 test('catalog validates scoped contracts; write capability cannot use read or bypass run arguments', async () => {
   const r = loadRegistry();
-  assert.equal(Object.keys(r.contracts).length, 192);
+  assert.equal(Object.keys(r.contracts).length, 195);
   assert.deepEqual(r.capabilities['member.depart'].contractIds, ['admin.member.depart.v1']);
   assert.equal(r.contracts['admin.member.depart.v1'].path, '/user/depart');
   assert.equal(r.contracts['admin.member.depart.v1'].encoding, 'form');

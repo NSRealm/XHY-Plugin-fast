@@ -1,6 +1,6 @@
 // Raw JSON Schema ToolDefinitions registered onto DeepSeek Harness `ctx.tools`.
 // Follows @deepseek-ai/dsh-tools ToolDefinition contract (packages/core/tools/src/contracts.ts)
-// with zero runtime peer-dependency lock-in and strict progressive disclosure (6 meta-tools for 202 ops).
+// with zero runtime peer-dependency lock-in and progressive disclosure.
 import {
   REPO_ROOT,
   getOperationSchema,
@@ -9,16 +9,19 @@ import {
   listLocalSessionsRedacted,
   resolveFrameworkInfo,
 } from './runtime.mjs';
+import { searchConsoleApiCatalog } from './api-index.mjs';
+import { XhyBatchStore } from './batch-store.mjs';
 
 function asJsonText(value) {
   return [{ type: 'text', text: JSON.stringify(value, null, 2) }];
 }
 
-export function createXhyTools({ taskStore, repoRoot = REPO_ROOT }) {
+export function createXhyTools({ taskStore, repoRoot = REPO_ROOT, batchStore = new XhyBatchStore({ taskStore, repoRoot }), requestApproval }) {
+  const jsonOutput = { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => asJsonText(value) };
   return [
     {
       name: 'xhy_domains',
-      description: '列出协会易（XHY）全部标准业务域插件（11 个域 / 202 项操作）及 @xhy/framework 运行状态。第 0 级发现入口。',
+      description: '列出协会易（XHY）全部已安装业务域插件及 @xhy/framework 运行状态。第 0 级发现入口。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -146,14 +149,19 @@ export function createXhyTools({ taskStore, repoRoot = REPO_ROOT }) {
           taskId: value?.task?.taskId ?? value?.accepted?.taskId ?? null,
           status: value?.task?.status ?? value?.accepted?.status ?? (value?.preview ? 'preview' : null),
           businessWriteAccepted: Boolean(value?.task?.businessWriteAccepted),
+          invoiceNeedsReview: value?.task?.operation === 'orders.mark-invoiced' && value?.task?.output?.status === 'needsReview',
+          invoiceApprovalRequired: value?.task?.output?.status === 'approvalRequired',
           acceptedWriteCount: Number(value?.task?.acceptedWriteCount ?? 0),
           unresolvedEffects: Number(value?.task?.unresolvedEffects ?? 0),
         }),
       },
       isParallelSafe: () => false,
-      timeoutMs: 120000,
+      timeoutMs: 420000,
       async execute(args, exec) {
         exec?.signal?.throwIfAborted?.();
+        const requestInvoiceApproval = requestApproval && exec?.agent
+          ? ({ reason, signal }) => requestApproval({ agent: exec.agent, toolName: 'xhy_task_submit', callId: exec.callId, reason, signal })
+          : undefined;
         return taskStore.submitTask({
           domain: String(args.domain),
           operation: String(args.operation),
@@ -164,7 +172,7 @@ export function createXhyTools({ taskStore, repoRoot = REPO_ROOT }) {
           submissionId: args.submissionId,
           waitMs: args.waitMs === undefined ? 5000 : Number(args.waitMs),
           signal: exec?.signal,
-        });
+        }, { requestInvoiceApproval });
       },
     },
     {
@@ -194,6 +202,8 @@ export function createXhyTools({ taskStore, repoRoot = REPO_ROOT }) {
           status: value?.status ?? null,
           cleanupStatus: value?.cleanupStatus ?? null,
           businessWriteAccepted: Boolean(value?.businessWriteAccepted),
+          invoiceNeedsReview: value?.operation === 'orders.mark-invoiced' && value?.output?.status === 'needsReview',
+          invoiceApprovalRequired: value?.output?.status === 'approvalRequired',
           acceptedWriteCount: Number(value?.acceptedWriteCount ?? 0),
           unresolvedEffects: Number(value?.unresolvedEffects ?? 0),
         }),
@@ -206,6 +216,126 @@ export function createXhyTools({ taskStore, repoRoot = REPO_ROOT }) {
         if (action === 'cancel') return taskStore.cancelTask(String(args.taskId), { signal: exec?.signal });
         if (action === 'reconcile') return taskStore.reconcileTask(String(args.taskId), { signal: exec?.signal });
         return taskStore.getTaskStatus(String(args.taskId), { signal: exec?.signal });
+      },
+    },
+    {
+      name: 'xhy_api_search',
+      description: '离线检索控制台接口快照及对应契约的核验证据。静态候选只供发现。',
+      parameters: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          keyword: { type: 'string', maxLength: 200 },
+          pathPrefix: { type: 'string', maxLength: 240 },
+          service: { enum: ['admin', 'resource', 'inner-admin', 'external', 'cert-auto-node'] },
+          encoding: { enum: ['query', 'form', 'json', 'multipart'] },
+          pathKind: { enum: ['static', 'template', 'dynamic', 'alternative'] },
+          contractStatus: { enum: ['verified-read', 'verified-write', 'static-candidate-only'] },
+          limit: { type: 'integer', minimum: 1, maximum: 50 },
+          offset: { type: 'integer', minimum: 0 },
+        },
+      },
+      output: jsonOutput,
+      isParallelSafe: () => true,
+      timeoutMs: 15000,
+      async execute(args, exec) {
+        exec?.signal?.throwIfAborted?.();
+        return searchConsoleApiCatalog(args, repoRoot);
+      },
+    },
+    {
+      name: 'xhy_verified_read',
+      description: '执行已核验只读试点。用 xhy_op_schema 查看 verified-read.query 的契约参数，或使用接口搜索返回的 verifiedReadPilot。',
+      parameters: {
+        type: 'object', additionalProperties: false, required: ['target', 'identity', 'args'],
+        properties: {
+          target: {
+            type: 'object', additionalProperties: false, required: ['shId'],
+            properties: {
+              shId: { type: 'string', pattern: '^[0-9]{1,20}$' },
+              branchId: { type: 'string', pattern: '^[0-9]{1,20}$' },
+            },
+          },
+          identity: {
+            type: 'object', additionalProperties: false, required: ['adminId'],
+            properties: { adminId: { type: 'string', pattern: '^[0-9]{1,20}$' } },
+          },
+          args: {
+            type: 'object', additionalProperties: false, required: ['contractId', 'method', 'path', 'params'],
+            properties: {
+              contractId: { type: 'string', maxLength: 150 },
+              method: { enum: ['get', 'form', 'json'] },
+              path: { type: 'string', maxLength: 240 },
+              params: { type: 'object' },
+              allowedErrnos: {
+                type: 'array', minItems: 1, maxItems: 8, uniqueItems: true,
+                items: { type: 'integer', minimum: 1, maximum: 999999 },
+              },
+            },
+          },
+          waitMs: { type: 'integer', minimum: 0, maximum: 15000 },
+          submissionId: { type: 'string', maxLength: 128 },
+        },
+      },
+      output: jsonOutput,
+      isParallelSafe: () => true,
+      timeoutMs: 60000,
+      async execute({ target, identity, args, waitMs = 3000, submissionId }, exec) {
+        exec?.signal?.throwIfAborted?.();
+        return taskStore.submitTask({
+          domain: 'verified-read', operation: 'query', input: { target, identity, args },
+          readonly: true, submissionId, waitMs, signal: exec?.signal,
+        });
+      },
+    },
+    {
+      name: 'xhy_task_batch_read',
+      description: '异步批量运行同一只读域操作。返回批次 ID，按关键词查询所得结果仍需核对业务归属。',
+      parameters: {
+        type: 'object', additionalProperties: false, required: ['domain', 'operation', 'items'],
+        properties: {
+          domain: { type: 'string' },
+          operation: { type: 'string' },
+          identity: { type: 'object' },
+          sharedInput: { type: 'object' },
+          items: { type: 'array', minItems: 1, maxItems: 100, items: {
+            type: 'object', additionalProperties: false, required: ['input'],
+            properties: { key: { type: 'string', maxLength: 128 }, input: { type: 'object' } },
+          } },
+          maxConcurrency: { type: 'integer', minimum: 1, maximum: 4 },
+          delayMs: { type: 'integer', minimum: 0, maximum: 2000 },
+          pickFields: { type: 'array', maxItems: 20, items: { type: 'string', maxLength: 128 } },
+          outputFile: { type: 'string', description: '可选绝对路径，须位于插件数据目录 batch-exports 内且是新 JSON 文件。' },
+          waitMs: { type: 'integer', minimum: 0, maximum: 15000 },
+        },
+      },
+      output: jsonOutput,
+      isParallelSafe: () => true,
+      timeoutMs: 60000,
+      async execute(args, exec) {
+        exec?.signal?.throwIfAborted?.();
+        return batchStore.submitBatchRead(args);
+      },
+    },
+    {
+      name: 'xhy_batch_status',
+      description: '分页查看只读批次、各子任务和取消回执，或对该批次请求取消。',
+      parameters: {
+        type: 'object', additionalProperties: false, required: ['batchId'],
+        properties: {
+          batchId: { type: 'string' },
+          action: { enum: ['status', 'cancel'] },
+          includeItems: { type: 'boolean' },
+          limit: { type: 'integer', minimum: 1, maximum: 50 },
+          offset: { type: 'integer', minimum: 0 },
+        },
+      },
+      output: jsonOutput,
+      isParallelSafe: args => args?.action !== 'cancel',
+      timeoutMs: 60000,
+      async execute({ batchId, action, ...options }, exec) {
+        exec?.signal?.throwIfAborted?.();
+        if (action === 'cancel') return batchStore.cancelBatch(batchId, options);
+        return batchStore.getBatchStatus(batchId, options);
       },
     },
   ];

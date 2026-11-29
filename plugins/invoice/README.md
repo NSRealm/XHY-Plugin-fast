@@ -1,10 +1,9 @@
-# 会费发票域插件（`invoice@2.0.0`，原生 `isolated` 试点）
+# 会费发票域插件（`invoice@2.1.6`）
 
-首个完全脱离旧 CLI、原生运行在 `@xhy/framework` `xhy-bus/1` 协议与 `ServiceBroker`（`xhy-admin` 提供者）上的生产业务域插件，共 **3 个操作**（只读 3 / 写入 0）。
+模块在 `@xhy/framework` 中运行，提供 **4 个只读操作和 1 个写入操作**。宿主以普通协会身份签发服务授权。
 
-- **执行边界**：全部 3 项操作均为 `isolated`（无 `legacy-isolated` 壳、无子进程调用根 `*-cli.cjs`、worker 进程零凭据/零 `LOCALAPPDATA` 访问）。
-- **依赖服务**：`xhy.identity/v1`、`xhy.admin.read/v1`（由宿主 `ServiceBroker` 的 `xhy-admin` 平台服务提供者在受信任进程内完成 DPAPI 解密与签名 HTTP 请求）。
-- **提交要求**：提交时须显式传入 `--identity <identity.json>`（如 `{"kind":"association","shId":"<协会ID>","branchId":"0","adminId":"<管理员ID>"}`），Profile 中配置 `platformProviders`（见 `profile.example.json`）。
+- 只读操作仅获 `xhy.identity/v1` 和 `xhy.admin.read/v1`。标记操作还使用 `xhy.admin.write/v1` 和 `xhy.admin.ledger/v1`。
+- CLI 提交时传入 `--identity <identity.json>`，文件包含 `kind: "association"`、`shId`、`branchId` 和 `adminId`。可参考 [只读 Profile 示例](profile.example.json) 配置 `platformProviders`。
 
 ## 快速发现（两级渐进）
 
@@ -22,3 +21,19 @@ node plugins/invoice/cli.cjs op-schema --operation orders.list
 | `detail` | READ | `core` | `isolated` | 4 / 60s | 发票详情原生只读模块（invoice.detail.inspect） |
 | `orders.list` | READ | `orders` | `isolated` | 4 / 60s | 服务订单/开票状态原生只读模块（invoice.orders.list） |
 | `orders.export` | READ | `orders` | `isolated` | 4 / 60s | 会费/发票订单原生只读导出模块（invoice.orders.export） |
+| `orders.mark-invoiced.preview` | READ | `orders` | `isolated` | 2 / 300s | 逐单预检目标订单和开票资格 |
+| `orders.mark-invoiced` | WRITE | `orders` | `isolated` | 1 / 300s | 标记已开票，回查每笔订单状态 |
+
+## 开票预检与回查
+
+DSH 使用 `xhy_task_submit`，传入 `domain: "invoice"`、`operation: "orders.mark-invoiced"` 和输入对象。输入包含 `target.shId`、`target.branchId`（总会可填 `"0"`）、`identity.adminId`，以及 `args.outTradeNos` 或 `args.notifyIds` 其中一组。每批接受 1–100 个唯一字符串。按记录 ID 查询会最多读取 50 页，每页 100 条，超过范围可用平台业务订单号直接定位。
+
+默认运行只读预检。实际标记需用户授权，并同时传入 `submit: true` 和 `args.dryRun: false`。CLI 可用 `orders.mark-invoiced.preview` 预检，实际标记需 `--submit`、允许 `externalWrite` 的 Profile 和 `args.dryRun: false`。任一订单无法唯一定位、归属或状态异常时，整批不发送。
+
+预检保留订单的开票状态码。`0` 为待开票，`1` 为已开票，`-1` 为无需开票。已支付且为 `-1` 的订单会返回 `requiresApproval: true`。整批符合提交条件时，预检状态为 `approvalRequired`。
+
+在 DeepSeek Harness 对话提交含 `-1` 的批次时，原生授权卡片会列出协会、分支、管理员、整批订单号、记录 ID 和当前状态。核对后选择「允许一次」。拒绝、超时或当前对话无法发起授权时，批次停止。宿主会在授权后重新查询每笔订单，确认支付状态、开票状态和订单归属后再发送一次写请求。命令行和独立任务台可以预检这类订单。批次只有待开票订单时，按普通提交和回查流程处理。
+
+标记操作在发送前按订单写入防重账本，可另传 `args.batchKey` 绑定同一批订单。账本分平台、协会、分支和本地任务仓库保存。同一 `submissionId` 可用来回查原任务。平台受理看 `writeAccepted`，逐单确认已开票看 `businessVerified`。遇到 `needsReview` 时查原回执和逐单状态，保留账本记录。
+
+2026-11-29 在协会 225 使用普通会话提交一笔待开票订单，取得一条受理回执，独立回查确认开票状态由 `0` 变为 `1`。另一笔无需开票订单的真实预检返回待授权。`-1` 的授权、拒绝和状态变化路径由离线测试覆盖。

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import {
   REPO_ROOT,
   findSystemPython,
@@ -56,7 +57,7 @@ export function resolveDefaultDataDir() {
   return path.join(dshHome, 'xhy-admin');
 }
 
-function atomicWriteJson(file, value) {
+export function atomicWriteJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
   const bytes = Buffer.from(JSON.stringify(value, null, 2) + '\n', 'utf8');
@@ -251,6 +252,30 @@ export class XhyTaskStore {
       { repoRoot: this.repoRoot, signal });
   }
 
+  async getSubmissionTask(submissionId, { signal } = {}) {
+    if (typeof submissionId !== 'string' || !/^[a-zA-Z0-9._-]{1,128}$/.test(submissionId)) {
+      throw moduleError('XHY_INVALID_SUBMISSION_ID', '无效的提交标识。');
+    }
+    const runDir = path.join(this.runsDir, 'task-' + sha256(submissionId));
+    const key = sha256(JSON.stringify({ submissionId }));
+    const file = path.join(this.runsDir, 'submission-' + key + '.json');
+    if (!fs.existsSync(file)) return null;
+    const { storeDir } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (typeof storeDir !== 'string' || (path.relative(this.storeDir, storeDir) &&
+        (path.relative(path.join(this.dataDir, 'framework-stores'), path.dirname(storeDir)) ||
+         !/^[a-f0-9]{32}$/.test(path.basename(storeDir))))) {
+      throw moduleError('storeCorrupt', '提交记录的任务仓库路径无效。');
+    }
+    const observed = await this.#submissionStatus(runDir, submissionId, storeDir, signal);
+    if (observed.acceptance === 'unrecorded') return null;
+    if (!['accepted', 'unknown'].includes(observed.acceptance) ||
+        observed.submissionId !== submissionId || observed.runDir !== runDir) {
+      throw moduleError('XHY_INVALID_OUTPUT', '原任务受理记录与提交标识不一致。');
+    }
+    return { ...observed.state, submissionId, taskId: observed.taskId, runDir,
+      ...(observed.acceptance === 'unknown' ? { status: 'acceptance-unknown' } : {}) };
+  }
+
   #bindSubmissionStore(submissionId, storeDir) {
     const conflict = () => moduleError('dependencyConflict', '该 submissionId 已绑定原解释器的任务仓库，可通过 xhy_task_status 回查原任务。');
     const key = sha256(JSON.stringify({ submissionId }));
@@ -272,6 +297,52 @@ export class XhyTaskStore {
     } finally { fs.closeSync(fd); }
   }
 
+  async #approveInvoice({ input, identity, installed, submissionId, requestInvoiceApproval, signal }) {
+    const domain = 'invoice';
+    const operation = 'orders.mark-invoiced';
+    const previewOperation = 'orders.mark-invoiced.preview';
+    const deadline = Date.now() + 300000;
+    const preflight = await this.submitTask({
+      domain, operation: previewOperation, input: { ...input, args: { ...input.args, dryRun: true } },
+      identity, readonly: true, preparedInstallation: installed, waitMs: 30000, signal,
+    });
+    let task = preflight.task;
+    while (preflight.accepted?.acceptance === 'accepted' && !terminalStatuses.has(task?.status) && Date.now() < deadline) {
+      await delay(450, undefined, { signal });
+      task = await this.getTaskStatus(task.taskId, { signal });
+    }
+    const stop = message => ({ ...preflight, task, preview: true, executed: false, domain, operation, previewOperation, message });
+    if (task?.status !== 'completed' || task.cleanupStatus !== 'verified') {
+      return { stop: stop('逐单预检尚未完成，请回查原预检任务。') };
+    }
+    if (task.output?.status === 'preview') return {};
+    if (task.output?.status !== 'approvalRequired') {
+      return { stop: stop('预检未通过，请查看逐单结果。') };
+    }
+
+    const scope = { shId: input.target.shId, branchId: input.target.branchId ?? '0', adminId: input.identity.adminId };
+    const orders = task.output.orders.map(({ notifyId, outTradeNo, invoiceStatus }) => ({ notifyId, outTradeNo, invoiceStatus }));
+    const reason = [
+      `允许将协会 ${scope.shId}（分支 ${scope.branchId}，管理员 ${scope.adminId}）的以下 ${orders.length} 笔订单标为已开票（1）？`,
+      ...orders.map(order => {
+        const label = order.invoiceStatus === -1 ? '无需开票（-1）' : '待开票（0）';
+        return `${label} · 订单 ${JSON.stringify(order.outTradeNo)} · 记录 ${order.notifyId}`;
+      }),
+    ].join('\n');
+    const timeout = AbortSignal.timeout(60000);
+    const approvalSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    let decision;
+    try { decision = await requestInvoiceApproval({ reason, signal: approvalSignal }); }
+    catch { decision = 'unavailable'; }
+    if (decision !== 'allowed-once' || approvalSignal.aborted) {
+      return { stop: stop('本批未取得对话授权，未提交写入任务。') };
+    }
+    const { bindInvoiceApproval } = await import(pathToFileURL(path.join(
+      this.repoRoot, 'framework', 'dist', 'packages', 'services', 'invoice-mark.js',
+    )).href);
+    return { invoiceApproval: bindInvoiceApproval(submissionId, scope, orders) };
+  }
+
   async submitTask({
     domain,
     operation,
@@ -283,10 +354,43 @@ export class XhyTaskStore {
     allowedUploadDirs,
     waitMs = 0,
     signal,
-  }) {
+    preparedInstallation,
+  }, { requestInvoiceApproval } = {}) {
     const schemaInfo = getOperationSchema(domain, operation, this.repoRoot);
     const isWrite = schemaInfo.operation.effect === 'externalWrite';
+    const isInvoiceMark = domain === 'invoice' && operation === 'orders.mark-invoiced';
 
+    if (domain === 'verified-read' && operation === 'query') {
+      const policy = path.join(resolveModuleDir(domain, this.repoRoot), 'policy.mjs');
+      const { preparePilotRequest } = await import(pathToFileURL(policy).href);
+      const { identity: expected } = preparePilotRequest(input);
+      if (identity && Object.entries(expected).some(([key, value]) => (identity[key] ?? (key === 'branchId' ? '0' : null)) !== value)) {
+        throw moduleError('identityDenied', '显式执行身份与只读试点选择的协会、分支或管理员不一致。');
+      }
+      identity = expected;
+      readonly = true;
+    }
+
+    if (isInvoiceMark && (submit !== true || input?.args?.dryRun !== false)) {
+      if (submissionId !== undefined && (typeof submissionId !== 'string' || !/^[a-zA-Z0-9._-]{1,128}$/.test(submissionId))) {
+        throw moduleError('XHY_INVALID_SUBMISSION_ID', 'submissionId 必须为 1–128 位字母、数字、点、下划线或连字符');
+      }
+      const previewOperation = 'orders.mark-invoiced.preview';
+      const args = input?.args;
+      const previewInput = args && typeof args === 'object' && !Array.isArray(args) &&
+        (args.dryRun === undefined || typeof args.dryRun === 'boolean')
+        ? { ...input, args: { ...args, dryRun: true } }
+        : input;
+      const preview = await this.submitTask({
+        domain, operation: previewOperation, input: previewInput, identity, readonly: true,
+        submissionId: submissionId === undefined ? undefined : 'invoice-preview-' + sha256(submissionId),
+        preparedInstallation, waitMs, signal,
+      });
+      return {
+        ...preview, preview: true, executed: false, domain, operation, previewOperation,
+        message: '逐单预检已提交。标记已开票会改变订单状态，实际提交须同时提供 submit: true 与 args.dryRun: false。',
+      };
+    }
     if (isWrite && readonly) {
       throw Object.assign(
         new Error(`只读策略（readonly=true）硬拦截写操作 ${domain}.${operation}`),
@@ -319,12 +423,24 @@ export class XhyTaskStore {
     if (typeof submissionId !== 'string' || !/^[a-zA-Z0-9._-]{1,128}$/.test(submissionId)) {
       throw moduleError('XHY_INVALID_SUBMISSION_ID', 'submissionId 必须为 1–128 位字母、数字、点、下划线或连字符');
     }
-    const installed = await this.ensureDomainInstalled(domain, { signal });
+    const installed = preparedInstallation ?? await this.ensureDomainInstalled(domain, { signal });
+    if (preparedInstallation && (installed.moduleId !== schemaInfo.moduleId || installed.version !== schemaInfo.version)) {
+      throw moduleError('versionMismatch', '批次准备后模块版本已变化。');
+    }
     const { moduleId, version, storeDir = this.storeDir, frameworkNode } = installed;
     const profileObj = await this.buildProfile(domain, { ...installed, readonly, allowedUploadDirs });
 
     const runSlug = `task-${sha256(submissionId)}`;
     const runDir = path.join(this.runsDir, runSlug);
+    let invoiceApproval;
+    if (isInvoiceMark && requestInvoiceApproval) {
+      const previous = explicitSubmission ? await this.#submissionStatus(runDir, submissionId, storeDir, signal) : null;
+      if (!previous?.taskId) {
+        const approval = await this.#approveInvoice({ input, identity: resolvedIdentity, installed, submissionId, requestInvoiceApproval, signal });
+        if (approval.stop) return approval.stop;
+        invoiceApproval = approval.invoiceApproval;
+      }
+    }
     fs.mkdirSync(this.runsDir, { recursive: true });
     // Concurrent callers sharing a submissionId share the execution directory, but never overwrite each other's inputs.
     const metaDir = fs.mkdtempSync(path.join(this.runsDir, 'submit-meta-'));
@@ -356,7 +472,7 @@ export class XhyTaskStore {
     try {
       // Once dispatched, let the framework finish its bounded acquisition and durable receipt.
       // Task cancellation is addressed to the original task through xhy_task_status.
-      accepted = await this.runFramework(cliArgs, { repoRoot: this.repoRoot, frameworkNode });
+      accepted = await this.runFramework(cliArgs, { repoRoot: this.repoRoot, frameworkNode, ...(invoiceApproval ? { invoiceApproval } : {}) });
       if (accepted?.runDir !== runDir || accepted?.submissionId !== submissionId || typeof accepted.taskId !== 'string' ||
           !['accepted', 'unknown'].includes(accepted.acceptance)) {
         throw Object.assign(moduleError('XHY_INVALID_OUTPUT', '框架返回的任务受理回执不符合契约'), { transportUnknown: true });
