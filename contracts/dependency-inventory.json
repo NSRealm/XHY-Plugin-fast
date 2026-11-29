@@ -3539,7 +3539,19 @@
       "domain": "verification"
     },
     "docs/实现进度.md": {
-      "sha256": "4cb1acb5dbf605f6cf74f827c66e7a80dd8a3157695ab64e755e91cc6f6391eb",
+      "sha256": "29d1887d14f9ab7ebaa260cf3d8f7723dcf01200da0f8066d7f65107ede7ba07",
+      "domain": "verification"
+    },
+    "docs/未收录能力扩展与逃生舱-交接.md": {
+      "sha256": "4e5029c05680a87bfd6552853914c5553b67bd3d0ec88954414eabd19c9ccd60",
+      "domain": "verification"
+    },
+    "docs/未收录能力扩展与逃生舱设计方案-交接版.md": {
+      "sha256": "b8c386a58d15aba5b99ad8f4a18c7dc1177e2b7b882db524edf9d1d384a7a40a",
+      "domain": "verification"
+    },
+    "docs/未收录能力扩展与逃生舱实现文档-交接版.md": {
+      "sha256": "8da805c5d477006ac395a5a5d0e9e3fdce78a4e152b2f8af7e19ff3482e9b1b7",
       "domain": "verification"
     },
     "docs/文章搬运实现与验收记录.md": {
@@ -6711,7 +6723,7 @@
       "domain": "plugin-invoice"
     },
     "plugins/invoice/README.md": {
-      "sha256": "01a5a04ebb08df207188fc89be36773dbd711238575067bee2d3e23587d4091e",
+      "sha256": "559751d4bc7071b25bcc4b7e2d5a885412ae296dd9e0626385042ffddcb5e105",
       "domain": "plugin-invoice"
     },
     "plugins/journal/cli.cjs": {

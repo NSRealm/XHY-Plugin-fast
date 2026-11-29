@@ -475,8 +475,8 @@
     },
     {
       "path": "contracts/dependency-inventory.json",
-      "bytes": 385288,
-      "sha256": "ca6c60ad6d5b6f587468eb6d123036b6d78a60f2f82bf3b6c5050f2381a08ff7"
+      "bytes": 385858,
+      "sha256": "ab752e097d1bdd0a041172bbefd4ddafddd83e7a9220804d38233c5d95e4de9b"
     },
     {
       "path": "contracts/endpoints/admin.activity.agendas.list.v1.json",
@@ -3225,8 +3225,8 @@
     },
     {
       "path": "docs/实现进度.md",
-      "bytes": 85835,
-      "sha256": "4cb1acb5dbf605f6cf74f827c66e7a80dd8a3157695ab64e755e91cc6f6391eb"
+      "bytes": 86147,
+      "sha256": "29d1887d14f9ab7ebaa260cf3d8f7723dcf01200da0f8066d7f65107ede7ba07"
     },
     {
       "path": "docs/工具审查修复与真实验证.md",
@@ -7370,8 +7370,8 @@
     },
     {
       "path": "plugins/invoice/README.md",
-      "bytes": 3786,
-      "sha256": "01a5a04ebb08df207188fc89be36773dbd711238575067bee2d3e23587d4091e"
+      "bytes": 4114,
+      "sha256": "559751d4bc7071b25bcc4b7e2d5a885412ae296dd9e0626385042ffddcb5e105"
     },
     {
       "path": "plugins/invoice/cli.cjs",
