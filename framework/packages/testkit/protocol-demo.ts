@@ -85,8 +85,7 @@ export async function runProtocolFixture(language: 'node' | 'python', executable
 
 export async function protocolDemo(python: string) {
   const expected = JSON.parse(fs.readFileSync(path.join(root, 'python.lock.json'), 'utf8'));
-  const runtime = pinRuntime({ kind: 'python', entry: 'fixture', version: expected.version }, python);
-  if (runtime.sha256 !== expected.executableSha256) fail('versionMismatch', 'Python 与已验证工具链不一致');
+  const runtime = pinRuntime({ kind: 'python', entry: 'fixture', version: expected.versionRange }, python);
   const node = await runProtocolFixture('node', process.execPath), py = await runProtocolFixture('python', runtime.executable);
   if (node.failure || py.failure || node.terminal?.type !== 'result' || py.terminal?.type !== 'result' || node.artifactSha256 !== py.artifactSha256 ||
       digest(node.terminal.payload) !== digest(py.terminal.payload)) fail('protocolViolation', '跨语言演示结果不一致');

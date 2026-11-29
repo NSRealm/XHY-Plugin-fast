@@ -27,14 +27,16 @@ const root = path.resolve(values.repo);
 const framework = path.join(root, 'framework');
 const out = path.resolve(values.out);
 const data = path.join(out, 'data');
-const storeDir = path.join(data, 'framework-store');
 fs.mkdirSync(out);
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const write = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
 const load = file => import(pathToFileURL(file).href);
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const run = promisify(execFile);
-const frameworkExec = process.env.XHY_FRAMEWORK_NODE ?? process.execPath;
+const dshStore = entry === 'dsh' ? new (await load(path.join(root, 'dsh-plugin/src/task-store.mjs'))).XhyTaskStore({ repoRoot: root, dataDir: data }) : null;
+const dshRuntime = typeof dshStore?.selectDomainRuntime === 'function' ? await dshStore.selectDomainRuntime('article-convert') : null;
+const storeDir = dshRuntime?.storeDir ?? path.join(data, 'framework-store');
+const frameworkExec = dshRuntime?.frameworkNode.executable ?? process.env.XHY_FRAMEWORK_NODE ?? process.execPath;
 const cli = path.join(framework, 'dist/apps/cli/main.js');
 const { frameworkDigest } = await load(path.join(framework, 'dist/packages/runtime/framework.js'));
 const { ModuleStore } = await load(path.join(framework, 'dist/packages/registry/store.js'));
@@ -78,7 +80,7 @@ try {
       inventory.set(installed.recordDigest, installed.id);
     }
     if (preinstalled) {
-      const installed = store.install(path.join(root, 'article-convert/module'), { executable: process.env.XHY_PYTHON });
+      const installed = store.install(path.join(root, 'article-convert/module'), { executable: dshRuntime?.python?.executable ?? process.env.XHY_PYTHON });
       inventory.set(installed.recordDigest, installed.id);
     }
     if (modules === 11) {

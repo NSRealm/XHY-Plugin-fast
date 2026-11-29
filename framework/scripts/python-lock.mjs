@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import semver from 'semver';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const lockFile = path.join(root, 'python.lock.json');
@@ -18,14 +19,21 @@ export function probePython(executable = process.env.XHY_PYTHON || 'python') {
 }
 export function checkPython(executable) {
   const actual = probePython(executable), expected = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
-  if (JSON.stringify(actual.lock) !== JSON.stringify(expected)) throw Error('Python interpreter does not match the verified toolchain pin');
+  if (actual.lock.platform !== expected.platform || actual.lock.pointerBits !== expected.pointerBits ||
+      !semver.satisfies(actual.lock.version, expected.versionRange)) {
+    throw Error(`Framework checks require CPython ${expected.versionRange} on Windows x64`);
+  }
   return { status: 'verified', ...actual };
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const action = process.argv[2] || 'check';
     if (!['write', 'check'].includes(action) || process.argv.length > 3) throw Error('Usage: python-lock.mjs write|check');
-    if (action === 'write') fs.writeFileSync(lockFile, JSON.stringify(probePython().lock, null, 2) + '\n');
+    if (action === 'write') {
+      const { versionRange } = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+      const { lock } = checkPython();
+      fs.writeFileSync(lockFile, JSON.stringify({ ...lock, versionRange }, null, 2) + '\n');
+    }
     const { executable: _localPath, ...result } = checkPython();
     console.log(JSON.stringify(result, null, 2));
   } catch (error) { console.error(error.message); process.exitCode = 1; }

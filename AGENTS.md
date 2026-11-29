@@ -2,7 +2,7 @@
 
 ## 根据任务选择入口
 
-先读 [功能清单](功能清单.md)，再按对应行读取使用说明和入口脚本。全部 10 个 Node 业务域（`plugins/<domain>/`，`2.0.0` 原生 `isolated`，共 201 项操作）及 Python 离线转换插件（`article-convert/`，1 项操作）已作为首选标准入口，可通过 `node xhy.cjs domains` → `node xhy.cjs ops <域ID>` → `node xhy.cjs op-schema <域ID> <操作ID>` 两级渐进发现。以用户本轮请求及已明确的会话上下文确定对象、操作和身份；不要仅凭“字段”“超管”等单个关键词分派。用户指令优先于本指南，不为已授权的同一操作重复索要确认。
+先读 [功能清单](功能清单.md)，再按对应行读取使用说明和入口脚本。全部 10 个 Node 业务域（`plugins/<domain>/`，`2.0.1` 原生 `isolated`，共 201 项操作）及 Python 离线转换插件（`article-convert/`，1 项操作）已作为首选标准入口，可通过 `node xhy.cjs domains` → `node xhy.cjs ops <域ID>` → `node xhy.cjs op-schema <域ID> <操作ID>` 两级渐进发现。以用户本轮请求及已明确的会话上下文确定对象、操作和身份；不要仅凭“字段”“超管”等单个关键词分派。用户指令优先于本指南，不为已授权的同一操作重复索要确认。
 
 **旧版根 CLI 兼容层冻结策略**：根目录既有 106 个 `*-cli.cjs` 业务脚本与历史兼容脚本（清单固定于 `contracts/legacy-cli-freeze.json`，由 `tests/legacy-cli-freeze.test.cjs` 与 `tests/cli-compatibility.test.cjs` 守护）已**冻结为兼容层**——保留向后兼容与严重安全修复，**不再新增根 `*-cli.cjs` 文件或向旧 CLI 堆叠新业务功能**；所有新能力与演进统一落在 `plugins/<domain>/`。认证与诊断基础工具（`shy-api.cjs`、`mms-cli.cjs`、`import-super.ps1`、`import-mobile.ps1`、`api-discovery.cjs`、`console-api-index.cjs`）保持现役。
 

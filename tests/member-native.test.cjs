@@ -743,10 +743,10 @@ function makeSuperFetcher(state) {
   };
 }
 
-test('member@2.0.0 static audit: pure native isolated, zero legacy/child_process/external deps, all 40 exports', async () => {
+test('member@2.0.1 static audit: pure native isolated, zero legacy/child_process/external deps, all 40 exports', async () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(MEMBER_MOD, 'module.json'), 'utf8'));
   assert.equal(manifest.id, 'member');
-  assert.equal(manifest.version, '2.0.0');
+  assert.equal(manifest.version, '2.0.1');
   assert.equal(manifest.operations.length, 40);
 
   const reqIfaces = new Set(manifest.requires.map(r => r.interface));
@@ -813,7 +813,7 @@ test('member@2.0.0 static audit: pure native isolated, zero legacy/child_process
   }
 });
 
-test('member@2.0.0 installs into ModuleStore and enforces 40-op mixed/single/readonly least-privilege matrix', async t => {
+test('member@2.0.1 installs into ModuleStore and enforces 40-op mixed/single/readonly least-privilege matrix', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-member-native-perm-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -828,9 +828,9 @@ test('member@2.0.0 installs into ModuleStore and enforces 40-op mixed/single/rea
   store.initialize();
   const installed = store.install(MEMBER_MOD);
   assert.equal(installed.id, 'member');
-  assert.equal(installed.version, '2.0.0');
+  assert.equal(installed.version, '2.0.1');
 
-  const resolvedPkg = store.resolve({ id: 'member', version: '2.0.0', recordDigest: installed.recordDigest });
+  const resolvedPkg = store.resolve({ id: 'member', version: '2.0.1', recordDigest: installed.recordDigest });
   const modInfo = inspect(path.join(storeDir, 'packages', resolvedPkg.recordDigest, 'package'));
   const manifest = modInfo.manifest;
   const fwDigest = frameworkDigest();
@@ -846,7 +846,7 @@ test('member@2.0.0 installs into ModuleStore and enforces 40-op mixed/single/rea
 
   const makePlatforms = providers => compileProfile({
     schemaVersion: 1, id: 'p', platformProviders: providers,
-    modules: [{ id: 'member', version: '2.0.0', allowEffects: ['externalRead', 'externalWrite'], config: { schemaVersion: 1 } }],
+    modules: [{ id: 'member', version: '2.0.1', allowEffects: ['externalRead', 'externalWrite'], config: { schemaVersion: 1 } }],
     bindings: {},
   }, [modInfo]).platformServices;
 
@@ -856,7 +856,7 @@ test('member@2.0.0 installs into ModuleStore and enforces 40-op mixed/single/rea
   const readonlyProfile = compileProfile({
     schemaVersion: 1, id: 'member-readonly',
     platformProviders: [adminProvider, superProvider],
-    modules: [{ id: 'member', version: '2.0.0', allowEffects: ['externalRead'], config: { schemaVersion: 1 } }],
+    modules: [{ id: 'member', version: '2.0.1', allowEffects: ['externalRead'], config: { schemaVersion: 1 } }],
     bindings: {},
   }, [modInfo]);
 
@@ -890,7 +890,7 @@ test('member@2.0.0 installs into ModuleStore and enforces 40-op mixed/single/rea
   }
 });
 
-test('member@2.0.0 full 40/40 E2E via ServiceBroker + Ajv validation + pure-JS DOCX template patch + identity isolation', async t => {
+test('member@2.0.1 full 40/40 E2E via ServiceBroker + Ajv validation + pure-JS DOCX template patch + identity isolation', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-member-native-e2e-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -947,7 +947,7 @@ test('member@2.0.0 full 40/40 E2E via ServiceBroker + Ajv validation + pure-JS D
   const store = new ModuleStore(storeDir);
   store.initialize();
   const installed = store.install(MEMBER_MOD);
-  const resolvedPkg = store.resolve({ id: 'member', version: '2.0.0', recordDigest: installed.recordDigest });
+  const resolvedPkg = store.resolve({ id: 'member', version: '2.0.1', recordDigest: installed.recordDigest });
   const pkgDir = path.join(storeDir, 'packages', resolvedPkg.recordDigest, 'package');
   const modInfo = inspect(pkgDir);
   const manifest = modInfo.manifest;
@@ -958,7 +958,7 @@ test('member@2.0.0 full 40/40 E2E via ServiceBroker + Ajv validation + pure-JS D
       checkProvider({ id: 'xhy-admin-e2e', kind: 'xhy-admin', origin: 'https://www.shanghuiyi.com', sessionDir: path.join(dir, 'sessions'), protectScript: path.join(ROOT, 'protect.ps1'), frameworkDigest: fwDigest }),
       checkProvider({ id: 'xhy-super-e2e', kind: 'xhy-super', origin: 'https://www.shanghuiyi.com', credentialFile: path.join(dir, 'sessions', 'super.dpapi'), protectScript: path.join(ROOT, 'protect.ps1'), chamberSessionDir: path.join(dir, 'sessions'), frameworkDigest: fwDigest }),
     ],
-    modules: [{ id: 'member', version: '2.0.0', allowEffects: ['externalRead', 'externalWrite'], config: { schemaVersion: 1 } }],
+    modules: [{ id: 'member', version: '2.0.1', allowEffects: ['externalRead', 'externalWrite'], config: { schemaVersion: 1 } }],
     bindings: {},
   }, [modInfo]);
 

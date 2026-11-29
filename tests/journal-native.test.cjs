@@ -56,11 +56,11 @@ function makeMockContext(router) {
   };
 }
 
-test('journal@2.0.0 passes framework static inspect and enforces least-privilege service grants (including upload)', async () => {
+test('journal@2.0.1 passes framework static inspect and enforces least-privilege service grants (including upload)', async () => {
   const inspected = callFw('module', 'inspect', '--directory', JOURNAL_MOD_DIR);
   assert.equal(inspected.status, 'available');
   assert.equal(inspected.manifest.id, 'journal');
-  assert.equal(inspected.manifest.version, '2.0.0');
+  assert.equal(inspected.manifest.version, '2.0.1');
   assert.deepEqual(
     inspected.manifest.requires.map(r => r.interface).sort(),
     ['xhy.admin.read/v1', 'xhy.admin.upload/v1', 'xhy.admin.write/v1', 'xhy.identity/v1']
@@ -89,7 +89,7 @@ test('journal@2.0.0 passes framework static inspect and enforces least-privilege
     schemaVersion: 1,
     id: 'journal-readonly-test',
     platformProviders: [provider],
-    modules: [{ id: 'journal', version: '2.0.0', allowEffects: ['externalRead'], config: { schemaVersion: 1 } }],
+    modules: [{ id: 'journal', version: '2.0.1', allowEffects: ['externalRead'], config: { schemaVersion: 1 } }],
     bindings: {},
   }, [mod]);
   const identity = checkIdentity({ kind: 'association', shId: '225', branchId: '0', adminId: '6730324780572664537' });
@@ -103,7 +103,7 @@ test('journal@2.0.0 passes framework static inspect and enforces least-privilege
   assert.throws(() => assertOperationAllowed(compiled.modules[0].operationPolicy, publishOp), { code: 'identityDenied' });
 });
 
-test('journal@2.0.0 native handlers execute list, categories, publish (dedupe + COS upload), edit, and delete without legacy CLI', async t => {
+test('journal@2.0.1 native handlers execute list, categories, publish (dedupe + COS upload), edit, and delete without legacy CLI', async t => {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-journal-native-'));
   const prevCwd = process.cwd();
   t.after(() => {

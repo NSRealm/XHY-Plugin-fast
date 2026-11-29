@@ -19,18 +19,18 @@ function writeJson(file, value) {
   fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n', 'utf8');
 }
 
-test('all 10 Node domain plugins are native isolated @2.0.0 and enforce read-only policy & progressive discovery', { timeout: 120000 }, async t => {
+test('all 10 Node domain plugins are native isolated @2.0.1 and enforce read-only policy & progressive discovery', { timeout: 120000 }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-domain-pilot-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = path.join(dir, 'store');
   callFw('store', 'init', '--store', store);
 
-  // Verify ALL 10 Node domain plugins are version 2.0.0 and pure native isolated
+  // Verify ALL 10 Node domain plugins are version 2.0.1 and pure native isolated
   const domains = ['activity', 'album', 'article', 'cert', 'invoice', 'journal', 'member', 'person', 'questionnaire', 'site'];
   let totalOps = 0;
   for (const domain of domains) {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'plugins', domain, 'module', 'module.json'), 'utf8'));
-    assert.equal(manifest.version, '2.0.0', domain + ' must be @2.0.0');
+    assert.equal(manifest.version, '2.0.1', domain + ' must be @2.0.1');
     for (const op of manifest.operations) {
       assert.equal(op.executor, 'isolated', `${domain}.${op.id} must be native isolated`);
     }
@@ -38,10 +38,10 @@ test('all 10 Node domain plugins are native isolated @2.0.0 and enforce read-onl
   }
   assert.equal(totalOps, 201, '10 Node domain plugins must total 201 native isolated operations');
 
-  // Install member@2.0.0 and verify progressive ops discovery + readonly policy hard-block
+  // Install member@2.0.1 and verify progressive ops discovery + readonly policy hard-block
   const installed = callFw('module', 'install', '--store', store, '--directory', path.join(ROOT, 'plugins', 'member', 'module'));
   assert.equal(installed.id, 'member');
-  assert.equal(installed.version, '2.0.0');
+  assert.equal(installed.version, '2.0.1');
 
   const { frameworkDigest } = await import(pathToFileURL(path.join(ROOT, 'framework/dist/packages/runtime/framework.js')).href);
   const fwDigest = frameworkDigest();
@@ -54,7 +54,7 @@ test('all 10 Node domain plugins are native isolated @2.0.0 and enforce read-onl
       { id: 'xhy-super-ro', kind: 'xhy-super', origin: 'https://www.shanghuiyi.com', credentialFile: path.join(dir, 'super.dpapi'), protectScript: path.join(ROOT, 'protect.ps1'), chamberSessionDir: dir, frameworkDigest: fwDigest },
     ],
     modules: [
-      { id: 'member', version: '2.0.0', allowEffects: ['externalRead'], config: { schemaVersion: 1 } },
+      { id: 'member', version: '2.0.1', allowEffects: ['externalRead'], config: { schemaVersion: 1 } },
     ],
     bindings: {},
   });

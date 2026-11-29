@@ -56,11 +56,11 @@ function makeMockContext(router) {
   };
 }
 
-test('person@2.0.0 passes framework static inspect and enforces least-privilege service grants', async () => {
+test('person@2.0.1 passes framework static inspect and enforces least-privilege service grants', async () => {
   const inspected = callFw('module', 'inspect', '--directory', PERSON_MOD_DIR);
   assert.equal(inspected.status, 'available');
   assert.equal(inspected.manifest.id, 'person');
-  assert.equal(inspected.manifest.version, '2.0.0');
+  assert.equal(inspected.manifest.version, '2.0.1');
   assert.deepEqual(
     inspected.manifest.requires.map(r => r.interface).sort(),
     ['xhy.admin.read/v1', 'xhy.admin.upload/v1', 'xhy.admin.write/v1', 'xhy.identity/v1']
@@ -89,7 +89,7 @@ test('person@2.0.0 passes framework static inspect and enforces least-privilege 
     schemaVersion: 1,
     id: 'person-readonly-test',
     platformProviders: [provider],
-    modules: [{ id: 'person', version: '2.0.0', allowEffects: ['externalRead'], config: { schemaVersion: 1 } }],
+    modules: [{ id: 'person', version: '2.0.1', allowEffects: ['externalRead'], config: { schemaVersion: 1 } }],
     bindings: {},
   }, [mod]);
   const identity = checkIdentity({ kind: 'association', shId: '225', branchId: '0', adminId: '6730324780572664537' });
@@ -116,7 +116,7 @@ test('person domain CLI advertises ops/install and validates submit arguments', 
   assert.equal(main(['ops', '--effect', 'write']).matched, 1);
 });
 
-test('person@2.0.0 native handlers execute list, detail, fields.list, and photos.{preview,upload,verify} without legacy CLI', async t => {
+test('person@2.0.1 native handlers execute list, detail, fields.list, and photos.{preview,upload,verify} without legacy CLI', async t => {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-person-native-'));
   const prevCwd = process.cwd();
   t.after(() => {

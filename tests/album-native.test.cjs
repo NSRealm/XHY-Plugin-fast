@@ -55,11 +55,11 @@ function makeMockContext(router) {
   };
 }
 
-test('album@2.0.0 passes framework static inspect and enforces least-privilege service grants', async () => {
+test('album@2.0.1 passes framework static inspect and enforces least-privilege service grants', async () => {
   const inspected = callFw('module', 'inspect', '--directory', ALBUM_MOD_DIR);
   assert.equal(inspected.status, 'available');
   assert.equal(inspected.manifest.id, 'album');
-  assert.equal(inspected.manifest.version, '2.0.0');
+  assert.equal(inspected.manifest.version, '2.0.1');
   assert.deepEqual(
     inspected.manifest.requires.map(r => r.interface).sort(),
     ['xhy.admin.read/v1', 'xhy.admin.write/v1', 'xhy.identity/v1']
@@ -89,7 +89,7 @@ test('album@2.0.0 passes framework static inspect and enforces least-privilege s
     schemaVersion: 1,
     id: 'album-readonly-test',
     platformProviders: [provider],
-    modules: [{ id: 'album', version: '2.0.0', allowEffects: ['externalRead'], config: { schemaVersion: 1 } }],
+    modules: [{ id: 'album', version: '2.0.1', allowEffects: ['externalRead'], config: { schemaVersion: 1 } }],
     bindings: {},
   }, [mod]);
   const identity = checkIdentity({ kind: 'association', shId: '225', branchId: '0', adminId: '6730324780572664537' });
@@ -104,7 +104,7 @@ test('album@2.0.0 passes framework static inspect and enforces least-privilege s
   assert.throws(() => assertOperationAllowed(compiled.modules[0].operationPolicy, publishOp), { code: 'identityDenied' });
 });
 
-test('album@2.0.0 native handlers execute list, detail, publish, unpublish, and create via ServiceBroker without legacy CLI', async t => {
+test('album@2.0.1 native handlers execute list, detail, publish, unpublish, and create via ServiceBroker without legacy CLI', async t => {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-album-native-'));
   const prevCwd = process.cwd();
   t.after(() => {

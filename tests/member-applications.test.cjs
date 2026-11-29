@@ -118,14 +118,14 @@ test('list, detail and audit install and run in the native framework, then expor
   store.initialize();
   const installed = store.install(path.resolve(__dirname, '../plugins/member/module'));
   assert.equal(installed.id, 'member');
-  assert.equal(installed.version, '2.0.0');
+  assert.equal(installed.version, '2.0.1');
 
   const {deps} = backend();
   registerAdminTransport({loadSession: () => ({schema: 1, expired: false, ...session}), fetcher: deps.fetcher});
   const origCwd = process.cwd();
   t.after(() => { process.chdir(origCwd); resetAdminTransport(); });
 
-  const resolvedPkg = store.resolve({id: 'member', version: '2.0.0', recordDigest: installed.recordDigest});
+  const resolvedPkg = store.resolve({id: 'member', version: '2.0.1', recordDigest: installed.recordDigest});
   const pkgDir = path.join(storeDir, 'packages', resolvedPkg.recordDigest, 'package');
   const modInfo = inspect(pkgDir);
   const manifest = modInfo.manifest;
@@ -135,7 +135,7 @@ test('list, detail and audit install and run in the native framework, then expor
       id: 'xhy-admin-test', kind: 'xhy-admin', origin: 'https://www.shanghuiyi.com',
       sessionDir: directory, protectScript: path.resolve(__dirname, '../protect.ps1'), frameworkDigest: frameworkDigest(),
     })],
-    modules: [{id: 'member', version: '2.0.0', allowEffects: ['externalRead', 'externalWrite'], config: {schemaVersion: 1}}],
+    modules: [{id: 'member', version: '2.0.1', allowEffects: ['externalRead', 'externalWrite'], config: {schemaVersion: 1}}],
     bindings: {},
   }, [modInfo]);
   const worker = await import(pathToFileURL(path.join(pkgDir, 'worker.mjs')).href);

@@ -176,34 +176,43 @@ test('framework discovery and write preview work when the executable bundle is m
   const preview = await tasks.submitTask({ domain: 'article', operation: 'delete', input: {} });
   assert.equal(preview.preview, true);
   assert.equal(fs.existsSync(tasks.dataDir), false);
-  const prior = process.env.XHY_FRAMEWORK_NODE;
-  try {
-    process.env.XHY_FRAMEWORK_NODE = path.join(dir, 'foreign-node.exe');
-    fs.writeFileSync(process.env.XHY_FRAMEWORK_NODE, 'different binary');
-    assert.ok(resolveFrameworkInfo(dir).issues.some(issue => issue.code === 'XHY_FRAMEWORK_NODE_MISMATCH'));
-  } finally {
-    if (prior === undefined) delete process.env.XHY_FRAMEWORK_NODE;
-    else process.env.XHY_FRAMEWORK_NODE = prior;
-  }
+});
+
+test('framework discovery uses the installed Node from PATH even with a stale launcher setting', async t => {
+  const { resolveFrameworkInfo } = await load(path.join(ROOT, 'dsh-plugin/src/runtime.mjs'));
+  const prior = { PATH: process.env.PATH, XHY_FRAMEWORK_NODE: process.env.XHY_FRAMEWORK_NODE };
+  t.after(() => {
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.PATH = path.dirname(process.execPath) + path.delimiter + (prior.PATH ?? '');
+  process.env.XHY_FRAMEWORK_NODE = path.join(ROOT, 'retired-node.exe');
+  const info = resolveFrameworkInfo(ROOT);
+  assert.equal(info.frameworkNode.executable, fs.realpathSync.native(process.execPath));
+  assert.equal(info.frameworkNodeVersion, process.version);
 });
 
 test('DSH consults only the exact module and shares cold preparation without caching installed state', async t => {
   const { XhyTaskStore } = await load(path.join(ROOT, 'dsh-plugin/src/task-store.mjs'));
-  const { getModulePackageDigest } = await load(path.join(ROOT, 'dsh-plugin/src/runtime.mjs'));
+  const { getModulePackageDigest, resolveFrameworkInfo } = await load(path.join(ROOT, 'dsh-plugin/src/runtime.mjs'));
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-dsh-install-'));
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   const directory = path.join(ROOT, 'plugins/member/module');
   const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'module.json')));
   const packageDigest = await getModulePackageDigest(directory);
-  const record = { id: manifest.id, version: manifest.version, packageDigest, recordDigest: 'a'.repeat(64), enabled: true };
+  const runtime = resolveFrameworkInfo().frameworkNode;
+  const record = { id: manifest.id, version: manifest.version, packageDigest, runtime, recordDigest: 'a'.repeat(64), enabled: true };
   const calls = [];
   let listed = [];
   const tasks = new XhyTaskStore({ dataDir, async runFramework(args) {
     calls.push(args.slice(0, 2).join(' '));
     if (args[0] === 'store') {
       assert.deepEqual(args.slice(-2), ['--if-missing', 'true']);
-      fs.mkdirSync(tasks.storeDir);
-      fs.writeFileSync(path.join(tasks.storeDir, 'catalog.json'), '{}');
+      const storeDir = args[args.indexOf('--store') + 1];
+      fs.mkdirSync(storeDir, { recursive: true });
+      fs.writeFileSync(path.join(storeDir, 'catalog.json'), '{}');
       return { storeId: 'synthetic' };
     }
     if (args[1] === 'list') {
@@ -221,6 +230,7 @@ test('DSH consults only the exact module and shares cold preparation without cac
   } });
   const [a, b] = await Promise.all([tasks.ensureDomainInstalled('member'), tasks.ensureDomainInstalled('member')]);
   assert.deepEqual(a, b);
+  assert.equal(path.dirname(a.storeDir), path.join(dataDir, 'framework-stores'));
   assert.deepEqual(calls, ['store init', 'module list', 'module install']);
   assert.equal((await tasks.buildProfile('member', a)).modules[0].digest, packageDigest);
   calls.length = 0;
@@ -253,6 +263,7 @@ test('DSH keeps a durable receipt on partial submission and only reads the origi
     calls.push(args[1]);
     const option = name => args[args.indexOf('--' + name) + 1];
     const receipt = { taskId, submissionId: option('submission-id'), runDir: option('run-dir') };
+    assert.equal(option('store'), oldStore);
     if (args[1] === 'submit') {
       bound = receipt;
       throw Object.assign(new Error('synthetic interrupted acceptance'), { code: 'storeBusy', detail: { submission: receipt } });
@@ -260,20 +271,22 @@ test('DSH keeps a durable receipt on partial submission and only reads the origi
     assert.deepEqual(receipt, bound);
     return { ...receipt, acceptance: 'unknown', state: { status: 'acceptance-unknown' } };
   } });
-  store.ensureDomainInstalled = async () => ({ moduleId: 'article.wechat-input', version: '1.0.0' });
+  const oldStore = path.join(dataDir, 'framework-stores', 'original-runtime');
+  store.ensureDomainInstalled = async () => ({ moduleId: 'article.wechat-input', version: '1.0.1', storeDir: oldStore });
   const result = await store.submitTask({ domain: 'article-convert', operation: 'convert', input: articleInput, submissionId: 'fixture-submission' });
   assert.equal(result.accepted.acceptance, 'unknown');
   assert.equal(result.task.taskId, taskId);
+  assert.equal(result.task.storeDir, oldStore);
   assert.equal((await store.getTaskStatus(taskId)).status, 'acceptance-unknown');
   assert.equal((await store.reconcileTask(taskId)).status, 'acceptance-unknown');
   assert.deepEqual(calls, ['submit', 'submission-status', 'submission-status', 'submission-status']);
 });
 
-test('offline article conversion through registered public DSH tools', { timeout: 120000, skip: !process.env.XHY_PYTHON && 'requires locked XHY_PYTHON' }, async t => {
+test('offline article conversion through registered public DSH tools', { timeout: 120000 }, async t => {
   const repoRoot = process.env.XHY_DSH_TEST_ROOT ?? ROOT;
   const { Context } = await load(path.join(repoRoot, 'framework/node_modules/@deepseek-ai/cordis/lib/index.js'));
   const plugin = await load(path.join(repoRoot, 'dsh-plugin/index.mjs'));
-  const { resolveFrameworkInfo } = await load(path.join(repoRoot, 'dsh-plugin/src/runtime.mjs'));
+  const { resolveFrameworkInfo, findSystemPython } = await load(path.join(repoRoot, 'dsh-plugin/src/runtime.mjs'));
   const { XhyTaskStore } = await load(path.join(repoRoot, 'dsh-plugin/src/task-store.mjs'));
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-dsh-convert-'));
   const defs = new Map();
@@ -284,6 +297,13 @@ test('offline article conversion through registered public DSH tools', { timeout
   t.after(() => { fork.dispose(); fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const info = resolveFrameworkInfo(repoRoot);
   assert.equal(info.executionReady, true, JSON.stringify(info.issues));
+  const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, 'article-convert/module/module.json')));
+  try { await findSystemPython(manifest.runtime, repoRoot); }
+  catch (error) {
+    if (error.code !== 'XHY_PYTHON_UNAVAILABLE') throw error;
+    t.skip('requires system Python');
+    return;
+  }
   await ready;
   const submit = args => defs.get('xhy_task_submit').execute({ domain: 'article-convert', operation: 'convert', input: articleInput, waitMs: 0, ...args }, {});
   const status = taskId => defs.get('xhy_task_status').execute({ taskId }, {});
@@ -332,8 +352,8 @@ test('offline article conversion through registered public DSH tools', { timeout
   assert.equal(duplicate.accepted.duplicate, true);
   assert.equal(duplicate.accepted.taskId, cold[0].accepted.taskId);
   await assert.rejects(() => submit({ submissionId: 'offline-cold-a', input: { ...articleInput, categoryIds: ['2'] } }), { code: 'dependencyConflict' });
-  const node = process.env.XHY_FRAMEWORK_NODE ?? process.execPath;
-  const catalog = JSON.parse(execFileSync(node, [info.cliPath, 'module', 'list', '--store', path.join(dataDir, 'framework-store')], { encoding: 'utf8' }));
+  const catalog = JSON.parse(execFileSync(info.frameworkNode.executable,
+    [info.cliPath, 'module', 'list', '--store', cold[0].task.storeDir], { encoding: 'utf8' }));
   assert.equal(catalog.length, 1);
   assert.equal(catalog[0].enabled, true);
 });

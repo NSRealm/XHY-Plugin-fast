@@ -293,10 +293,10 @@ function makeSuperFetcher(state, deployCalls) {
   };
 }
 
-test('site@2.0.0 static audit: zero legacy CLIs, zero credentials, zero external deps, selftest ok', async () => {
+test('site@2.0.1 static audit: zero legacy CLIs, zero credentials, zero external deps, selftest ok', async () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(SITE_MOD, 'module.json'), 'utf8'));
   assert.equal(manifest.id, 'site');
-  assert.equal(manifest.version, '2.0.0');
+  assert.equal(manifest.version, '2.0.1');
   assert.equal(manifest.operations.length, 29);
   for (const op of manifest.operations) {
     assert.equal(op.executor, 'isolated', `op ${op.id} must use isolated executor`);
@@ -316,7 +316,7 @@ test('site@2.0.0 static audit: zero legacy CLIs, zero credentials, zero external
   }
 });
 
-test('site@2.0.0 ModuleStore install & mixed-identity least-privilege matrix across all 29 ops', async t => {
+test('site@2.0.1 ModuleStore install & mixed-identity least-privilege matrix across all 29 ops', async t => {
   const { ModuleStore } = await loadFw('packages/registry/store.js');
   const { inspect } = await loadFw('packages/registry/index.js');
   const { executionServices, checkProvider } = await loadFw('packages/services/contracts.js');
@@ -330,8 +330,8 @@ test('site@2.0.0 ModuleStore install & mixed-identity least-privilege matrix acr
   store.initialize();
   const installed = store.install(SITE_MOD);
   assert.equal(installed.id, 'site');
-  assert.equal(installed.version, '2.0.0');
-  const resolvedPkg = store.resolve({ id: 'site', version: '2.0.0', recordDigest: installed.recordDigest });
+  assert.equal(installed.version, '2.0.1');
+  const resolvedPkg = store.resolve({ id: 'site', version: '2.0.1', recordDigest: installed.recordDigest });
   const modInfo = inspect(path.join(storeDir, 'packages', resolvedPkg.recordDigest, 'package'));
   const manifest = modInfo.manifest;
   const fwDigest = frameworkDigest();
@@ -349,7 +349,7 @@ test('site@2.0.0 ModuleStore install & mixed-identity least-privilege matrix acr
   const makePlatforms = providers => {
     const compiled = compileProfile({
       schemaVersion: 1, id: 'p', platformProviders: providers,
-      modules: [{ id: 'site', version: '2.0.0', allowEffects: ['externalRead', 'externalWrite'], config: { schemaVersion: 1 } }],
+      modules: [{ id: 'site', version: '2.0.1', allowEffects: ['externalRead', 'externalWrite'], config: { schemaVersion: 1 } }],
       bindings: {},
     }, [modInfo]);
     return compiled.platformServices;
@@ -357,7 +357,7 @@ test('site@2.0.0 ModuleStore install & mixed-identity least-privilege matrix acr
 
   const readonlyProfile = compileProfile({
     schemaVersion: 1, id: 'p-ro', platformProviders: [adminProvider, superProvider],
-    modules: [{ id: 'site', version: '2.0.0', allowEffects: ['externalRead'], config: { schemaVersion: 1 } }],
+    modules: [{ id: 'site', version: '2.0.1', allowEffects: ['externalRead'], config: { schemaVersion: 1 } }],
     bindings: {},
   }, [modInfo]);
 
@@ -407,7 +407,7 @@ test('site@2.0.0 ModuleStore install & mixed-identity least-privilege matrix acr
   }
 });
 
-test('site@2.0.0 full 29-op end-to-end execution via real ServiceBroker + Ajv schema validation + local TLS verify', { timeout: 60000 }, async t => {
+test('site@2.0.1 full 29-op end-to-end execution via real ServiceBroker + Ajv schema validation + local TLS verify', { timeout: 60000 }, async t => {
   const { ModuleStore } = await loadFw('packages/registry/store.js');
   const { inspect } = await loadFw('packages/registry/index.js');
   const { executionServices, checkIdentity, checkProvider } = await loadFw('packages/services/contracts.js');
@@ -462,7 +462,7 @@ test('site@2.0.0 full 29-op end-to-end execution via real ServiceBroker + Ajv sc
   const store = new ModuleStore(path.join(tmp, 'store'));
   store.initialize();
   const installed = store.install(SITE_MOD);
-  const resolvedPkg = store.resolve({ id: 'site', version: '2.0.0', recordDigest: installed.recordDigest });
+  const resolvedPkg = store.resolve({ id: 'site', version: '2.0.1', recordDigest: installed.recordDigest });
   const pkgDir = path.join(tmp, 'store', 'packages', resolvedPkg.recordDigest, 'package');
   const modInfo = inspect(pkgDir);
   const manifest = modInfo.manifest;
@@ -476,7 +476,7 @@ test('site@2.0.0 full 29-op end-to-end execution via real ServiceBroker + Ajv sc
       checkProvider({ id: 'xhy-admin-e2e', kind: 'xhy-admin', origin: 'https://www.shanghuiyi.com', sessionDir: path.join(tmp, 'sessions'), protectScript: path.join(ROOT, 'protect.ps1'), frameworkDigest: fwDigest }),
       checkProvider({ id: 'xhy-super-e2e', kind: 'xhy-super', origin: 'https://www.shanghuiyi.com', credentialFile: path.join(tmp, 'super.dpapi'), protectScript: path.join(ROOT, 'protect.ps1'), deployOrigin: 'https://wd.xiehuiyi.com', frameworkDigest: fwDigest }),
     ],
-    modules: [{ id: 'site', version: '2.0.0', allowEffects: ['externalRead', 'externalWrite'], config: { schemaVersion: 1 } }],
+    modules: [{ id: 'site', version: '2.0.1', allowEffects: ['externalRead', 'externalWrite'], config: { schemaVersion: 1 } }],
     bindings: {},
   }, [modInfo]);
 

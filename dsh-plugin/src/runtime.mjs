@@ -8,7 +8,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import frameworkRuntime from '../../packages/core/framework-runtime.cjs';
 
-const { frameworkEntry, frameworkEnvironment, frameworkIssues, selectFrameworkNode } = frameworkRuntime;
+const { frameworkEntry, frameworkEnvironment, frameworkIssues, installedExecutables, selectFrameworkNode } = frameworkRuntime;
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(THIS_DIR, '../..');
@@ -49,6 +49,7 @@ export function resolveFrameworkInfo(repoRoot = REPO_ROOT) {
     nodeVersion: process.version,
     hostNodeVersion: process.version,
     frameworkNodeVersion: node ? `v${node.version}` : null,
+    frameworkNode: node ? { executable: node.executable, sha256: node.sha256 } : null,
     executionReady: issues.length === 0,
     issues,
     platform: `${process.platform}-${process.arch}`,
@@ -241,12 +242,49 @@ export function listLocalSessionsRedacted(repoRoot = REPO_ROOT) {
   };
 }
 
-export async function runFrameworkCliAsync(args, { repoRoot = REPO_ROOT, timeoutMs = 60000, signal } = {}) {
+function* pythonCandidates() {
+  yield* new Set([...installedExecutables('python'), ...installedExecutables('python3')]);
+  for (const launcher of installedExecutables('py')) {
+    try {
+      // Enumerate interpreters already registered with the Windows launcher.
+      const output = execFileSync(launcher, ['-0p'], { encoding: 'utf8', windowsHide: true, timeout: 5000, maxBuffer: 16384 });
+      for (const line of output.split(/\r?\n/)) {
+        const match = line.match(/\s((?:[a-z]:[\\/]|\\\\).+\.exe)\s*$/i);
+        if (match) yield match[1].trim();
+      }
+    } catch { /* The launcher did not list any usable installation. */ }
+  }
+}
+
+export async function findSystemPython(runtime, repoRoot = REPO_ROOT) {
+  const registry = path.join(repoRoot, 'framework/dist/packages/registry/runtime.js');
+  const { pinRuntime } = await import(pathToFileURL(registry).href);
+  for (const candidate of pythonCandidates()) {
+    try {
+      // Windows launchers and shims can resolve to a different, real Python executable.
+      const result = JSON.parse(execFileSync(candidate, ['-I', '-S', '-B', '-c',
+        'import json,sys,struct; print(json.dumps([sys.executable,sys.platform,struct.calcsize("P")*8]))'], {
+        encoding: 'utf8', windowsHide: true, timeout: 5000, maxBuffer: 4096,
+        env: { ...frameworkEnvironment(), PYTHONPATH: '', PYTHONHOME: '', PYTHONNOUSERSITE: '1' },
+      }));
+      const [executable, platform, bits] = result;
+      if (platform === 'win32' && bits === 64 && path.isAbsolute(executable)) return pinRuntime(runtime, executable);
+    } catch { /* Try the next installed Python. */ }
+  }
+  throw Object.assign(new Error(`找不到可用的系统 Python ${runtime.version}（Windows 64 位）。请将已安装的 Python 目录加入 PATH。`),
+    { code: 'XHY_PYTHON_UNAVAILABLE' });
+}
+
+export async function runFrameworkCliAsync(args, { repoRoot = REPO_ROOT, frameworkNode, timeoutMs = 60000, signal } = {}) {
   signal?.throwIfAborted();
   const root = path.join(repoRoot, 'framework');
   const cliPath = frameworkEntry(root);
   if (!fs.existsSync(cliPath)) throw Object.assign(new Error('缺少框架 dist/apps/cli/main.js，请先构建或安装已验收的分发目录'), { code: 'XHY_FRAMEWORK_NOT_BUILT' });
-  const { executable } = selectFrameworkNode(root);
+  const selected = selectFrameworkNode(root);
+  if (frameworkNode && (selected.executable !== frameworkNode.executable || selected.sha256 !== frameworkNode.sha256)) {
+    throw Object.assign(new Error('准备任务期间系统 Node 已变化，请重新发起。'), { code: 'versionMismatch' });
+  }
+  const { executable } = selected;
   return new Promise((resolve, reject) => {
     const child = execFile(
       executable,

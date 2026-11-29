@@ -48,7 +48,8 @@ test('framework TypeScript belongs to its own domain and source package; generat
   assert.equal(snapshot.files['framework/packages/windows-process/JobHost.cs'].domain,'framework');
   assert.ok(!Object.keys(snapshot.files).some(file=>file.startsWith('framework/dist/')));
   for(const [file,record]of Object.entries(snapshot.files))if(record.domain==='framework')assert.ok(source.includes(file),file);
-  assert.ok(source.includes('framework/.node-version'));
+  assert.ok(source.includes('framework/package.json'));
+  assert.ok(!source.includes('framework/.node-version'));
   assert.deepEqual(Object.keys(mapping).filter(file=>file.startsWith('framework/')),['framework/README.md']);
   const after=structuredClone(snapshot);after.files['framework/packages/protocol/session.ts'].sha256='0'.repeat(64);
   const report=registry.compare(snapshot,after);assert.ok(report.affectedConsumers.includes('framework'));

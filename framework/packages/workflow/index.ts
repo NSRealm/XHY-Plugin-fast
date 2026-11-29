@@ -8,12 +8,11 @@ import { compileSchema, validate } from '../protocol/schema.js';
 import { ModuleStore, type RegistryReference } from '../registry/store.js';
 import { readJson } from '../registry/files.js';
 import { durableWrite, regularPath, atomicWrite, waitForStore } from '../registry/storage.js';
-import { verifyRuntime } from '../registry/runtime.js';
 import { readProfile } from '../composition/profile.js';
 import { Journal, readJournal, type JournalEvent } from '../persistence/journal.js';
 import { acquireLease } from '../persistence/lease.js';
 import { cleanEnvironment, processIdentity, secureDirectory } from '../windows-process/index.js';
-import { frameworkDigest, frameworkRoot } from '../runtime/framework.js';
+import { assertFrameworkNode, frameworkDigest, frameworkRoot } from '../runtime/framework.js';
 import { submitTask, taskStatus, cancelTask, loadPlan as loadTaskPlan } from '../supervisor/tasks.js';
 import { reconcileTask } from '../supervisor/reconcile.js';
 import { compileWorkflow, bindSimulations, bounded, mapValues, nodeTargets, type WorkflowNode, type WorkflowDefinition } from './definition.js';
@@ -36,10 +35,6 @@ function header(events: JournalEvent[]): State {
   const attempt = events.filter(e => e.type === 'attempt.started').at(-1)?.payload;
   return { ...(saved ?? { status: 'prepared', output: null, cleanupStatus: 'not-started' }), ...(attempt ?? {}) };
 }
-function assertHost() {
-  const host = (readJson(path.join(frameworkRoot, 'upstream.lock.json')) as State).toolchain as Record<string, string>;
-  verifyRuntime({ kind: 'node', executable: process.execPath, version: host.node!, sha256: host.executableSha256! });
-}
 export function readWorkflow(runDir: string) {
   const directory = regularPath(runDir), plan = readJson(path.join(directory, 'workflow-plan.json')) as unknown as WorkflowPlan;
   const { planDigest, ...body } = plan;
@@ -53,7 +48,7 @@ function reference(plan: WorkflowPlan): RegistryReference {
   return value;
 }
 async function validatePlanForExecution(plan: WorkflowPlan) {
-  assertHost();
+  assertFrameworkNode();
   if (frameworkDigest() !== plan.frameworkDigest) fail('versionMismatch', '工作流必须使用原精确框架');
   const retained = await waitForStore(() => new ModuleStore(plan.store).resolveReference(plan.taskId));
   if (retained.reference.referenceDigest !== plan.referenceDigest) fail('versionMismatch', '工作流版本引用已变化');
@@ -63,7 +58,7 @@ async function validatePlanForExecution(plan: WorkflowPlan) {
   }
 }
 export async function prepareWorkflow(options: { store: string; profile: string; workflow: string; input: string; runDir: string; identity?: string; simulation?: string }) {
-  assertHost(); const directory = regularPath(options.runDir), store = new ModuleStore(options.store);
+  assertFrameworkNode(); const directory = regularPath(options.runDir), store = new ModuleStore(options.store);
   if (fs.existsSync(directory)) fail('inputInvalid', '工作流准备需要全新目录');
   const profile = readProfile(options.profile), definition = readJson(options.workflow) as unknown as WorkflowDefinition, input = readJson(options.input);
   const identity = options.identity ? checkIdentity(readJson(options.identity)) : undefined;

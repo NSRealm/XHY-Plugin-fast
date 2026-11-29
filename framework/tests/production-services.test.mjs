@@ -61,7 +61,7 @@ function makeNativeModule(dir, { effect = 'externalRead', requires }) {
     version: '1.0.0',
     hostApi: '^1.0.0',
     kind: 'business',
-    runtime: { kind: 'node', entry: 'worker.mjs', version: '>=26.13.0 <27' },
+    runtime: { kind: 'node', entry: 'worker.mjs', version: '>=24.0.0' },
     provides: [{ interface: 'native.test/v1', operation: 'run', version: '1.0.0' }],
     requires,
     operations: [{
@@ -268,7 +268,7 @@ test('mixed read/write domain plugin omits xhy.admin.write/v1 from externalRead 
     version: '1.0.0',
     hostApi: '^1.0.0',
     kind: 'business',
-    runtime: { kind: 'node', entry: 'worker.mjs', version: '>=26.13.0 <27' },
+    runtime: { kind: 'node', entry: 'worker.mjs', version: '>=24.0.0' },
     provides: [
       { interface: 'native.mixed.list/v1', operation: 'list', version: '1.0.0' },
       { interface: 'native.mixed.publish/v1', operation: 'publish', version: '1.0.0' },

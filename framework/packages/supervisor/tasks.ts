@@ -9,7 +9,6 @@ import { ModuleStore } from '../registry/store.js';
 import { assertPinned, effectiveLimits, inspect, validateOperation } from '../registry/index.js';
 import { assertOperationAllowed, readProfile } from '../composition/profile.js';
 import { readJson } from '../registry/files.js';
-import { verifyRuntime } from '../registry/runtime.js';
 import { regularPath, durableWrite, waitForStore } from '../registry/storage.js';
 import { cleanEnvironment, nativeExecutable, processIdentity, secureDirectory } from '../windows-process/index.js';
 import type { TaskPlan } from './types.js';
@@ -18,7 +17,7 @@ import { acquireLease } from '../persistence/lease.js';
 import { effectReceipts, unresolvedEffects, hasPendingResource } from '../persistence/effects.js';
 import { verifyArtifacts } from '../persistence/artifacts.js';
 import { requireSimulationDriver, type Simulation } from '../runtime/simulation-contract.js';
-import { frameworkRoot, frameworkDigest } from '../runtime/framework.js';
+import { assertFrameworkNode, frameworkRoot, frameworkDigest } from '../runtime/framework.js';
 import { checkIdentity, executionServices, type ExecutionIdentity } from '../services/contracts.js';
 export { frameworkRoot, frameworkDigest } from '../runtime/framework.js';
 function storageFailureHint(directory: string) {
@@ -77,8 +76,7 @@ export async function submitTask(options: SubmitOptions) {
   const wait = { signal: options.signal };
   options.signal?.throwIfAborted();
   nativeExecutable();
-  const host = (readJson(path.join(frameworkRoot, 'upstream.lock.json')) as Record<string, Json>).toolchain as Record<string, string>;
-  verifyRuntime({ kind: 'node', executable: process.execPath, version: host.node!, sha256: host.executableSha256! });
+  assertFrameworkNode();
   const directory = regularPath(options.runDir), store = new ModuleStore(options.store);
   if (fs.existsSync(directory) && !options.submissionId) fail('inputInvalid', '任务必须使用新目录，或用原 submissionId 查询同一提交');
   if (!!options.profile === !!options.retained) fail('inputInvalid', '需要 Profile 或工作流精确引用，不能混用');

@@ -107,7 +107,7 @@ function buildDomainPlugin({ domain, title, legacyDirs, summaryOverrides = {}, o
   const seenOpIds = new Set();
   const seenInterfaces = new Set();
   const handlerSpecs = []; // { importName, relPath, ops: [{ opId, legacyOpId, defaultCli }] }
-  let runtimeVersion = '>=26.13.0 <27';
+  let runtimeVersion = '>=24.0.0';
   let maxMemory = 512;
   let maxProcesses = 8;
 

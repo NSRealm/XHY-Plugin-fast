@@ -12,51 +12,58 @@ const frameworkEnvironment = () => ({ ...process.env, NODE_PATH: '', NODE_OPTION
 const frameworkEntry = root => path.join(root, 'dist/apps/cli/main.js');
 const probedNodes = new Map();
 
-function selectFrameworkNode(root) {
-  let expected;
-  try {
-    expected = readJson(path.join(root, 'upstream.lock.json')).toolchain;
-    if (!/^\d+\.\d+\.\d+$/.test(expected.node) || !/^[a-f0-9]{64}$/.test(expected.executableSha256) ||
-        !expected.platform || !expected.arch) throw Error();
-  } catch {
-    throw runtimeError('XHY_FRAMEWORK_LOCK_INVALID', '框架缺少有效的 upstream.lock.json 工具链记录');
-  }
-  const expectedLabel = `Node ${expected.node} (${expected.platform}-${expected.arch}), SHA-256 ${expected.executableSha256}`;
-  const configured = process.env.XHY_FRAMEWORK_NODE;
-  const candidate = configured || process.execPath;
-  let executable;
-  let hash;
-  try {
-    if (!path.isAbsolute(candidate)) throw Error();
-    executable = fs.realpathSync(candidate);
-    if (!fs.statSync(executable).isFile()) throw Error();
-    hash = sha256(executable);
-  } catch {
-    throw runtimeError('XHY_FRAMEWORK_NODE_INVALID', `框架解释器路径无效：${candidate}；请将 XHY_FRAMEWORK_NODE 设置为匹配 ${expectedLabel} 的绝对路径`);
-  }
-  const isHost = executable === fs.realpathSync(process.execPath);
-  if (hash !== expected.executableSha256) {
-    const actual = isHost ? `Node ${process.versions.node} (${process.platform}-${process.arch}), ` : '';
-    throw runtimeError('XHY_FRAMEWORK_NODE_MISMATCH', `框架解释器不匹配：${executable}，实际 ${actual}SHA-256 ${hash}；需要 ${expectedLabel}。请设置 XHY_FRAMEWORK_NODE`);
-  }
-  let actual = probedNodes.get(hash);
-  if (!actual) {
+function installedExecutables(name) {
+  const filename = process.platform === 'win32' ? `${name}.exe` : name;
+  const candidates = new Set();
+  for (const item of (process.env.PATH ?? process.env.Path ?? '').split(path.delimiter)) {
+    const directory = item.trim().replace(/^"(.*)"$/, '$1');
+    const windowsAppAliases = process.platform === 'win32' && /[\\/]Microsoft[\\/]WindowsApps[\\/]?$/i.test(directory);
+    // Python Store placeholders can open the Store. An installed py alias can enumerate runtimes safely.
+    if (!path.isAbsolute(directory) || (windowsAppAliases && name !== 'py')) continue;
+    const file = path.join(directory, filename);
     try {
-      actual = isHost ? { node: process.versions.node, platform: process.platform, arch: process.arch } : JSON.parse(
-        execFileSync(executable, ['-p', 'JSON.stringify({ node: process.versions.node, platform: process.platform, arch: process.arch })'], {
-          cwd: root, encoding: 'utf8', windowsHide: true, timeout: 5000, maxBuffer: 4096, env: frameworkEnvironment(),
-        }),
-      );
-    } catch {
-      throw runtimeError('XHY_FRAMEWORK_NODE_INVALID', `框架解释器无法启动：${executable}；需要 ${expectedLabel}`);
-    }
-    if (probedNodes.size >= 8) probedNodes.clear();
-    probedNodes.set(hash, actual);
+      if (windowsAppAliases) {
+        fs.lstatSync(file); // App execution aliases can launch even when their target cannot be stat'ed.
+        candidates.add(file);
+        continue;
+      }
+      const candidate = fs.realpathSync.native(file);
+      if (fs.statSync(candidate).isFile()) candidates.add(candidate);
+    } catch { /* This PATH directory does not provide the executable. */ }
   }
-  if (actual.node !== expected.node || actual.platform !== expected.platform || actual.arch !== expected.arch) {
-    throw runtimeError('XHY_FRAMEWORK_NODE_MISMATCH', `框架解释器实际为 Node ${actual.node} (${actual.platform}-${actual.arch})；需要 ${expectedLabel}`);
+  return [...candidates];
+}
+
+function probeNode(executable) {
+  const stat = fs.statSync(executable);
+  const identity = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  const previous = probedNodes.get(executable);
+  if (previous?.identity === identity) return previous;
+  const actual = JSON.parse(execFileSync(executable, ['-p',
+    'JSON.stringify({ version: process.versions.node, platform: process.platform, arch: process.arch, electron: process.versions.electron })'], {
+    encoding: 'utf8', windowsHide: true, timeout: 5000, maxBuffer: 4096, env: frameworkEnvironment(),
+  }));
+  const probe = { ...actual, executable, identity, sha256: sha256(executable) };
+  if (probedNodes.size >= 8) probedNodes.clear();
+  probedNodes.set(executable, probe);
+  return probe;
+}
+
+function selectFrameworkNode(root) {
+  const range = readJson(path.join(root, 'package.json')).engines?.node;
+  const { satisfies, validRange } = createRequire(path.join(root, 'package.json'))('semver');
+  if (!range || !validRange(range)) throw runtimeError('XHY_FRAMEWORK_NODE_INVALID', '框架缺少有效的 Node 版本范围');
+  const candidates = installedExecutables('node');
+  if (!process.versions.electron && /^node(?:\.exe)?$/i.test(path.basename(process.execPath))) {
+    candidates.push(fs.realpathSync.native(process.execPath));
   }
-  return { executable, version: actual.node };
+  for (const executable of new Set(candidates)) {
+    try {
+      const probe = probeNode(executable);
+      if (!probe.electron && probe.platform === 'win32' && probe.arch === 'x64' && satisfies(probe.version, range)) return probe;
+    } catch { /* Try the next installed Node. */ }
+  }
+  throw runtimeError('XHY_FRAMEWORK_NODE_UNAVAILABLE', `找不到可用的系统 Node ${range}（Windows x64）。请将已安装的 node.exe 目录加入 PATH。`);
 }
 
 function frameworkIssues(root, pkg) {
@@ -118,4 +125,4 @@ function frameworkIssues(root, pkg) {
   return issues;
 }
 
-module.exports = { frameworkEntry, frameworkEnvironment, frameworkIssues, selectFrameworkNode };
+module.exports = { frameworkEntry, frameworkEnvironment, frameworkIssues, installedExecutables, selectFrameworkNode };

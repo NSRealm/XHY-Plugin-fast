@@ -1,10 +1,10 @@
 {
   "manifestVersion": 1,
   "id": "article.wechat-input",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "hostApi": "^1.0.0",
   "kind": "business",
-  "runtime": {"kind":"python","entry":"worker.py","version":"3.14.7"},
+  "runtime": {"kind":"python","entry":"worker.py","version":">=3.10.0 <4"},
   "provides": [{"interface":"article.input-export/v1","operation":"convert"}],
   "requires": [],
   "operations": [{"id":"convert","inputSchema":"input.json","outputSchema":"output.json","effect":"local","identityType":"none","resourceScopes":[],"retryPolicy":"never"}],

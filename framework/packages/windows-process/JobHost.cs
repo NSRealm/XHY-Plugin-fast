@@ -14,6 +14,8 @@ using System.Security.Principal;
 
 class JobHost {
     const uint WAIT_TIMEOUT = 258, INFINITE = 0xffffffff;
+    const uint SYNCHRONIZE = 0x00100000, PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    const int ERROR_INVALID_PARAMETER = 87;
     [StructLayout(LayoutKind.Sequential)] struct SA { public int size; public IntPtr descriptor; public int inherit; }
     [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct SI {
         public int cb; public string reserved, desktop, title; public uint x,y,xSize,ySize,xChars,yChars,fill,flags;
@@ -45,6 +47,7 @@ class JobHost {
     [DllImport("kernel32.dll", SetLastError=true)] static extern uint ResumeThread(IntPtr thread);
     [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr process,out uint code);
     [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
+    [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetProcessTimes(IntPtr process,out long creation,out long exit,out long kernel,out long user);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h,uint ms);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll")] static extern uint SetErrorMode(uint mode);
@@ -91,6 +94,27 @@ class JobHost {
     static int Number(Dictionary<string,object> c,string key,int min,int max) {
         int v=Convert.ToInt32(c[key]); if(v<min||v>max) throw new Exception("Invalid budget"); return v;
     }
+    static int IdentifyProcess(string[] argv) {
+        int pid;
+        if (!int.TryParse(argv[1],out pid) || pid<=0) { Emit(new {state="unknown"}); return 0; }
+        IntPtr process=OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,false,pid);
+        if (process==IntPtr.Zero) {
+            int error=Marshal.GetLastWin32Error();
+            Emit(new {state=error==ERROR_INVALID_PARAMETER ? "exited" : "unknown"}); return 0;
+        }
+        try {
+            uint wait=WaitForSingleObject(process,0);
+            if (wait==0) { Emit(new {state="exited"}); return 0; }
+            long creation,exit,kernel,user;
+            if (wait!=WAIT_TIMEOUT || !GetProcessTimes(process,out creation,out exit,out kernel,out user)) {
+                Emit(new {state="unknown"}); return 0;
+            }
+            // Keep the UTC tick format used in existing task and store lock records.
+            string ticks=DateTime.FromFileTimeUtc(creation).Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Emit(new {state=argv.Length==3 && argv[2]!=ticks ? "exited" : "alive",ticks=ticks}); return 0;
+        } catch { Emit(new {state="unknown"}); return 0; }
+        finally { CloseHandle(process); }
+    }
     static int Main(string[] argv) {
         if(argv.Length==2 && argv[0]=="secure") {
             try {
@@ -99,15 +123,7 @@ class JobHost {
                 new DirectoryInfo(argv[1]).SetAccessControl(acl); return 0;
             } catch { return 1; }
         }
-        if(argv.Length>=2 && argv[0]=="identity") {
-            try {
-                using(var p=Process.GetProcessById(int.Parse(argv[1]))) {
-                    string ticks=p.StartTime.ToUniversalTime().Ticks.ToString();
-                    Emit(new { state=argv.Length==3 && argv[2]!=ticks ? "exited" : "alive",ticks=ticks }); return 0;
-                }
-            } catch(ArgumentException) { Emit(new {state="exited"}); return 0; }
-            catch { Emit(new {state="unknown"}); return 0; }
-        }
+        if(argv.Length>=2 && argv[0]=="identity") return IdentifyProcess(argv);
         SetErrorMode(0x0001|0x0002|0x8000);
         // Detached guardians have redirected handles but no console; OutputEncoding's console API throws there.
         Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false)) { AutoFlush=true });
@@ -126,7 +142,7 @@ class JobHost {
             int slots=Number(config,"maxParallel",1,128), cpu=Number(config,"cpuRate",1,10000);
             string leaseKey=(string)config["leaseKey"];
             if(!System.Text.RegularExpressions.Regex.IsMatch(leaseKey,"^[a-f0-9]{64}$")) throw new Exception("Invalid lease key");
-            owner=OpenProcess(0x00100000,false,ownerPid); Check(owner!=IntPtr.Zero);
+            owner=OpenProcess(SYNCHRONIZE,false,ownerPid); Check(owner!=IntPtr.Zero);
             if(WaitForSingleObject(owner,0)!=WAIT_TIMEOUT) throw new Exception("Owner exited");
             for(int i=0;i<slots;i++) {
                 var candidate=new Mutex(false,"Local\\XhyF2-"+leaseKey+"-"+i);

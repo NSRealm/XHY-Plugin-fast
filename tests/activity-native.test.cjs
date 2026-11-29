@@ -24,9 +24,9 @@ function walkFiles(dir) {
   return out;
 }
 
-test('activity@2.0.0 manifest is pure native isolated with zero child_process imports, installs cleanly, and enforces least-privilege', async () => {
+test('activity@2.0.1 manifest is pure native isolated with zero child_process imports, installs cleanly, and enforces least-privilege', async () => {
   assert.equal(manifest.id, 'activity');
-  assert.equal(manifest.version, '2.0.0');
+  assert.equal(manifest.version, '2.0.1');
   assert.equal(manifest.operations.length, 54);
   assert.deepEqual(
     manifest.requires.map(r => r.interface),
@@ -69,7 +69,7 @@ test('activity@2.0.0 manifest is pure native isolated with zero child_process im
     store.initialize();
     const installed = store.install(moduleDir);
     assert.equal(installed.id, 'activity');
-    assert.equal(installed.version, '2.0.0');
+    assert.equal(installed.version, '2.0.1');
     const resolved = store.resolve({ id: installed.id, version: installed.version, recordDigest: installed.recordDigest });
     const modInfo = inspect(path.join(tmp, 'store', 'packages', resolved.recordDigest, 'package'));
 
@@ -85,14 +85,14 @@ test('activity@2.0.0 manifest is pure native isolated with zero child_process im
       schemaVersion: 1,
       id: 'activity-full',
       platformProviders: [provider],
-      modules: [{ id: 'activity', version: '2.0.0', allowEffects: ['externalRead', 'externalWrite'], config: { schemaVersion: 1 } }],
+      modules: [{ id: 'activity', version: '2.0.1', allowEffects: ['externalRead', 'externalWrite'], config: { schemaVersion: 1 } }],
       bindings: {},
     }, [modInfo]);
     const roProfile = compileProfile({
       schemaVersion: 1,
       id: 'activity-ro',
       platformProviders: [provider],
-      modules: [{ id: 'activity', version: '2.0.0', allowEffects: ['externalRead'], config: { schemaVersion: 1 } }],
+      modules: [{ id: 'activity', version: '2.0.1', allowEffects: ['externalRead'], config: { schemaVersion: 1 } }],
       bindings: {},
     }, [modInfo]);
 
@@ -113,7 +113,7 @@ test('activity@2.0.0 manifest is pure native isolated with zero child_process im
   }
 });
 
-test('activity@2.0.0 all 9 core ops + single note update run end-to-end through installed ModuleStore and real ServiceBroker', async t => {
+test('activity@2.0.1 all 9 core ops + single note update run end-to-end through installed ModuleStore and real ServiceBroker', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'activity-core-native-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const runner = await createInstalledActivityRunner(dir);

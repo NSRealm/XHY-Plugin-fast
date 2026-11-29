@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import semver from 'semver';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const sha = data => createHash('sha256').update(data).digest('hex');
@@ -25,8 +26,13 @@ function expected() {
 
 export function checkUpstream() {
   const recorded = json('upstream.lock.json'), actual = expected();
-  if (JSON.stringify(recorded) !== JSON.stringify(actual)) throw Error('Upstream lock or exact Node runtime mismatch');
   const manifest = json('package.json'), lock = json('package-lock.json').packages[''];
+  const { toolchain: verified, ...lockedDependencies } = recorded;
+  const { toolchain: running, ...currentDependencies } = actual;
+  if (JSON.stringify(lockedDependencies) !== JSON.stringify(currentDependencies)) throw Error('Upstream dependency lock mismatch');
+  if (verified?.platform !== running.platform || verified?.arch !== running.arch || !semver.satisfies(running.node, manifest.engines.node)) {
+    throw Error(`Framework build requires Node ${manifest.engines.node} on Windows x64`);
+  }
   for (const group of ['dependencies', 'devDependencies']) {
     if (JSON.stringify(manifest[group]) !== JSON.stringify(lock[group])) {
       const keys = Object.keys(manifest[group]);
@@ -41,7 +47,7 @@ export function checkUpstream() {
     const installed = json(key + '/package.json');
     if (installed.version !== record.version) throw Error('Installed dependency version mismatch: ' + key);
   }
-  return { status: 'verified', node: actual.toolchain.node, platform: actual.toolchain.platform, arch: actual.toolchain.arch, packages: Object.keys(actual.packages).length,
+  return { status: 'verified', node: running.node, platform: running.platform, arch: running.arch, executableSha256: running.executableSha256, packages: Object.keys(actual.packages).length,
     installed: Object.keys(actual.packages).length - platformSkipped, platformSkipped, packageLockSha256: actual.packageLockSha256 };
 }
 

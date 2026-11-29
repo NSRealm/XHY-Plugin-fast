@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -9,11 +10,18 @@ import frameworkRuntime from '../packages/core/framework-runtime.cjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
-const { values } = parseArgs({ options: { out: { type: 'string' }, 'framework-evidence': { type: 'string' } } });
-if (!values.out) throw Error('Usage: package-dsh.mjs --out <new release directory> [--framework-evidence <test:package output>]');
+const { values } = parseArgs({
+  options: { out: { type: 'string' }, 'framework-evidence': { type: 'string' }, 'publish-version': { type: 'string' } },
+});
+if (!values.out) throw Error('Usage: package-dsh.mjs --out <new release directory> [--framework-evidence <test:package output>] [--publish-version <version>]');
 
 const output = path.resolve(values.out), framework = path.join(root, 'framework');
 const frameworkPackage = read(path.join(framework, 'package.json'));
+const publishVersion = values['publish-version'];
+if (publishVersion !== undefined) {
+  const { valid } = createRequire(path.join(framework, 'package.json'))('semver');
+  if (!publishVersion || valid(publishVersion) !== publishVersion) throw Error('A publish version must be an exact semver version');
+}
 
 function relativePath(directory, name) {
   if (path.isAbsolute(name) || name.split('/').some(part => !part || part === '.' || part === '..' || /[\\:]/.test(part))) {
@@ -64,6 +72,7 @@ const sourcePaths = [
 ];
 const tracked = execFileSync('git', ['ls-files', '-z', '--', ...sourcePaths], { cwd: root, encoding: 'utf8', windowsHide: true }).split('\0').filter(Boolean);
 const releaseFiles = new Set([...tracked, 'packages/core/framework-runtime.cjs', 'test-fixtures/dsh-article-convert.json']);
+if (publishVersion) releaseFiles.delete('package-lock.json');
 const revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', windowsHide: true }).trim();
 const { frameworkDigest } = await import('../framework/dist/packages/runtime/framework.js');
 const digest = frameworkDigest();
@@ -75,18 +84,49 @@ for (const [name, expected] of Object.entries(sorted)) {
   copy(source, targetFramework, name);
   if (sha(fs.readFileSync(relativePath(targetFramework, name))) !== expected) throw Error('Verified framework file changed: ' + name);
 }
-const { frameworkDigest: shippedDigest } = await import(pathToFileURL(path.join(targetFramework, 'dist/packages/runtime/framework.js')).href);
-if (shippedDigest() !== digest) throw Error('Verified framework differs from the currently built source');
-
-for (const cwd of [output, targetFramework]) {
+for (const cwd of publishVersion ? [targetFramework] : [output, targetFramework]) {
   execFileSync(executable, [npm, 'ci', '--offline', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], {
     cwd, env: frameworkRuntime.frameworkEnvironment(), windowsHide: true, stdio: 'inherit',
   });
 }
+const { frameworkDigest: shippedDigest } = await import(pathToFileURL(path.join(targetFramework, 'dist/packages/runtime/framework.js')).href);
+if (shippedDigest() !== digest) throw Error('Verified framework differs from the currently built source');
 const pkg = read(path.join(targetFramework, 'package.json'));
 const issues = frameworkRuntime.frameworkIssues(targetFramework, pkg);
 if (issues.length) throw Error(issues.map(issue => issue.message).join('\n'));
+if (publishVersion) {
+  const attributes = '.gitattributes';
+  // A Git checkout must preserve the exact bytes covered by the framework digest.
+  fs.writeFileSync(path.join(output, attributes), '* -text\n', { flag: 'wx' });
+  releaseFiles.add(attributes);
+  const file = path.join(output, 'package.json');
+  const { private: _private, scripts: _scripts, ...metadata } = read(file);
+  const files = [attributes, ...sourcePaths.filter(name => name !== 'package.json' && name !== 'package-lock.json'), 'framework', 'dsh-release.json'];
+  fs.writeFileSync(file, JSON.stringify({
+    ...metadata,
+    version: publishVersion,
+    engines: frameworkPackage.engines,
+    os: ['win32'],
+    cpu: ['x64'],
+    files,
+  }, null, 2) + '\n');
+}
 const release = { schemaVersion: 1, revision, frameworkDigest: digest, frameworkBundleHash,
   pluginFiles: Object.fromEntries([...releaseFiles].sort().map(name => [name, sha(fs.readFileSync(relativePath(output, name)))])) };
 fs.writeFileSync(path.join(output, 'dsh-release.json'), JSON.stringify(release, null, 2) + '\n', { flag: 'wx' });
-console.log(JSON.stringify({ output, revision, frameworkDigest: digest, frameworkBundleHash }));
+
+if (publishVersion) {
+  const [archive] = JSON.parse(execFileSync(executable, [npm, 'pack', '--dry-run', '--ignore-scripts', '--json'], {
+    cwd: output, env: frameworkRuntime.frameworkEnvironment(), windowsHide: true, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+  }));
+  const packed = new Set(archive.files.map(file => file.path));
+  const lock = read(path.join(targetFramework, 'package-lock.json'));
+  const expected = [...releaseFiles, ...Object.keys(sorted).map(name => 'framework/' + name), 'dsh-release.json'];
+  for (const [location, dependency] of Object.entries(lock.packages)) {
+    if (location && !dependency.dev && !dependency.optional) expected.push(`framework/${location}/package.json`);
+  }
+  const missing = expected.filter(name => !packed.has(name));
+  if (missing.length) throw Error('npm pack would omit release files: ' + missing.join(', '));
+  if ([...packed].some(name => /(^|\/)(node|python\d*)\.exe$/i.test(name))) throw Error('System interpreters must stay outside the plugin package');
+}
+console.log(JSON.stringify({ output, revision, frameworkDigest: digest, frameworkBundleHash, ...(publishVersion ? { version: publishVersion } : {}) }));

@@ -7,12 +7,12 @@
     "patches": []
   },
   "toolchain": {
-    "node": "26.13.0",
+    "node": "26.5.0",
     "platform": "win32",
     "arch": "x64",
-    "executableSha256": "14319838b3f355e0398c13569a90270bce4fc68f25189f58c59b03dadae0e6d5"
+    "executableSha256": "119d6fa70e6ae1b15b90688ab6bcc8e3a2819acea021af196895cab1843645af"
   },
-  "packageLockSha256": "aca05a47b88791eea0dc006a2d59f5a9c7277684bb89fc0a4451bb95e004880e",
+  "packageLockSha256": "3cdc6047418ac1c216a730af050648b1711561ff16b9d0f9279686d288a27e65",
   "packages": {
     "node_modules/@deepseek-ai/cordis": {
       "version": "4.1.0",

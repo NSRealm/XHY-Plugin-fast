@@ -55,11 +55,11 @@ function makeMockContext(router) {
   };
 }
 
-test('questionnaire@2.0.0 passes framework static inspect and enforces least-privilege service grants across all 14 ops', async () => {
+test('questionnaire@2.0.1 passes framework static inspect and enforces least-privilege service grants across all 14 ops', async () => {
   const inspected = callFw('module', 'inspect', '--directory', Q_MOD_DIR);
   assert.equal(inspected.status, 'available');
   assert.equal(inspected.manifest.id, 'questionnaire');
-  assert.equal(inspected.manifest.version, '2.0.0');
+  assert.equal(inspected.manifest.version, '2.0.1');
   assert.deepEqual(
     inspected.manifest.requires.map(r => r.interface).sort(),
     ['xhy.admin.read/v1', 'xhy.admin.write/v1', 'xhy.identity/v1']
@@ -88,7 +88,7 @@ test('questionnaire@2.0.0 passes framework static inspect and enforces least-pri
     schemaVersion: 1,
     id: 'questionnaire-readonly-test',
     platformProviders: [provider],
-    modules: [{ id: 'questionnaire', version: '2.0.0', allowEffects: ['externalRead'], config: { schemaVersion: 1 } }],
+    modules: [{ id: 'questionnaire', version: '2.0.1', allowEffects: ['externalRead'], config: { schemaVersion: 1 } }],
     bindings: {},
   }, [mod]);
   const identity = checkIdentity({ kind: 'association', shId: '225', branchId: '0', adminId: '6730324780572664537' });
@@ -100,7 +100,7 @@ test('questionnaire@2.0.0 passes framework static inspect and enforces least-pri
   assert.throws(() => assertOperationAllowed(compiled.modules[0].operationPolicy, writeOp), { code: 'identityDenied' });
 });
 
-test('questionnaire@2.0.0 executes all 14 native handlers via ServiceBroker without legacy CLI', async t => {
+test('questionnaire@2.0.1 executes all 14 native handlers via ServiceBroker without legacy CLI', async t => {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-q-native-'));
   const prevCwd = process.cwd();
   t.after(() => {

@@ -43,13 +43,13 @@ function makeMockContext(handler) {
   };
 }
 
-test('invoice@2.0.0 passes framework static inspect as pure native isolated plugin', () => {
+test('invoice@2.0.1 passes framework static inspect as pure native isolated plugin', () => {
   const res = JSON.parse(execFileSync(process.execPath, [
     FW_CLI, 'module', 'inspect', '--directory', path.join(ROOT, 'plugins/invoice/module'),
   ], { encoding: 'utf8', windowsHide: true }));
   assert.equal(res.status, 'available');
   assert.equal(res.manifest.id, 'invoice');
-  assert.equal(res.manifest.version, '2.0.0');
+  assert.equal(res.manifest.version, '2.0.1');
   assert.deepEqual(res.manifest.requires.map(r => r.interface).sort(), ['xhy.admin.read/v1', 'xhy.identity/v1']);
   assert.equal(res.manifest.operations.length, 3);
   for (const op of res.manifest.operations) {
@@ -59,7 +59,7 @@ test('invoice@2.0.0 passes framework static inspect as pure native isolated plug
   }
 });
 
-test('invoice@2.0.0 native handlers execute orders.list, detail, and orders.export via ServiceBroker contracts without legacy CLI', async t => {
+test('invoice@2.0.1 native handlers execute orders.list, detail, and orders.export via ServiceBroker contracts without legacy CLI', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-invoice-native-'));
   const prevCwd = process.cwd();
   t.after(() => { process.chdir(prevCwd); fs.rmSync(dir, { recursive: true, force: true }); });

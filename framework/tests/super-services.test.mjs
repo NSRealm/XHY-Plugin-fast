@@ -69,7 +69,7 @@ function makeModule(dir, { id = 'native.mixed-mod', requires, operations }) {
     version: '2.0.0',
     hostApi: '^1.0.0',
     kind: 'business',
-    runtime: { kind: 'node', entry: 'worker.mjs', version: '>=26.13.0 <27' },
+    runtime: { kind: 'node', entry: 'worker.mjs', version: '>=24.0.0' },
     provides: [{ interface: 'native.mixed/v1', operation: operations[0].id, version: '1.0.0' }],
     requires,
     operations: operations.map(op => ({

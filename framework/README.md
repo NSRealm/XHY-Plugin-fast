@@ -12,9 +12,9 @@
 
 F2 原生进程提供者要求 Windows 10 / Server 2016 及以上的 Job 创建属性；实际验收平台为当前 Windows x64。构建另需本机 .NET Framework 4.x 编译器，精确文件摘要见 `native.lock.json`；没有新增 npm/Python 包。构建会核对原生编译器，生成 `dist/native/` 下的 exe 及摘要。输入未变时保留已验证的原生字节；运行中不要重建框架目录。
 
-本批精确验证环境为 **Node 26.13.0、Windows x64**，npm 11.20.0。Node 可执行文件摘要、上游提交和完整 npm 锁摘要记录于 `upstream.lock.json`；构建会检查它们。换平台或解释器时必须重新验证并登记，不能只修改版本字符串。其他操作系统尚未验收。
+构建和运行支持 Windows x64 上已安装的 Node 24 或更新版本。`upstream.lock.json` 记录参考构建使用的解释器摘要、上游提交和 npm 依赖锁。构建核对兼容版本、平台及锁定依赖。任务执行时记录实际解释器身份，旧任务的版本绑定继续生效。
 
-跨语言测试还需要 **CPython 3.14.7 / Windows 64 位**，版本和解释器摘要见 `python.lock.json`。SDK 仅使用标准库，以 `-I -S -B` 禁用外部搜索路径、site 包及字节码缓存。构建本身仍只需 Node；全套测试和包验证要求匹配 Python。默认从 `python` 探测，可用 `XHY_PYTHON` 指定可信解释器；不存在静默跳过 Python 的验收路径。
+跨语言测试使用 Windows 64 位 CPython 3.10–3.x。`python.lock.json` 记录版本范围及参考验收解释器。SDK 使用标准库，并以 `-I -S -B` 限制外部搜索路径、site 包和字节码缓存。构建只需 Node。测试默认探测 `python`，也可通过 `XHY_PYTHON` 选择电脑已有的解释器。
 
 上游精确固定为 `@deepseek-ai/cordis@4.1.0`、Loader `1.1.0`、Include `1.1.0`，同步 Cosmokit `1.9.0`、Schemastery `3.19.0`；发布源码基线为 [60d811de43a819eb4317966845c9fc677c41b50d](https://github.com/deepseek-ai/deepseek-harness/commit/60d811de43a819eb4317966845c9fc677c41b50d)。使用 npm 发布制品，没有对上游打补丁。
 

@@ -26,7 +26,7 @@ function buildHelp({ moduleId, moduleDir, title, cliName }) {
   node ${cliName} submit --framework <框架目录> --store <仓库> --profile <配置.json> --operation <操作ID> --input <输入.json> --run-dir <新目录> [--submission-id <幂等键>] [--submit]
   node ${cliName} status --framework <框架目录> --run-dir <任务目录>
   node ${cliName} export --framework <框架目录> --run-dir <任务目录> --out <新文件.json>
-XHY_FRAMEWORK_NODE 可指定与目标框架工具链锁匹配的 Node 绝对路径。
+框架通过 PATH 使用已安装的 Windows x64 Node。
 可用操作（共 ${manifest.operations.length} 项）：
 ${opsLines.join('\n')}`;
 }

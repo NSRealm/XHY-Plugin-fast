@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1, "id": "synthetic.reader-node", "version": "1.0.0", "hostApi": "^1.0.0", "kind": "business",
-  "runtime": { "kind": "node", "entry": "worker.mjs", "version": ">=26.13.0 <27" },
+  "runtime": { "kind": "node", "entry": "worker.mjs", "version": ">=24.0.0" },
   "provides": [{ "interface": "synthetic.reader/v1", "operation": "read" }],
   "requires": [
     { "interface": "synthetic.identity/v1", "version": "^1.0.0", "optional": false, "scope": "identity" },

@@ -4,25 +4,28 @@
 
 ## 一、在 DeepSeek Harness 中安装
 
-DSH 宿主与任务框架可以使用不同的 Node。当前框架工具链锁定 Windows x64 Node 26.13.0 及其二进制 SHA-256。启动 DSH 前，在其进程环境设置 `XHY_FRAMEWORK_NODE` 为匹配的 `node.exe` 绝对路径。省略该变量时，适配器核对当前宿主 Node 与目标框架的锁文件。首次安装 `article-convert` 时还需设置 `XHY_PYTHON` 为 `framework/python.lock.json` 对应的 Python 3.14.7 绝对路径。
+DSH 通过 PATH 使用电脑已安装的 Windows x64 Node 24 或更新版本。离线文章转换通过 PATH 或 Windows Python Launcher 选择兼容的 64 位 Python 3.10–3.x。其余业务域使用 Node。`xhy_domains` 显示实际选择的 Node 路径与版本。
+
+### 在桌面版按包名或 GitHub 地址安装
+
+打开 **插件 → 添加插件**。对应版本发布后，可填写 npm 包名 `shanghuiyi-admin-tools@0.1.1`，也可填写 GitHub 地址 `https://github.com/remingtonuha54768-web/XHY-plugin-v1.git#dsh-v0.1.1`。安装完成后选择 **立即启用**，再用 `xhy_domains` 核对执行就绪状态。
+
+发布包已包含 Windows x64 框架、JobHost 和框架锁定依赖。Harness 安装包所声明的其余 npm 依赖。业务请求沿用电脑本地的协会会话，写操作默认预览。
 
 ### 安装已构建的分发目录
 
 ```powershell
-$env:XHY_FRAMEWORK_NODE = 'C:\Toolchains\node-v26.13.0-win-x64\node.exe'
-$env:XHY_PYTHON = 'C:\Toolchains\python-3.14.7\python.exe'
 dsh plugin --profile web add 'D:\Releases\xhy-dsh'
 dsh web
 ```
 
-分发目录包含构建产物、原生 JobHost、锁定运行依赖及版本核验所需的源码和契约。更改解释器配置后，从能读取新环境变量的进程启动 DSH。
+分发目录包含构建产物、原生 JobHost、锁定 npm 依赖及版本核验所需的源码和契约。桌面版可用 Windows 安装包完成链接和启用。系统 PATH 更新后，完整退出并重新启动 DSH。
 
 ### 从源码安装或构建分发目录
 
 ```powershell
 git clone https://github.com/remingtonuha54768-web/XHY-plugin-v1.git D:\XHY-plugin-v1
 cd D:\XHY-plugin-v1
-$env:Path = (Split-Path $env:XHY_FRAMEWORK_NODE) + ';' + $env:Path
 npm ci --no-audit --no-fund
 npm --prefix framework ci --ignore-scripts --no-audit --no-fund
 npm --prefix framework run build
@@ -32,7 +35,7 @@ dsh plugin --profile web add 'D:\XHY-plugin-v1'
 dsh web
 ```
 
-构建独立分发目录时，保留 npm 安装缓存，使用同一锁定 Node 创建 DSH 安装目录。框架的独立解包验收使用单独命令。
+构建独立分发目录时，保留 npm 安装缓存，使用系统 Node 创建 DSH 安装目录。框架的独立解包验收使用单独命令。
 
 ```powershell
 $frameworkEvidence = Join-Path (Get-Location).Path 'outputs/framework-package'
@@ -42,7 +45,22 @@ npm run dsh:package -- --out $dshRelease
 npm --prefix framework run test:package -- --out $frameworkEvidence
 ```
 
-两个输出目录都使用新路径。可通过 `dsh:package -- --framework-evidence <已通过验收的目录> --out <新目录>` 复用独立框架包。`dsh-release.json` 记录插件文件和实际框架摘要。GitHub 源码安装具备发现入口，执行前需要在对应安装目录完成依赖安装和构建。
+两个输出目录都使用新路径。可通过 `dsh:package -- --framework-evidence <已通过验收的目录> --out <新目录>` 复用独立框架包。`dsh-release.json` 记录插件文件和实际框架摘要。
+
+### 构建发布包
+
+完成前面的依赖安装和构建后，可生成供 npm 和 GitHub 共用的发布目录。
+
+```powershell
+$output = Join-Path (Get-Location).Path 'outputs'
+$publish = Join-Path $output 'dsh-publish-0.1.1'
+npm run dsh:package -- --out $publish --publish-version 0.1.1
+Push-Location $publish
+npm pack --ignore-scripts --pack-destination $output
+Pop-Location
+```
+
+可加 `--framework-evidence $frameworkEvidence` 使用同一次构建对应的验收产物。发布目录包含可发布的清单，打包时会核对框架、锁文件、JobHost 和依赖在归档中均可读取。维护者可将生成的 `.tgz` 发布到 npm，或将该目录完整写入 Git 发布快照，并将 `dsh-v0.1.1` 标签指向该快照。标签版本与 npm 版本一致。GitHub 地址需指向包含构建产物的发布标签。
 
 > 也可以用独立预览服务器在浏览器直接体验同一套任务控制台（仅监听 `127.0.0.1:18910`）：
 > `npm run dsh:ui`
@@ -62,11 +80,11 @@ npm --prefix framework run test:package -- --out $frameworkEvidence
 | `xhy_task_submit` | ❌ | 提交任务至 `@xhy/framework`；写操作默认仅预览阻断，须显式 `submit: true` |
 | `xhy_task_status` | 视动作 | 查询 `status`、协作取消 `cancel`、或只读核验恢复 `reconcile`（绝不重发写入） |
 
-`xhy_domains.framework.distReady` 表示 CLI 文件可读。`executionReady` 汇总锁定解释器、运行依赖、JobHost 和框架文件的核验。缺件和错配见 `issues`。写操作的默认本地预览在检查框架或模块之前返回。
+`xhy_domains.framework.distReady` 表示 CLI 文件可读。`executionReady` 汇总系统 Node、运行依赖、JobHost 和框架文件的核验。缺件和错配见 `issues`。写操作的默认本地预览在检查框架或模块之前返回。
 
 离线验收可用 [合成文章输入](../test-fixtures/dsh-article-convert.json) 调 `xhy_task_submit`，设置 `domain=article-convert`、`operation=convert`、`waitMs=0`。用回执的任务 ID 调 `xhy_task_status`，等待 `completed`，按对应回执核对 `articles.json` 与正文 HTML 的 SHA-256。
 
-已安装域运行前只核对对应 ID 和精确版本。同版本包内容冲突时会报告摘要不一致。任务受理未知或已有写入回执时，用原任务 ID 和运行目录查询或核验。框架也支持 `task submission-status --store <仓库> --submission-id <原键> --run-dir <原目录>`。
+已安装域运行前只核对对应 ID 和精确版本。模块仓库按所选系统解释器区分，升级解释器后新任务会安装到对应仓库。已有任务沿用其原仓库与解释器绑定。任务受理未知或已有写入回执时，用原任务 ID 和运行目录查询或核验。框架也支持 `task submission-status --store <仓库> --submission-id <原键> --run-dir <原目录>`。
 
 升级或回退时保留已验收的安装目录和任务数据。让新任务使用所选发布版，已有任务的恢复由原框架摘要对应的安装目录处理。框架的 `--runtime` 仍指定模块工作进程解释器。
 

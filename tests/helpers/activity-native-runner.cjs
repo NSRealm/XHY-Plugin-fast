@@ -51,7 +51,7 @@ async function createInstalledActivityRunner(baseDir) {
   store.initialize();
   const installed = store.install(MODULE_DIR);
   assert.equal(installed.id, 'activity');
-  assert.equal(installed.version, '2.0.0');
+  assert.equal(installed.version, '2.0.1');
 
   const resolved = store.resolve({ id: installed.id, version: installed.version, recordDigest: installed.recordDigest });
   const modDir = path.join(storePath, 'packages', resolved.recordDigest, 'package');
@@ -70,7 +70,7 @@ async function createInstalledActivityRunner(baseDir) {
   async function runOperation(operation, input, { loadSession, fetcher }) {
     seq += 1;
     const op = modInfo.manifest.operations.find(o => o.id === operation);
-    assert.ok(op, 'missing operation in activity@2.0.0: ' + operation);
+    assert.ok(op, 'missing operation in activity@2.0.1: ' + operation);
 
     const validateIn = ajv.compile(JSON.parse(fs.readFileSync(path.join(modDir, op.inputSchema), 'utf8')));
     assert.equal(validateIn(input), true, `${operation} input schema error: ${JSON.stringify(validateIn.errors)}`);

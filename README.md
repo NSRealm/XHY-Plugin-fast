@@ -2,7 +2,8 @@
 
 面向“协会易”后台（普通协会会话、MMS 申请人会话、超管共享凭证）的 Windows 本地鉴权、契约校验与域插件化工具集。
 
-- **运行环境** Windows 10/11，宿主 Node.js 22.13+。域框架使用 `framework/upstream.lock.json` 固定的 Windows x64 Node 26.13.0。DSH 或域 CLI 可通过 `XHY_FRAMEWORK_NODE` 选择该解释器。离线 Python 模块使用 `framework/python.lock.json` 对应的解释器。
+- **运行环境** Windows 10/11。域框架使用电脑已安装的 Windows x64 Node 24 或更新版本。离线文章转换使用已安装的 64 位 Python 3.10–3.x。DSH 通过 PATH 选择 Node，并通过 PATH 或 Windows Python Launcher 查找 Python。
+- **DSH 安装** 在桌面版填写已发布的 npm 包名或 GitHub 发布标签地址。生成发布包与验证安装的步骤见 [DSH 安装说明](dsh-plugin/README.md)。
 - **快速入口**：先读 [功能清单.md](功能清单.md) 与 [AGENTS.md](AGENTS.md)
 - **历史变更**：完整版本演进记录见 [CHANGELOG.md](CHANGELOG.md)
 
@@ -33,7 +34,6 @@ node plugins/activity/cli.cjs help
 node xhy.cjs domain member ops --effect write
 
 # 3. DeepSeek Harness 安装与本地任务控制台预览
-$env:XHY_FRAMEWORK_NODE = 'C:\Toolchains\node-v26.13.0-win-x64\node.exe'
 dsh plugin --profile web add 'D:\Releases\xhy-dsh'
 npm run dsh:ui           # 启动 127.0.0.1:18910 独立任务控制台预览（详见 dsh-plugin/README.md）
 

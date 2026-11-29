@@ -1,13 +1,13 @@
 {
   "manifestVersion": 1,
   "id": "album",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "hostApi": "^1.0.0",
   "kind": "business",
   "runtime": {
     "kind": "node",
     "entry": "worker.mjs",
-    "version": ">=26.13.0 <27"
+    "version": ">=24.0.0"
   },
   "provides": [
     {

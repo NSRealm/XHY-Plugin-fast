@@ -793,7 +793,6 @@
     "fee-import-cli.cjs",
     "field-api.cjs",
     "frame-reader.cjs",
-    "framework/.node-version",
     "framework/README.md",
     "framework/apps/cli/main.ts",
     "framework/apps/simulation/main.ts",

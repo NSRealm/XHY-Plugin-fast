@@ -31,9 +31,9 @@ function validateOutput(opId, output) {
   assert.equal(ok, true, `${opId} output schema mismatch: ${JSON.stringify(check.errors)}`);
 }
 
-test('cert@2.0.0 manifest is pure native isolated with zero child_process imports and installs cleanly', async () => {
+test('cert@2.0.1 manifest is pure native isolated with zero child_process imports and installs cleanly', async () => {
   assert.equal(manifest.id, 'cert');
-  assert.equal(manifest.version, '2.0.0');
+  assert.equal(manifest.version, '2.0.1');
   assert.equal(manifest.operations.length, 24);
   assert.deepEqual(
     manifest.requires.map(r => r.interface),
@@ -56,7 +56,7 @@ test('cert@2.0.0 manifest is pure native isolated with zero child_process import
     store.initialize();
     const installed = store.install(moduleDir);
     assert.equal(installed.id, 'cert');
-    assert.equal(installed.version, '2.0.0');
+    assert.equal(installed.version, '2.0.1');
   } finally {
     fs.rmSync(storeTmp, { recursive: true, force: true });
   }
@@ -92,7 +92,7 @@ test('cert@2.0.0 manifest is pure native isolated with zero child_process import
   }
 });
 
-test('cert@2.0.0 all 24 native handlers pass via Mock ServiceBroker and match output schemas', async t => {
+test('cert@2.0.1 all 24 native handlers pass via Mock ServiceBroker and match output schemas', async t => {
   const worker = await import(pathToFileURL(path.join(moduleDir, 'worker.mjs')).href);
   const prevCwd = process.cwd();
   const baseTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cert-native-test-'));

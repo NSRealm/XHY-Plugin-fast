@@ -7,10 +7,9 @@ import { canonicalJson, parseJson, type Json } from '../protocol/json.js';
 import { FrameworkError, fail, type WireError } from '../protocol/errors.js';
 import { readJson } from '../registry/files.js';
 import { regularPath, durableWrite } from '../registry/storage.js';
-import { verifyRuntime } from '../registry/runtime.js';
 import { acquireLease, leaseStatus } from '../persistence/lease.js';
 import { cleanEnvironment, processIdentity } from '../windows-process/index.js';
-import { frameworkDigest, frameworkRoot } from '../runtime/framework.js';
+import { assertFrameworkNode, frameworkDigest, frameworkRoot } from '../runtime/framework.js';
 import { registerSimulationDriver } from '../runtime/simulation-contract.js';
 import { checkSimulation, sendFakeWrite, verifyFakeWrite, type Simulation, type FakeRequest } from './fake-write.js';
 
@@ -85,8 +84,7 @@ export async function startSimulation(directory: string) {
     const status = simulationStatus(header.directory);
     if (status.status === 'running') { await requestSimulation(header.directory, 'ping'); return status; }
     if (status.status !== 'stopped') fail('storeBusy', '假服务所有者未知或仍在启动；不启动另一实例');
-    const host = (readJson(path.join(frameworkRoot, 'upstream.lock.json')) as Record<string, Json>).toolchain as Record<string, string>;
-    verifyRuntime({ kind: 'node', executable: process.execPath, version: host.node!, sha256: host.executableSha256! });
+    assertFrameworkNode();
     const instanceId = randomUUID(), run = path.join(header.directory, 'instances', instanceId); fs.mkdirSync(run, { recursive: true });
     const config = { schemaVersion: 1, ...header, instanceId, pipe: '\\\\.\\pipe\\xhy-fake-' + instanceId, token: randomUUID() + randomUUID(), frameworkDigest: frameworkDigest() };
     const file = path.join(run, 'config.json'); durableWrite(file, config);

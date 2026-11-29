@@ -2,10 +2,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import semver from 'semver';
 import { digest } from '../protocol/json.js';
 import { fail } from '../protocol/errors.js';
 
 export const frameworkRoot = fileURLToPath(new URL('../../../', import.meta.url));
+
+export function assertFrameworkNode(): void {
+  const { engines } = JSON.parse(fs.readFileSync(path.join(frameworkRoot, 'package.json'), 'utf8'));
+  if (process.platform !== 'win32' || process.arch !== 'x64' || process.versions.electron ||
+      !semver.satisfies(process.versions.node, engines?.node)) {
+    fail('dependencyUnavailable', `框架需要已安装的 Windows x64 Node ${engines?.node}`);
+  }
+}
+
 export function frameworkDigest(): string {
   const files: Record<string, string> = {};
   function walk(relative: string) {

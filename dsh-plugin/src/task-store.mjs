@@ -8,6 +8,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   REPO_ROOT,
+  findSystemPython,
   getFrameworkDigest,
   getModulePackageDigest,
   getOperationSchema,
@@ -126,23 +127,34 @@ export class XhyTaskStore {
     return this.#readIndex().find(t => path.resolve(t.runDir) === resolved) ?? null;
   }
 
-  async ensureDomainInstalled(domain, { signal } = {}) {
-    signal?.throwIfAborted();
+  async selectDomainRuntime(domain) {
     const modDir = resolveModuleDir(domain, this.repoRoot);
     const manifest = JSON.parse(fs.readFileSync(path.join(modDir, 'module.json'), 'utf8'));
+    const { runtime } = manifest;
+    const readiness = resolveFrameworkInfo(this.repoRoot);
+    if (!readiness.executionReady) {
+      throw moduleError(readiness.issues[0].code, readiness.issues.map(issue => issue.message).join('\n'));
+    }
+    const frameworkNode = readiness.frameworkNode;
+    const python = runtime.kind === 'python' ? await findSystemPython(runtime, this.repoRoot) : null;
+    const runtimeKey = sha256(JSON.stringify([frameworkNode, python])).slice(0, 32);
+    // Each system interpreter selects its own installations. Existing tasks retain their original store.
+    const storeDir = path.join(this.dataDir, 'framework-stores', runtimeKey);
+    return { modDir, manifest, frameworkNode, python, storeDir };
+  }
+
+  async ensureDomainInstalled(domain, { signal } = {}) {
+    signal?.throwIfAborted();
+    const { modDir, manifest, frameworkNode, python, storeDir } = await this.selectDomainRuntime(domain);
     const { id, version } = manifest;
-    const key = JSON.stringify([this.storeDir, modDir, id, version]);
-    const call = args => this.runFramework(args, { repoRoot: this.repoRoot });
+    const key = JSON.stringify([storeDir, modDir, id, version]);
+    const call = args => this.runFramework(args, { repoRoot: this.repoRoot, frameworkNode });
     return waitForPending(domainPreparations, key, async () => {
-      const readiness = resolveFrameworkInfo(this.repoRoot);
-      if (!readiness.executionReady) {
-        throw moduleError(readiness.issues[0].code, readiness.issues.map(issue => issue.message).join('\n'));
-      }
       const packageDigest = await getModulePackageDigest(modDir, this.repoRoot);
-      if (!fs.existsSync(path.join(this.storeDir, 'catalog.json'))) {
-        await waitForPending(storeInitializations, this.storeDir, () => call(['store', 'init', '--store', this.storeDir, '--if-missing', 'true']));
+      if (!fs.existsSync(path.join(storeDir, 'catalog.json'))) {
+        await waitForPending(storeInitializations, storeDir, () => call(['store', 'init', '--store', storeDir, '--if-missing', 'true']));
       }
-      const exact = ['--store', this.storeDir, '--id', id, '--version', version];
+      const exact = ['--store', storeDir, '--id', id, '--version', version];
       const listed = await call(['module', 'list', ...exact]);
       if (!Array.isArray(listed) || listed.length > 1 || (listed.length && (listed[0]?.id !== id || listed[0]?.version !== version))) {
         throw moduleError('XHY_INVALID_OUTPUT', '框架返回的精确模块列表不符合契约');
@@ -152,18 +164,19 @@ export class XhyTaskStore {
         throw moduleError(record.error?.code ?? 'dependencyUnavailable', record.error?.message ?? '已安装模块不可用');
       }
       if (!record || (record.state === 'removed' && record.status === 'removed' && record.enabled === false && hashPattern.test(record.recordDigest ?? ''))) {
-        const args = ['module', 'install', '--store', this.storeDir, '--directory', modDir, '--package-digest', packageDigest];
-        if (manifest.runtime?.kind === 'python') {
-          const python = process.env.XHY_PYTHON;
-          if (!python || !path.isAbsolute(python)) throw moduleError('XHY_PYTHON_REQUIRED', '首次安装此模块需要将 XHY_PYTHON 设置为 Python 解释器的绝对路径');
-          args.push('--runtime', python);
-        }
+        const args = ['module', 'install', '--store', storeDir, '--directory', modDir, '--package-digest', packageDigest];
+        if (python) args.push('--runtime', python.executable);
         record = await call(args);
         if (!['installed', 'already-installed'].includes(record?.status)) throw moduleError('XHY_INVALID_OUTPUT', '框架返回的安装状态不符合契约');
       } else if (record.state !== 'installed' || record.status !== (record.enabled ? 'available' : 'disabled')) {
         throw moduleError('XHY_INVALID_OUTPUT', '框架返回的模块状态不符合契约');
       }
       checkModuleReceipt(record, id, version, packageDigest);
+      const expectedRuntime = python ?? frameworkNode;
+      if (record.runtime?.sha256 !== expectedRuntime.sha256 || typeof record.runtime.executable !== 'string' ||
+          path.relative(record.runtime.executable, expectedRuntime.executable) !== '') {
+        throw moduleError('versionMismatch', '模块安装记录与本次选择的系统解释器不一致');
+      }
       if (!record.enabled) {
         const enabled = await call(['module', 'enable', ...exact, '--digest', record.recordDigest]);
         if (enabled?.status !== 'enabled' || enabled.state !== 'installed' || enabled.enabled !== true ||
@@ -171,7 +184,7 @@ export class XhyTaskStore {
           throw moduleError('XHY_INVALID_OUTPUT', '框架返回的模块启用回执不符合契约');
         }
       }
-      return { moduleId: id, version, recordDigest: record.recordDigest, packageDigest };
+      return { moduleId: id, version, recordDigest: record.recordDigest, packageDigest, storeDir, frameworkNode };
     }, signal);
   }
 
@@ -233,9 +246,30 @@ export class XhyTaskStore {
     };
   }
 
-  #submissionStatus(runDir, submissionId, signal) {
-    return this.runFramework(['task', 'submission-status', '--store', this.storeDir, '--submission-id', submissionId, '--run-dir', runDir],
+  #submissionStatus(runDir, submissionId, storeDir, signal) {
+    return this.runFramework(['task', 'submission-status', '--store', storeDir, '--submission-id', submissionId, '--run-dir', runDir],
       { repoRoot: this.repoRoot, signal });
+  }
+
+  #bindSubmissionStore(submissionId, storeDir) {
+    const conflict = () => moduleError('dependencyConflict', '该 submissionId 已绑定原解释器的任务仓库，可通过 xhy_task_status 回查原任务。');
+    const key = sha256(JSON.stringify({ submissionId }));
+    const legacyReceipt = path.join(this.storeDir, 'submissions', key + '.json');
+    if (storeDir !== this.storeDir && fs.existsSync(legacyReceipt)) throw conflict();
+    const file = path.join(this.runsDir, 'submission-' + key + '.json');
+    let fd;
+    try { fd = fs.openSync(file, 'wx', 0o600); }
+    catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const binding = readJsonIfExists(file, null);
+      if (typeof binding?.storeDir !== 'string') throw moduleError('storeBusy', '提交仓库登记暂不可读，请回查原任务。');
+      if (path.relative(binding.storeDir, storeDir)) throw conflict();
+      return;
+    }
+    try {
+      fs.writeFileSync(fd, JSON.stringify({ storeDir }));
+      fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
   }
 
   async submitTask({
@@ -286,7 +320,7 @@ export class XhyTaskStore {
       throw moduleError('XHY_INVALID_SUBMISSION_ID', 'submissionId 必须为 1–128 位字母、数字、点、下划线或连字符');
     }
     const installed = await this.ensureDomainInstalled(domain, { signal });
-    const { moduleId, version } = installed;
+    const { moduleId, version, storeDir = this.storeDir, frameworkNode } = installed;
     const profileObj = await this.buildProfile(domain, { ...installed, readonly, allowedUploadDirs });
 
     const runSlug = `task-${sha256(submissionId)}`;
@@ -302,7 +336,7 @@ export class XhyTaskStore {
 
     const cliArgs = [
       'task', 'submit',
-      '--store', this.storeDir,
+      '--store', storeDir,
       '--profile', profileFile,
       '--module', moduleId,
       '--operation', operation,
@@ -317,11 +351,12 @@ export class XhyTaskStore {
     }
 
     signal?.throwIfAborted();
+    if (explicitSubmission) this.#bindSubmissionStore(submissionId, storeDir);
     let accepted;
     try {
       // Once dispatched, let the framework finish its bounded acquisition and durable receipt.
       // Task cancellation is addressed to the original task through xhy_task_status.
-      accepted = await this.runFramework(cliArgs, { repoRoot: this.repoRoot });
+      accepted = await this.runFramework(cliArgs, { repoRoot: this.repoRoot, frameworkNode });
       if (accepted?.runDir !== runDir || accepted?.submissionId !== submissionId || typeof accepted.taskId !== 'string' ||
           !['accepted', 'unknown'].includes(accepted.acceptance)) {
         throw Object.assign(moduleError('XHY_INVALID_OUTPUT', '框架返回的任务受理回执不符合契约'), { transportUnknown: true });
@@ -331,7 +366,7 @@ export class XhyTaskStore {
       const known = receipt?.runDir === runDir && receipt.submissionId === submissionId && typeof receipt.taskId === 'string';
       if (!known && !error.transportUnknown) throw error;
       const observed = known || !explicitSubmission
-        ? await this.#submissionStatus(runDir, submissionId).catch(() => null)
+        ? await this.#submissionStatus(runDir, submissionId, storeDir).catch(() => null)
         : null;
       accepted = {
         submissionId, runDir, taskId: known ? receipt.taskId : `pending-${sha256(submissionId)}`,
@@ -351,6 +386,7 @@ export class XhyTaskStore {
       mode: isWrite ? 'write' : 'read',
       readonly: Boolean(readonly),
       runDir,
+      storeDir,
       submissionId,
       createdAt: new Date().toISOString(),
       status: accepted.state?.status ?? (accepted.acceptance === 'accepted' ? 'accepted' : 'acceptance-unknown'),
@@ -372,7 +408,7 @@ export class XhyTaskStore {
     const rec = this.findTask(taskIdOrRunDir);
     const runDir = rec ? rec.runDir : path.resolve(String(taskIdOrRunDir));
     if (rec?.status === 'acceptance-unknown' && rec.submissionId) {
-      const observed = await this.#submissionStatus(runDir, rec.submissionId, signal);
+      const observed = await this.#submissionStatus(runDir, rec.submissionId, rec.storeDir ?? this.storeDir, signal);
       if (observed.acceptance !== 'accepted') return { ...rec, ...observed.state };
       const task = { ...rec, ...observed.state, taskId: observed.taskId, runDir };
       this.recordTask({ ...rec, taskId: task.taskId, status: task.status });

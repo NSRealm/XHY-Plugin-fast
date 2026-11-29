@@ -1,6 +1,6 @@
 # 文章输入转换模块（Python 离线插件）
 
-模块 `article.wechat-input@1.0.0` 提供 `article.input-export/v1`，Python 3.14.7 以 `-I -S -B` 执行，业务代码仅使用标准库。本模块存在两个入口，框架版本定位不同：
+模块 `article.wechat-input@1.0.1` 提供 `article.input-export/v1`，使用系统 64 位 Python 3.10–3.x 及 `-I -S -B`，业务代码使用标准库。本模块存在两个入口，框架版本定位不同：
 - **统一域入口（推荐，当前基线）**：`node xhy.cjs domain article-convert <ops|op-schema|install|submit|status|export|help>`，经 `packages/core/domain-cli.cjs` 运行在当前 **`@xhy/framework@0.12.0`**。
 - **独立历史试迁移入口（冻结兼容）**：`node article-convert-cli.cjs ...` / `node xhy.cjs article-convert ...`（调用 `article-convert/cli.cjs`），为保持 I20 历史证据可复现，显式要求并校验 **`@xhy/framework@0.10.0`**。
 
