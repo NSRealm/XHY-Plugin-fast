@@ -8,7 +8,7 @@ DSH 通过 PATH 使用电脑已安装的 Windows x64 Node 24 或更新版本。�
 
 ### 在桌面版按包名或 GitHub 地址安装
 
-打开 **插件 → 添加插件**，填写 GitHub 地址 `https://github.com/remingtonuha54768-web/XHY-plugin-v1.git#dsh-v0.1.1`。该标签指向包含构建产物的完整发行快照。npm 尚未发布此包，因此请使用 GitHub 地址。安装完成后选择 **立即启用**，再用 `xhy_domains` 核对执行就绪状态。
+打开 **插件 → 添加插件**，填写 GitHub 地址 `https://github.com/remingtonuha54768-web/XHY-plugin-v1.git#dsh-v0.1.2`。该标签指向包含构建产物的完整发行快照。npm 尚未发布此包，因此请使用 GitHub 地址。安装完成后选择 **立即启用**，再用 `xhy_domains` 核对执行就绪状态。
 
 发布包已包含 Windows x64 框架、JobHost 和框架锁定依赖。Harness 安装包所声明的其余 npm 依赖。业务请求沿用电脑本地的协会会话，写操作默认预览。
 
@@ -53,8 +53,8 @@ npm --prefix framework run test:package -- --out $frameworkEvidence
 
 ```powershell
 $output = Join-Path (Get-Location).Path 'outputs'
-$publish = Join-Path $output 'dsh-publish-0.1.1'
-npm run dsh:package -- --out $publish --publish-version 0.1.1
+$publish = Join-Path $output 'dsh-publish-0.1.2'
+npm run dsh:package -- --out $publish --publish-version 0.1.2
 Push-Location $publish
 npm pack --ignore-scripts --pack-destination $output
 Pop-Location
