@@ -252,6 +252,9 @@ export class XhyBatchStore {
   async submitBatchRead({ domain, operation, sharedInput = {}, items, identity, maxConcurrency, delayMs = 0,
     pickFields = [], outputFile, waitMs = 5000 }) {
     if (this.closed) throw problem('XHY_BATCH_CLOSED', '批次调度器已关闭。', 409);
+    if (typeof domain === 'string' && domain.startsWith('local.')) {
+      throw problem('XHY_BATCH_LOCAL_EXTENSION_FORBIDDEN', 'local.* 扩展只支持绑定评审的单任务提交。');
+    }
     const schema = getOperationSchema(domain, operation, this.repoRoot);
     if (schema.operation.effect !== 'externalRead') throw problem('XHY_BATCH_WRITE_FORBIDDEN', '批次仅接受已收录的只读操作。');
     if (!object(sharedInput) || !Array.isArray(items) || items.length < 1 || items.length > 100 ||

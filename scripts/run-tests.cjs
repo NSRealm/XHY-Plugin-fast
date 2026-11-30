@@ -7,6 +7,7 @@ const path = require('node:path');
 const ROOT = path.resolve(__dirname, '..');
 
 const SEQUENTIAL_FRAMEWORK_TESTS = [
+  'tests/dsh-local-extensions.test.cjs',
   'tests/questionnaire-form-framework.test.cjs',
   'tests/member-applications.test.cjs',
   'tests/member-application-writes.test.cjs',
@@ -52,11 +53,13 @@ function collect(dir, relPrefix = '') {
 
 const DEFAULT_FILE_TIMEOUT_MS = Number(process.env.XHY_TEST_FILE_TIMEOUT_MS) || 600000;
 const DEFAULT_SUITE_TIMEOUT_MS = Number(process.env.XHY_TEST_SUITE_TIMEOUT_MS) || 900000;
+// Native interpreter/JobHost startup is also exercised inside test files; bound process-level fan-out.
+const SUITE_CONCURRENCY = 4;
 
 function runSuite(label, files, extraArgs = [], options = {}) {
   if (!files.length) return 0;
   const { perFile = false, timeoutMs = perFile ? DEFAULT_FILE_TIMEOUT_MS : DEFAULT_SUITE_TIMEOUT_MS } = options;
-  console.error(`[run-tests] ${label} (${files.length} files, timeout=${Math.round(timeoutMs / 1000)}s${perFile ? '/file' : '/suite'})`);
+  console.error(`[run-tests] ${label} (${files.length} files, concurrency=${perFile ? 1 : SUITE_CONCURRENCY}, timeout=${Math.round(timeoutMs / 1000)}s${perFile ? '/file' : '/suite'})`);
   if (perFile) {
     let failed = 0;
     for (const file of files) {
@@ -76,7 +79,7 @@ function runSuite(label, files, extraArgs = [], options = {}) {
     }
     return failed;
   }
-  const result = spawnSync(process.execPath, ['--test', ...extraArgs, ...files], {
+  const result = spawnSync(process.execPath, ['--test', `--test-concurrency=${SUITE_CONCURRENCY}`, ...extraArgs, ...files], {
     cwd: ROOT,
     stdio: 'inherit',
     windowsHide: true,

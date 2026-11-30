@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { diagnostic, fail } from '../../packages/protocol/errors.js';
 import { discover, inspect, listOperations, operationSchema } from '../../packages/registry/index.js';
 import { freezeLocalExtension, inspectLocalExtension, verifyLocalExtension } from '../../packages/registry/local-extensions.js';
+import { promoteLocalExtension, verifyExtensionPromotion } from '../../packages/registry/extension-promotion.js';
 import { compileProfile, readProfile } from '../../packages/composition/profile.js';
 import { compositionDemo } from '../../packages/testkit/demo.js';
 import { createPlatformHost } from '../../packages/composition/host.js';
@@ -29,6 +30,8 @@ export async function main(argv: string[]) {
     'extension inspect --directory <local.* 模块包> [--endpoints <额外端点清单>]',
     'extension freeze --directory <local.* 模块包> --trust <宿主信任清单> --out <新评审目录> [--endpoints <额外端点清单>]',
     'extension verify --directory <原评审目录> --trust <宿主信任清单>',
+    'extension promote --directory <原评审目录> --trust <宿主信任清单> --domain <目标域ID> --out <新草案目录>',
+    'extension verify-promotion --directory <原评审目录> --trust <宿主信任清单> --domain <目标域ID> --draft <草案目录>',
     'profile explain --profile <配置.json> (--modules <模块集合目录> | --store <仓库目录>) [--override <覆盖.json>]',
     'profile pin --store <仓库目录> --profile <配置.json> --owner <引用ID> --kind task|pending [--override <覆盖.json>]',
     'reference show --store <仓库目录> --owner <引用ID>', 'reference release --store <仓库目录> --owner <引用ID> --digest <引用摘要>',
@@ -52,6 +55,8 @@ export async function main(argv: string[]) {
     'module install': ['store', 'directory', 'runtime', 'package-digest'],
     'extension inspect': ['directory', 'endpoints'], 'extension freeze': ['directory', 'endpoints', 'trust', 'out'],
     'extension verify': ['directory', 'trust'],
+    'extension promote': ['directory', 'trust', 'domain', 'out'],
+    'extension verify-promotion': ['directory', 'trust', 'domain', 'draft'],
     ...Object.fromEntries(['resolve', 'enable', 'disable', 'remove'].map(name => ['module ' + name, ['store', 'id', 'version', 'digest']])),
     'store init': ['store', 'if-missing'], 'store status': ['store'], 'store recover-lock': ['store', 'token'],
     'profile explain': ['profile', 'modules', 'store', 'override'], 'profile pin': ['profile', 'store', 'override', 'owner', 'kind'],
@@ -80,7 +85,15 @@ export async function main(argv: string[]) {
     if (action === 'inspect') return inspectLocalExtension(options.directory!, options.endpoints);
     required('trust');
     if (action === 'verify') return verifyLocalExtension(options.directory!, options.trust!);
+    if (action === 'verify-promotion') {
+      required('domain', 'draft');
+      return verifyExtensionPromotion({ directory: options.directory!, trustFile: options.trust!, domain: options.domain!, draft: options.draft! });
+    }
     required('out');
+    if (action === 'promote') {
+      required('domain');
+      return promoteLocalExtension({ directory: options.directory!, trustFile: options.trust!, domain: options.domain!, out: options.out! });
+    }
     return freezeLocalExtension({ directory: options.directory!, endpointsFile: options.endpoints, trustFile: options.trust!, out: options.out! });
   }
   if (group === 'workflow') {

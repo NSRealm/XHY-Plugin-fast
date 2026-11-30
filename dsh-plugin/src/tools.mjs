@@ -37,7 +37,7 @@ export function createXhyTools({ taskStore, repoRoot = REPO_ROOT, batchStore = n
         exec?.signal?.throwIfAborted?.();
         return {
           framework: resolveFrameworkInfo(repoRoot),
-          ...listDomains(repoRoot),
+          ...await (taskStore.listDomains?.() ?? listDomains(repoRoot)),
         };
       },
     },
@@ -70,11 +70,12 @@ export function createXhyTools({ taskStore, repoRoot = REPO_ROOT, batchStore = n
       timeoutMs: 15000,
       async execute(args, exec) {
         exec?.signal?.throwIfAborted?.();
-        return listDomainOperations(String(args.domain), {
+        const filters = {
           effect: args.effect,
           group: args.group,
           search: args.search,
-        }, repoRoot);
+        };
+        return taskStore.listDomainOperations?.(String(args.domain), filters) ?? listDomainOperations(String(args.domain), filters, repoRoot);
       },
     },
     {
@@ -97,7 +98,7 @@ export function createXhyTools({ taskStore, repoRoot = REPO_ROOT, batchStore = n
       timeoutMs: 15000,
       async execute(args, exec) {
         exec?.signal?.throwIfAborted?.();
-        return getOperationSchema(String(args.domain), String(args.operation), repoRoot);
+        return taskStore.getOperationSchema?.(String(args.domain), String(args.operation)) ?? getOperationSchema(String(args.domain), String(args.operation), repoRoot);
       },
     },
     {

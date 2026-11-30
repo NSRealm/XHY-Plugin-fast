@@ -18,3 +18,6 @@
 *.yml text eol=lf
 wechat-article/requirements*.txt text eol=lf
 *.config.example text eol=lf
+test-fixtures/site/motion-example.html text eol=lf
+test-fixtures/ssl-test-only.key text eol=lf
+test-fixtures/ssl-test-only.pem text eol=lf

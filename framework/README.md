@@ -87,6 +87,21 @@ node framework/dist/apps/cli/main.js task reconcile --run-dir D:/Review/echo-run
 
 任务目录保留私有模块包、`review.json` 和适用时的 `extra-endpoints.json`。`plan.json` 的 `localExtension` 固定评审摘要、模块摘要和端点摘要，幂等键也绑定该评审记录。启动前重新对照宿主信任清单和任务副本。撤回批准可阻止尚未启动的任务，原任务的 `reconcile` 继续核对冻结副本和原回执，`recovery.localExtensionVerified` 表示校验通过。端点清单用于记录评审范围，平台服务授权继续由内置端点白名单管理。
 
+DSH 可通过宿主 `localExtensions` 配置复用上述单任务路径，固定扩展 ID、评审目录、预安装仓库及模块配置。适配器不创建批准、不安装或启用扩展；每次发现与提交重新核对当前批准。仅接受 `none`/`local`、无身份、无资源作用域、无服务依赖的 `isolated` 操作。工作流与平台服务接入仍未放行。配置及离线验收见 [DSH 可信本地扩展单任务](../dsh-plugin/README.md#可信本地扩展单任务)。
+
+### 生成标准域回流草案
+
+从已冻结的评审目录生成 `plugins/<domain>/` 源码草案。`--trust` 指向当前宿主信任清单，`--out` 指向评审快照之外的全新目录。两条命令均在本地进行静态文件检查，无需协会会话。
+
+```powershell
+node framework/dist/apps/cli/main.js extension promote --directory D:/Review/echo-snapshot --trust D:/Host/trusted-extensions.json --domain echo --out outputs/echo-promotion
+node framework/dist/apps/cli/main.js extension verify-promotion --directory D:/Review/echo-snapshot --trust D:/Host/trusted-extensions.json --domain echo --draft outputs/echo-promotion
+```
+
+草案保留包内源码、Schema、版本及接口声明，`module.json` 重新排版并替换模块 ID。生成的 `cli.cjs` 在仓库布局中使用共享域 CLI，`README.md` 列出操作和静态检查命令。可选的 `extra-endpoints.json` 保存在草案根目录，供合入评审时查证。
+
+`promote` 在草案及当前批准复核通过后写入 `promotion.json`，记录来源评审、目标包、入口与说明文件摘要。`verify-promotion` 根据原快照和当前批准重新计算期望内容，核对目录、包内文件和端点证据。`verified` 表示草案完整性校验通过。纳入主仓、注册标准域及授予平台服务权限均按各自的准入流程处理。
+
 ## 本地安装与引用管理
 
 仓库必须显式指定，初始化目标必须是新目录。`module install` 只接受已准备好依赖的模块包，不联网、不执行 npm/pip 安装脚本、不导入业务代码；会执行可信解释器的版本探测。Node 默认固定当前解释器，Python 必须通过 `--runtime` 提供可信解释器路径。运行时只记录路径、版本和可执行文件 SHA-256，不复制 Node/venv，也未证明第三方依赖闭包或业务可运行性。
@@ -232,6 +247,8 @@ reconcile 修改原任务日志和可重建缓存，先确认原监护进程已�
 故障配置仅用于合成测试：processFault 只能与 transport=process 同用，可为 exit-before-write、exit-after-write、hold-after-write。前两者主动退出服务，第三个在落盘后不应答；调用超时仍保留 unknown。pauseAt 可为 after-pending、after-prepared、after-authorized、after-consumed、after-send、after-receipt、before-close、after-retirement-prepared、after-retirement-commit，让监护进程停在持久边界等待测试终止；普通调用不要设置。
 
 本批每个任务最多一个假写意图。同资源先保留 pending 和原版本引用，再记 prepared、authorized、permit、consumed；消费记录落盘后才能发送。许可只用一次，没有重试路径。响应丢失保留 unknown，服务回查与写入结果分开记录；accepted/failed 不等于成功，取消不等于撤销。同资源未决时阻止新的写入；其他资源和本地任务可继续。
+
+创建 pending 版本引用时，对短暂的模块仓库锁争用使用有界等待。任务取消或工作进程退出会结束等待。
 
 只有可证明未授权、没有许可/消费记录、没有残片或孤立 pending、进程清理确认且回查无记录时，才可判 not_sent。授权或消费之后即使假服务暂时查不到，也仍为 unknown。核验结清、任务终态和清理已确认后，退役先追加 reference.release.prepared，落盘不可变证明，再提交仓库引用 inactive，最后记录 reference.released；status 的 effectReferences 显示已确认退役。任一中断可通过原 task reconcile 补齐，不会重发。未知写入、核验失败或清理未知保留 pending 引用；原 task 引用不自动释放。不要手工删除 pending 或修改旧计划摘要。
 

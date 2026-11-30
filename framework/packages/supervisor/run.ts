@@ -164,7 +164,8 @@ export async function runTask(directory: string, serviceFactory: { create(option
           return;
         }
         if (!coordinator || p.serviceHandle !== 'synthetic-write' || cancelRequested) fail('identityDenied', '未授予此发送权限或调用已取消', 'service');
-        const receipt = await coordinator.execute(attemptId, p.effectId as string, p.input!);
+        const signal = AbortSignal.any([startup.signal, invocationLifetime.signal]);
+        const receipt = await coordinator.execute(attemptId, p.effectId as string, p.input!, signal);
         const { effectKey: _localKey, ...wire } = receipt;
         const ok = receipt.outcome === 'accepted' && receipt.verification === 'passed';
         await channel!.send('service.response', { requestId: p.requestId!, status: ok ? 'ok' : 'error', receipt: wire,

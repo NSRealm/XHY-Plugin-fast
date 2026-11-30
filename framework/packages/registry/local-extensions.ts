@@ -139,7 +139,7 @@ export function readReviewedLocalExtension(directory: string, authority: { trust
   if (digest(record) !== expectedDigest || ('frozenReview' in authority && digest(authority.frozenReview) !== expectedDigest)) {
     fail('versionMismatch', '评审快照与批准记录或原任务计划不一致。');
   }
-  return { review, endpoints };
+  return { review, endpoints, module };
 }
 
 export function verifyLocalExtension(directory: string, trustFile: string) {

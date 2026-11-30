@@ -5,12 +5,53 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
-import { root, temporary } from './helpers.mjs';
+import { profile, root, sample, temporary } from './helpers.mjs';
 import { Journal, readJournal, projectJournal } from '../dist/packages/persistence/journal.js';
 import { acquireLease } from '../dist/packages/persistence/lease.js';
 import { commitArtifact, verifyArtifacts } from '../dist/packages/persistence/artifacts.js';
+import { EffectCoordinator } from '../dist/packages/persistence/effects.js';
+import { ModuleStore } from '../dist/packages/registry/store.js';
+import { withStoreLock } from '../dist/packages/registry/storage.js';
+import { initializeSimulation } from '../dist/packages/testkit/fake-write.js';
+import '../dist/packages/testkit/fake-transport.js';
 const binding = () => ({ taskId: randomUUID(), planDigest: 'a'.repeat(64) });
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+test('F3 pending pin waits for the store before issuing a single synthetic write', async t => {
+  for (const scenario of ['lock releases', 'cancel during contention']) await t.test(scenario, async subtest => {
+    const directory = temporary(subtest), pin = binding();
+    const store = new ModuleStore(path.join(directory, 'store')); store.initialize(); store.install(sample);
+    const reference = store.pinProfile(profile(), pin.taskId, 'task');
+    const service = initializeSimulation(path.join(directory, 'service'));
+    const simulation = { kind: 'fake-write', directory: service.directory, serviceId: service.serviceId,
+      scope: 'contention', behavior: 'drop-response', delayMs: 0 };
+    const journal = new Journal(directory, pin);
+    try {
+      const attemptId = randomUUID(), { pid, ticks } = journal.lease.owner;
+      journal.append('attempt.started', { attemptId, supervisorPid: pid, supervisorTicks: ticks });
+      const coordinator = new EffectCoordinator(journal, store, simulation, 'b'.repeat(64), reference.referenceDigest);
+      const abort = new AbortController();
+      const pending = withStoreLock(store.root, () => {
+        const result = coordinator.execute(attemptId, 'write-1', { test: true }, abort.signal);
+        if (scenario === 'cancel during contention') abort.abort();
+        return result;
+      });
+      const calls = () => fs.readdirSync(path.join(service.directory, 'calls')).length;
+      if (scenario === 'cancel during contention') {
+        await assert.rejects(pending, { name: 'AbortError' });
+        assert.deepEqual(journal.events.map(event => event.type), ['attempt.started']);
+        assert.equal(calls(), 0);
+      } else {
+        const receipt = await pending;
+        assert.equal(receipt.outcome, 'unknown');
+        assert.equal(journal.events.filter(event => event.type === 'effect.authorized').length, 1);
+        assert.equal(store.pendingReferenceStatus('effect-' + receipt.effectKey).active, true);
+        await assert.rejects(() => coordinator.execute(attemptId, 'write-1', { test: true }), { code: 'effectUnknown' });
+        assert.equal(calls(), 1);
+      }
+    } finally { journal.close(); }
+  });
+});
 
 test('F3 journal is authoritative, chained, task-bound and ignores disposable snapshots', t => {
   const directory = temporary(t), pin = binding(), journal = new Journal(directory, pin);

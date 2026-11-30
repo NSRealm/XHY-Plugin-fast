@@ -123,7 +123,7 @@ export function createApiHandler({ taskStore, sseHub, repoRoot = REPO_ROOT, batc
         return;
       }
       if (method === 'GET' && route === '/overview') {
-        const domains = listDomains(repoRoot);
+        const domains = await (taskStore.listDomains?.() ?? listDomains(repoRoot));
         const sessions = listLocalSessionsRedacted(repoRoot);
         const tasks = await taskStore.listTasks({ limit: 20, refreshLive: false });
         return sendJson(res, 200, {
@@ -140,7 +140,7 @@ export function createApiHandler({ taskStore, sseHub, repoRoot = REPO_ROOT, batc
         return sendJson(res, 200, { ok: true, ...listLocalSessionsRedacted(repoRoot) });
       }
       if (method === 'GET' && route === '/domains') {
-        return sendJson(res, 200, { ok: true, ...listDomains(repoRoot) });
+        return sendJson(res, 200, { ok: true, ...await (taskStore.listDomains?.() ?? listDomains(repoRoot)) });
       }
       if (method === 'GET' && route === '/api-search') {
         return sendJson(res, 200, { ok: true, ...searchConsoleApiCatalog(Object.fromEntries(url.searchParams), repoRoot) });
@@ -165,16 +165,19 @@ export function createApiHandler({ taskStore, sseHub, repoRoot = REPO_ROOT, batc
       }
       const mOps = /^\/domains\/([^/]+)\/ops$/.exec(route);
       if (method === 'GET' && mOps) {
-        const data = listDomainOperations(decodeModuleRouteId(mOps[1]), {
+        const domain = decodeModuleRouteId(mOps[1]);
+        const filters = {
           effect: url.searchParams.get('effect') || undefined,
           group: url.searchParams.get('group') || undefined,
           search: url.searchParams.get('q') || undefined,
-        }, repoRoot);
+        };
+        const data = await (taskStore.listDomainOperations?.(domain, filters) ?? listDomainOperations(domain, filters, repoRoot));
         return sendJson(res, 200, { ok: true, ...data });
       }
       const mSchema = /^\/domains\/([^/]+)\/ops\/([^/]+)\/schema$/.exec(route);
       if (method === 'GET' && mSchema) {
-        const data = getOperationSchema(decodeModuleRouteId(mSchema[1]), decodeModuleRouteId(mSchema[2]), repoRoot);
+        const domain = decodeModuleRouteId(mSchema[1]), operation = decodeModuleRouteId(mSchema[2]);
+        const data = await (taskStore.getOperationSchema?.(domain, operation) ?? getOperationSchema(domain, operation, repoRoot));
         return sendJson(res, 200, { ok: true, ...data });
       }
       if (method === 'GET' && route === '/tasks') {

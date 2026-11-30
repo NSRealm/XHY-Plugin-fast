@@ -17,6 +17,7 @@ const SYSTEM_PROMPT_NOTE = [
   '先用 `xhy_sessions` 核对本机会话与目标协会（shId/branchId/adminId）；',
   '缺少操作时先用 `xhy_api_search` 查离线接口证据。对已有只读操作做批量查询，使用 `xhy_task_batch_read` 与 `xhy_batch_status`；',
   '接口搜索结果提供 `verifiedReadPilot` 时，可以使用 `xhy_verified_read`。调用前查 `verified-read.query` 的 Schema 并核对目标协会；',
+  '宿主配置的 local.* 扩展通过相同发现和提交入口运行，只允许已评审、预安装的无身份、无平台服务本地单任务；评审路径和模块配置由宿主持有；',
   '写操作默认受保护，仅在用户明确授权并核对目标后才传 `submit: true`；',
   '`invoice.orders.mark-invoiced` 默认逐单预检。实际提交需同时传 `submit: true` 和 `args.dryRun: false`，并核对输出中的 `businessVerified`；',
   '发票预检返回 `approvalRequired` 时，提交会在当前对话请求一次性授权。请让用户核对并回应授权卡片；',
@@ -32,6 +33,7 @@ export function apply(ctx, config = {}) {
   const taskStore = new XhyTaskStore({
     dataDir,
     repoRoot,
+    localExtensions: config?.localExtensions,
     onChange: ev => sseHub.broadcast(ev),
   });
   const batchStore = new XhyBatchStore({ taskStore, repoRoot, onChange: ev => sseHub.broadcast(ev) });

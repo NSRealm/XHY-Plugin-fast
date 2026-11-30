@@ -69,7 +69,7 @@ Pop-Location
 
 ## 二、模型可用的 10 个工具
 
-先选域和操作，再按需展开 Schema。工具覆盖 12 域的 205 项操作。
+先选域和操作，再按需展开 Schema。工具内置覆盖 12 域的 205 项操作，宿主配置的本地扩展另行列出。
 
 | 工具名 | 并发安全 | 作用 |
 | --- | :---: | --- |
@@ -100,9 +100,34 @@ Pop-Location
 
 已安装域运行前只核对对应 ID 和精确版本。模块仓库按所选系统解释器区分，升级解释器后新任务会安装到对应仓库。已有任务沿用其原仓库与解释器绑定。任务受理未知或已有写入回执时，用原任务 ID 和运行目录查询或核验。框架也支持 `task submission-status --store <仓库> --submission-id <原键> --run-dir <原目录>`。
 
-操作浏览地址支持模块和操作 ID 中的点号。DSH 业务运行使用已登记的标准域。`local.*` 开发包的快照评审和无平台服务的单任务验收由框架 CLI 提供。见 [本地扩展离线评审](../framework/README.md#本地扩展离线评审)。
+操作浏览地址支持模块和操作 ID 中的点号。标准域之外，宿主可显式配置已评审的 `local.*` 本地单任务；配置方法见下节。
 
 升级或回退时保留已验收的安装目录和任务数据。让新任务使用所选发布版，已有任务的恢复由原框架摘要对应的安装目录处理。框架的 `--runtime` 仍指定模块工作进程解释器。
+
+### 可信本地扩展单任务
+
+默认 `localExtensions: []`，不扫描或加载开发目录。宿主先按 [框架离线评审流程](../framework/README.md#本地扩展离线评审) 冻结 `local.*` 包，并在指定仓库精确安装和启用同一包。批准来源固定为该仓库根目录的 `trusted-extensions.json`；适配器不生成批准、不安装扩展，也不恢复已停用的扩展。
+
+在 DSH 插件的宿主 `config` 中指定以下对象，路径须为本机绝对路径。示例假定宿主已准备好 `local.echo` 的评审与安装。
+
+```json
+{
+  "localExtensions": [{
+    "id": "local.echo",
+    "reviewDir": "D:/Review/echo-snapshot",
+    "storeDir": "D:/Host/xhy-store",
+    "config": { "prefix": "已核验 " }
+  }]
+}
+```
+
+同一 ID 只能配置一次，最多 32 项。ID、精确版本、模块及端点摘要须与评审快照和当前批准一致。模块全部操作须为 `isolated`、`effect=none|local`、`identityType=none`、空 `resourceScopes`、`retryPolicy=never`，且模块无 `requires`。端点副本只保留为评审资料，不授予平台服务。JobHost 负责进程和资源隔离；可信扩展仍拥有同一 Windows 用户的文件与网络权限。
+
+通过现有 `xhy_domains` → `xhy_ops` → `xhy_op_schema` 发现，随后用 `xhy_task_submit` 提交符合操作 Schema 的 `input`。发现不执行扩展入口；`reviewed` 表示当前评审通过，提交前还会查询精确安装、启用状态与系统解释器。模块 `config`、评审路径和仓库来自宿主配置，任务工具及 HTTP 请求不能指定或覆盖。身份、上传授权及 `xhy_task_batch_read` 均不适用于本地扩展。
+
+工具与 HTTP 共用同一任务存储和 `--extension-review` 提交路径。任务准备冻结私有副本，启动前再次核对当前批准。撤销批准、修改快照或停用安装会阻止新任务；旧任务使用原任务 ID 查询、取消或 `reconcile`，恢复不依赖当前扩展配置或外部评审目录，并核对任务私有副本。解释器变化不会替换原安装，需由宿主重新准备和批准。独立预览服务器的 `createStandaloneServer({ localExtensions })` 使用同一配置结构。
+
+离线验收：`node --test tests/dsh-local-extensions.test.cjs`，覆盖真实 Cordis 宿主、工具、HTTP、Node/Python JobHost 执行、长 ID、批准撤回、端点篡改、预安装/解释器错配以及原任务只读恢复。该验收不代表已在生产 Harness 桌面安装或完成外部独立安全评审。
 
 ---
 

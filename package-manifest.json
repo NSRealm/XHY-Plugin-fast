@@ -5,8 +5,8 @@
   "files": [
     {
       "path": ".gitattributes",
-      "bytes": 475,
-      "sha256": "3a12ad86f11a308d24c11d74c20245c4468e6ca210d77d7b72d589b7643abfa3"
+      "bytes": 614,
+      "sha256": "f898847cf7528e34dd9f57f62d517cfcbf9970cc0ea1c4624e501f97b2d346b6"
     },
     {
       "path": ".gitignore",
@@ -35,8 +35,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 6038,
-      "sha256": "da8b44854b0c302c6568db42aa41d0d6730c1374cd5fb115f440676d908e8954"
+      "bytes": 6790,
+      "sha256": "6cee00a7addc954b2922b1b0df6e33d6a0c7582fcc6076aceee4c94e9cb238ea"
     },
     {
       "path": "SKILL.md",
@@ -475,8 +475,8 @@
     },
     {
       "path": "contracts/dependency-inventory.json",
-      "bytes": 387094,
-      "sha256": "eb7a756ba9f0307612247687bb94369e8eb538d8349070e52eb4ff42f8305adf"
+      "bytes": 387778,
+      "sha256": "99cc396466974bf4f0c293b8cd6c567b4023ad303e05c9c61674c1e20d765646"
     },
     {
       "path": "contracts/endpoints/admin.activity.agendas.list.v1.json",
@@ -3660,8 +3660,8 @@
     },
     {
       "path": "docs/活动报名备注-实测.md",
-      "bytes": 1953,
-      "sha256": "074e4052e6484ccf09bcc48cc7be4435c3351603584abe9f91e28b58b2211473"
+      "bytes": 3154,
+      "sha256": "f8bc74f0ffe5c8b528a38a95b1dadfaf3f840f35b731c4637dccad8a0c1dfb35"
     },
     {
       "path": "docs/活动报名审核查询-实测.md",
@@ -4000,13 +4000,13 @@
     },
     {
       "path": "framework/README.md",
-      "bytes": 45119,
-      "sha256": "f875fb4eafd4ad85daccc723186f84ec96a32528518dbdeb161c310f52373a5f"
+      "bytes": 47113,
+      "sha256": "e32cf3bf6e9ad275cad256f2286df9db32c56bc73e987436b7738f6024688c52"
     },
     {
       "path": "framework/apps/cli/main.ts",
-      "bytes": 14746,
-      "sha256": "1b1854ba0b94c46d3a5f06c68ffe33818bff3750dd3281a6b9395920e7ff9603"
+      "bytes": 15710,
+      "sha256": "bdc790f667085a89fe76b4ca8b0df07f0e045ed06f4ce3ce5ae5e481de7ca079"
     },
     {
       "path": "framework/apps/simulation/main.ts",
@@ -4410,8 +4410,8 @@
     },
     {
       "path": "framework/packages/persistence/effects.ts",
-      "bytes": 16328,
-      "sha256": "1c03ae98b153fc884b4b550d2e49fa67c8b88ad2ba618ff2678e0236e0df9d48"
+      "bytes": 16502,
+      "sha256": "910cfe9fe5c8203baf34f683f203c71ba65d44959b0c6fabf1299de8f41458bc"
     },
     {
       "path": "framework/packages/persistence/journal.ts",
@@ -4454,6 +4454,11 @@
       "sha256": "0f500b1a930aee0090fc0c241a54ec5184d1795d28648bac043096c3f1692cae"
     },
     {
+      "path": "framework/packages/registry/extension-promotion.ts",
+      "bytes": 7616,
+      "sha256": "3d4c7da309dc9e3e9c9ed214c26d54429cd2c87beda14524e0ec124e96d2e9b4"
+    },
+    {
       "path": "framework/packages/registry/files.ts",
       "bytes": 3103,
       "sha256": "59a820a842555e4989bc549c360e946959bbaf9c4a8232943d772cbcb3c8dfe0"
@@ -4465,8 +4470,8 @@
     },
     {
       "path": "framework/packages/registry/local-extensions.ts",
-      "bytes": 8057,
-      "sha256": "4348920f4fe3f71a5a15e3efce6e4cf57d140741af2a6c3eba1284cd94eb24a9"
+      "bytes": 8065,
+      "sha256": "30752a7938270a918966096f999e94943eaa3638939dca19962e431133eb1701"
     },
     {
       "path": "framework/packages/registry/provider.ts",
@@ -4590,8 +4595,8 @@
     },
     {
       "path": "framework/packages/supervisor/run.ts",
-      "bytes": 17096,
-      "sha256": "070e990318538b34f439cb88d3c88cc4137b1f1c85a6817fe8e5cd5dba7e80ba"
+      "bytes": 17189,
+      "sha256": "f3e78c85d08b8a090103fb687f5f8a05ca12693aa048d5a31b5cd582697a6376"
     },
     {
       "path": "framework/packages/supervisor/tasks.ts",
@@ -4789,6 +4794,11 @@
       "sha256": "a1cc07a97e3ecdb05649225c10a174d8b45af0fe0d9676b740417d17403a4661"
     },
     {
+      "path": "framework/tests/extension-promotion.test.mjs",
+      "bytes": 8518,
+      "sha256": "fdd1c85417dbe0a29a6810caa5e8f8139bb5184b962e1a3d378022cf67904d12"
+    },
+    {
       "path": "framework/tests/extensions.test.mjs",
       "bytes": 18546,
       "sha256": "06d551c4517a4a8567e47dd064db0486acba0dd9d8f14916802098e6bc115579"
@@ -4820,8 +4830,8 @@
     },
     {
       "path": "framework/tests/persistence.test.mjs",
-      "bytes": 7620,
-      "sha256": "c6bc2035b06031a8315d9fbc8bd654858631d530f8d619379e298ba88354f47c"
+      "bytes": 10166,
+      "sha256": "ad1c9e16ea524ea71670e366b0b48794a4926124db63e3aa2c67df0a5c59550c"
     },
     {
       "path": "framework/tests/production-services.test.mjs",
@@ -4915,8 +4925,8 @@
     },
     {
       "path": "framework/tests/write-workflow.test.mjs",
-      "bytes": 17650,
-      "sha256": "98df4194207b8cfd7c9d890e15edd435ff30dfac7ae48b7b96ec990f1ecf609b"
+      "bytes": 17884,
+      "sha256": "f2b9a383e7eea2fca5448aa78525d90a019919af0e25e206d661bf1f42a9bd61"
     },
     {
       "path": "framework/tsconfig.json",
@@ -5265,8 +5275,8 @@
     },
     {
       "path": "package.json",
-      "bytes": 4238,
-      "sha256": "f885469afc3e01afc6b80866a08d0f0846dc36db40e966e84692f70131830f11"
+      "bytes": 4274,
+      "sha256": "4e53ffd5e9f29a5520936febc0261725660adff3cb60d2f403c9009d60b2bfac"
     },
     {
       "path": "packages/core/cli-result.cjs",
@@ -5740,8 +5750,8 @@
     },
     {
       "path": "packaging/skill-files.json",
-      "bytes": 110954,
-      "sha256": "71d5555a03f159e64df8f4a99275ca726fae05d464d0a10078dea5cc3e36374b"
+      "bytes": 111064,
+      "sha256": "fbc54e8096e3c1e22a1c01f9a99f9cb756fe0846c673917d4240afb39cf00fc1"
     },
     {
       "path": "patchright-login.test.cjs",
@@ -9305,8 +9315,8 @@
     },
     {
       "path": "scripts/run-tests.cjs",
-      "bytes": 5040,
-      "sha256": "935a5f4723ab2d9c39222478a1bbc0e31e7bddad560c8c10a3d3f44fab55ecfb"
+      "bytes": 5305,
+      "sha256": "f607db43c2cb5d1fbccbaf2b4c657a4456294141a374e5995b314651be42672d"
     },
     {
       "path": "scripts/site-entry.cjs",
@@ -9700,8 +9710,8 @@
     },
     {
       "path": "test-fixtures/site/motion-example.html",
-      "bytes": 1247,
-      "sha256": "0a88ab302f5cd0176863a99c67721786132c3b35d0732da2c55cd1923df723c6"
+      "bytes": 1234,
+      "sha256": "c28da3d0196285783ef70cecd4700f063a23e6b6af53d7f619e94731ddd2140a"
     },
     {
       "path": "test-fixtures/site/public-settings.json",
@@ -9710,13 +9720,13 @@
     },
     {
       "path": "test-fixtures/ssl-test-only.key",
-      "bytes": 1732,
-      "sha256": "60f7b77208cf2cfb203b8566fa31f949b5b83d99e85af5903d1128cac538b521"
+      "bytes": 1704,
+      "sha256": "fd3b2765455523609813df0ec877fd82c4603a6b252616ce03409421049904fc"
     },
     {
       "path": "test-fixtures/ssl-test-only.pem",
-      "bytes": 1212,
-      "sha256": "a108bee0e8818fd56ddb3c668473cce9812fd06b9f940bd391572e397dea0373"
+      "bytes": 1192,
+      "sha256": "db5b1ff6c1122bf6d7ebd319dac14b9a20aedaee42c09aa357017462c071dead"
     },
     {
       "path": "tests/activity-batch-checkin.test.cjs",
@@ -10350,8 +10360,8 @@
     },
     {
       "path": "功能清单.md",
-      "bytes": 10983,
-      "sha256": "495566b757e5e5a0de78027c8eb5509eacbf5eab00fd6f8c59874e4440116079"
+      "bytes": 11571,
+      "sha256": "40c9fd21311402aa44a86d27be5a5c1ee7b29820eb1333cd925a401105184e2f"
     },
     {
       "path": "参会者列表-接口说明.md",

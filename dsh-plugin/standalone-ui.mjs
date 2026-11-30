@@ -74,6 +74,7 @@ export function createStandaloneServer(options = {}) {
   const taskStore = new XhyTaskStore({
     repoRoot,
     dataDir: options.dataDir,
+    localExtensions: options.localExtensions,
     onChange: ev => sseHub.broadcast(ev),
   });
   const batchStore = new XhyBatchStore({ taskStore, repoRoot, onChange: ev => sseHub.broadcast(ev) });

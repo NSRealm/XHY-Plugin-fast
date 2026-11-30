@@ -76,7 +76,12 @@ test('F4 lost write response blocks postprocessing until read-only resume and pr
   const frozen = readWorkflow(flow.directory).plan.nodes[0].simulation;
   fs.writeFileSync(flow.options.simulation, JSON.stringify(f.bindings({ write: { scope: 'edited', behavior: 'reject' } })));
   await launchWorkflow(flow.directory, 'start'); const before = await done(flow), child = nodeDir(flow, 'write'), childId = loadPlan(child).taskId;
-  assert.equal(before.status, 'needsReview'); assert.equal(before.output, null); assert.equal(before.result.status, 'needsReview');
+  assert.equal(before.status, 'needsReview', before.status === 'needsReview' ? undefined : JSON.stringify({
+    workflow: before,
+    childEvents: readJournal(child, loadPlan(child)).events.filter(event => !event.type.includes('progress')),
+    writes: f.calls().length,
+  }));
+  assert.equal(before.output, null); assert.equal(before.result.status, 'needsReview');
   assert.equal(before.nodes[0].effects[0].outcome, 'unknown'); assert.equal(before.nodes[0].unresolvedEffects, 1);
   assert.equal(before.nodes[3].status, 'completed'); assert.equal(fs.existsSync(nodeDir(flow, 'post')), false); assert.equal(fs.existsSync(nodeDir(flow, 'notice')), false);
   assert.deepEqual(loadPlan(child).simulation, frozen); assert.equal(f.calls().length, 1);

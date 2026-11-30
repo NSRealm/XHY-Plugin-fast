@@ -132,6 +132,10 @@ export function listDomains(repoRoot = REPO_ROOT) {
 export function listDomainOperations(domain, { effect, group, search } = {}, repoRoot = REPO_ROOT) {
   const modDir = resolveModuleDir(domain, repoRoot);
   const m = readJsonSafe(path.join(modDir, 'module.json'));
+  return describeDomainOperations(domain, m, { effect, group, search });
+}
+
+export function describeDomainOperations(domain, m, { effect, group, search } = {}) {
   const defaultLimits = m.limits ?? {};
   let ops = (m.operations ?? []).map(op => ({
     id: op.id,
@@ -175,6 +179,10 @@ export function listDomainOperations(domain, { effect, group, search } = {}, rep
 export function getOperationSchema(domain, operationId, repoRoot = REPO_ROOT) {
   const modDir = resolveModuleDir(domain, repoRoot);
   const m = readJsonSafe(path.join(modDir, 'module.json'));
+  return describeOperationSchema(domain, operationId, modDir, m);
+}
+
+export function describeOperationSchema(domain, operationId, modDir, m) {
   const op = (m.operations ?? []).find(o => o.id === operationId);
   if (!op) {
     throw Object.assign(new Error(`域 ${domain} 不存在操作：${operationId}`), { code: 'XHY_UNKNOWN_OPERATION' });

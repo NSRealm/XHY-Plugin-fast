@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { digest, type Json } from '../protocol/json.js';
 import { fail, publicError } from '../protocol/errors.js';
 import { readJson } from '../registry/files.js';
-import { durableWrite, regularPath } from '../registry/storage.js';
+import { durableWrite, regularPath, waitForStore } from '../registry/storage.js';
 import { ModuleStore } from '../registry/store.js';
 import { acquireLease } from './lease.js';
 import { Journal, projectJournal, type JournalEvent } from './journal.js';
@@ -73,7 +73,7 @@ export class EffectCoordinator {
   #writeMarker(directory: string, name: string, body: Record<string, Json>) {
     durableWrite(path.join(directory, name + '.json'), { ...body, recordDigest: digest(body) });
   }
-  async execute(attemptId: string, effectId: string, input: Json): Promise<Receipt> {
+  async execute(attemptId: string, effectId: string, input: Json, signal?: AbortSignal): Promise<Receipt> {
     this.journal.lease.assert();
     const attempt = this.journal.events.find(e => e.type === 'attempt.started');
     if (attempt?.payload.attemptId !== attemptId) fail('versionMismatch', '发送调用不属于原 attempt');
@@ -87,7 +87,8 @@ export class EffectCoordinator {
     const directory = this.#scope(); const lease = acquireLease(path.join(directory, '.writer'));
     try {
       if (fs.existsSync(path.join(directory, 'pending.json'))) fail('effectUnknown', '同一资源有未决写入；未发送新的请求');
-      this.store.retainPending(intent.taskId, 'effect-' + intent.effectKey);
+      // A concurrent task may hold the catalog lock before this attempt has created a send permit.
+      await waitForStore(() => this.store.retainPending(intent.taskId, 'effect-' + intent.effectKey), { signal });
       this.#writeMarker(directory, 'pending', intent as unknown as Record<string, Json>);
       await this.#phase('after-pending');
       this.journal.append('effect.prepared', { intent: intent as unknown as Json });

@@ -13,10 +13,13 @@ import {
   getFrameworkDigest,
   getModulePackageDigest,
   getOperationSchema,
+  listDomains,
+  listDomainOperations,
   resolveFrameworkInfo,
   resolveModuleDir,
   runFrameworkCliAsync,
 } from './runtime.mjs';
+import { XhyLocalExtensions } from './local-extensions.mjs';
 
 const MAX_RECORDS = 200;
 const terminalStatuses = new Set(['completed', 'failed', 'cancelled', 'needsReview']);
@@ -82,7 +85,7 @@ function readJsonIfExists(file, fallback) {
 }
 
 export class XhyTaskStore {
-  constructor({ dataDir = resolveDefaultDataDir(), repoRoot = REPO_ROOT, onChange = null, runFramework = runFrameworkCliAsync } = {}) {
+  constructor({ dataDir = resolveDefaultDataDir(), repoRoot = REPO_ROOT, onChange = null, runFramework = runFrameworkCliAsync, localExtensions = [] } = {}) {
     this.dataDir = path.resolve(dataDir);
     this.repoRoot = path.resolve(repoRoot);
     this.storeDir = path.join(this.dataDir, 'framework-store');
@@ -91,6 +94,24 @@ export class XhyTaskStore {
     this.taskIndexDir = path.join(this.dataDir, 'task-index');
     this.onChange = typeof onChange === 'function' ? onChange : null;
     this.runFramework = runFramework;
+    this.localExtensions = new XhyLocalExtensions(this.repoRoot, localExtensions);
+  }
+
+  async listDomains() {
+    const bundled = listDomains(this.repoRoot), local = await this.localExtensions.list();
+    return { domains: [...bundled.domains, ...local].sort((a, b) => a.id.localeCompare(b.id)), totals: {
+      domains: bundled.totals.domains + local.length,
+      operations: bundled.totals.operations + local.reduce((n, m) => n + m.operations, 0),
+      reads: bundled.totals.reads + local.reduce((n, m) => n + m.reads, 0), writes: bundled.totals.writes,
+    } };
+  }
+
+  async listDomainOperations(domain, filters) {
+    return domain.startsWith('local.') ? this.localExtensions.operations(domain, filters) : listDomainOperations(domain, filters, this.repoRoot);
+  }
+
+  async getOperationSchema(domain, operation) {
+    return domain.startsWith('local.') ? this.localExtensions.schema(domain, operation) : getOperationSchema(domain, operation, this.repoRoot);
   }
 
   #legacyIndex() {
@@ -129,7 +150,8 @@ export class XhyTaskStore {
   }
 
   async selectDomainRuntime(domain) {
-    const modDir = resolveModuleDir(domain, this.repoRoot);
+    const extension = domain.startsWith('local.') ? await this.localExtensions.resolve(domain) : null;
+    const modDir = extension?.module.root ?? resolveModuleDir(domain, this.repoRoot);
     const manifest = JSON.parse(fs.readFileSync(path.join(modDir, 'module.json'), 'utf8'));
     const { runtime } = manifest;
     const readiness = resolveFrameworkInfo(this.repoRoot);
@@ -140,18 +162,36 @@ export class XhyTaskStore {
     const python = runtime.kind === 'python' ? await findSystemPython(runtime, this.repoRoot) : null;
     const runtimeKey = sha256(JSON.stringify([frameworkNode, python])).slice(0, 32);
     // Each system interpreter selects its own installations. Existing tasks retain their original store.
-    const storeDir = path.join(this.dataDir, 'framework-stores', runtimeKey);
-    return { modDir, manifest, frameworkNode, python, storeDir };
+    const storeDir = extension?.storeDir ?? path.join(this.dataDir, 'framework-stores', runtimeKey);
+    return { modDir, manifest, frameworkNode, python, storeDir, extension };
   }
 
   async ensureDomainInstalled(domain, { signal } = {}) {
     signal?.throwIfAborted();
-    const { modDir, manifest, frameworkNode, python, storeDir } = await this.selectDomainRuntime(domain);
+    const { modDir, manifest, frameworkNode, python, storeDir, extension } = await this.selectDomainRuntime(domain);
     const { id, version } = manifest;
-    const key = JSON.stringify([storeDir, modDir, id, version]);
+    const key = JSON.stringify([storeDir, modDir, id, version, extension?.review.reviewDigest]);
     const call = args => this.runFramework(args, { repoRoot: this.repoRoot, frameworkNode });
     return waitForPending(domainPreparations, key, async () => {
       const packageDigest = await getModulePackageDigest(modDir, this.repoRoot);
+      if (extension) {
+        if (packageDigest !== extension.review.trust.packageDigest) throw moduleError('versionMismatch', '扩展包已偏离宿主评审。');
+        const listed = await call(['module', 'list', '--store', storeDir, '--id', id, '--version', version]);
+        if (!Array.isArray(listed) || listed.length !== 1 || listed[0]?.status !== 'available' ||
+            listed[0].state !== 'installed' || listed[0].enabled !== true) {
+          throw moduleError('identityDenied', 'DSH 扩展必须由宿主预先精确安装并启用。');
+        }
+        checkModuleReceipt(listed[0], id, version, packageDigest);
+        const runtime = python ?? frameworkNode;
+        if (listed[0].runtime?.sha256 !== runtime.sha256 || typeof listed[0].runtime?.executable !== 'string' ||
+            path.relative(listed[0].runtime.executable, runtime.executable)) {
+          throw moduleError('versionMismatch', '扩展安装记录与系统解释器不一致。');
+        }
+        const latest = await this.localExtensions.resolve(domain);
+        if (latest.review.reviewDigest !== extension.review.reviewDigest) throw moduleError('versionMismatch', '扩展批准记录已变化。');
+        return { moduleId: id, version, packageDigest, recordDigest: listed[0].recordDigest, storeDir, frameworkNode,
+          extensionReview: extension.reviewDir, reviewDigest: extension.review.reviewDigest };
+      }
       if (!fs.existsSync(path.join(storeDir, 'catalog.json'))) {
         await waitForPending(storeInitializations, storeDir, () => call(['store', 'init', '--store', storeDir, '--if-missing', 'true']));
       }
@@ -190,6 +230,15 @@ export class XhyTaskStore {
   }
 
   async buildProfile(domain, { moduleId, version, packageDigest, readonly = false, allowedUploadDirs } = {}) {
+    if (domain.startsWith('local.')) {
+      const { module, config } = await this.localExtensions.resolve(domain);
+      if (module.manifest.id !== moduleId || module.manifest.version !== version || module.digest !== packageDigest || allowedUploadDirs !== undefined) {
+        throw moduleError('versionMismatch', '扩展 Profile 与已评审的精确安装不一致。');
+      }
+      return { schemaVersion: 1, id: `dsh-${domain}`, modules: [
+        { id: moduleId, version, digest: packageDigest, allowEffects: ['none', 'local'], config },
+      ], bindings: {} };
+    }
     const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
     const credRoot = path.join(localAppData, 'XiehuiyiAdminTools');
     const sessionDir = path.join(credRoot, 'chamber-sessions');
@@ -366,7 +415,11 @@ export class XhyTaskStore {
     signal,
     preparedInstallation,
   }, { requestInvoiceApproval } = {}) {
-    const schemaInfo = getOperationSchema(domain, operation, this.repoRoot);
+    const schemaInfo = await this.getOperationSchema(domain, operation);
+    const isLocalExtension = domain.startsWith('local.');
+    if (isLocalExtension && (identity !== undefined || allowedUploadDirs !== undefined)) {
+      throw moduleError('identityDenied', '本地扩展单任务不接受身份或上传授权。');
+    }
     const isWrite = schemaInfo.operation.effect === 'externalWrite';
     const isInvoiceMark = domain === 'invoice' && operation === 'orders.mark-invoiced';
 
@@ -433,7 +486,8 @@ export class XhyTaskStore {
     if (typeof submissionId !== 'string' || !/^[a-zA-Z0-9._-]{1,128}$/.test(submissionId)) {
       throw moduleError('XHY_INVALID_SUBMISSION_ID', 'submissionId 必须为 1–128 位字母、数字、点、下划线或连字符');
     }
-    const installed = preparedInstallation ?? await this.ensureDomainInstalled(domain, { signal });
+    const installed = isLocalExtension ? await this.ensureDomainInstalled(domain, { signal })
+      : preparedInstallation ?? await this.ensureDomainInstalled(domain, { signal });
     if (preparedInstallation && (installed.moduleId !== schemaInfo.moduleId || installed.version !== schemaInfo.version)) {
       throw moduleError('versionMismatch', '批次准备后模块版本已变化。');
     }
@@ -471,6 +525,7 @@ export class XhyTaskStore {
       '--run-dir', runDir,
       '--submission-id', submissionId,
     ];
+    if (isLocalExtension) cliArgs.push('--extension-review', installed.extensionReview);
     if (resolvedIdentity) {
       const identityFile = path.join(metaDir, 'identity.json');
       atomicWriteJson(identityFile, resolvedIdentity);
