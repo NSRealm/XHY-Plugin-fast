@@ -17,7 +17,7 @@ async function setup(t, stub) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-batch-test-'));
   const taskStore = {
     dataDir, repoRoot: root,
-    async ensureDomainInstalled() { return { moduleId: 'invoice', version: '2.1.6' }; },
+    async ensureDomainInstalled() { return { moduleId: 'invoice', version: '2.1.7' }; },
     async getSubmissionTask() { return null; },
     ...stub,
   };

@@ -319,9 +319,19 @@ export class XhyTaskStore {
     if (task.output?.status !== 'approvalRequired') {
       return { stop: stop('预检未通过，请查看逐单结果。') };
     }
+    if (!requestInvoiceApproval) {
+      return { stop: stop('本批需要在 DeepSeek Harness 对话中授权，未提交写入任务。') };
+    }
 
-    const scope = { shId: input.target.shId, branchId: input.target.branchId ?? '0', adminId: input.identity.adminId };
+    const servicesDir = path.join(this.repoRoot, 'framework', 'dist', 'packages', 'services');
+    const { invoiceScope, invoiceApprovalContext, invoiceApprovalTarget, validateInvoiceTarget } =
+      await import(pathToFileURL(path.join(servicesDir, 'invoice-mark.js')).href);
+    const scope = invoiceScope(input, identity);
     const orders = task.output.orders.map(({ notifyId, outTradeNo, invoiceStatus }) => ({ notifyId, outTradeNo, invoiceStatus }));
+    if (!validateInvoiceTarget(input, orders) || !orders.some(order => order.invoiceStatus === -1) ||
+        orders.some(order => order.invoiceStatus !== -1 && order.invoiceStatus !== 0)) {
+      throw moduleError('XHY_INVALID_OUTPUT', '预检返回的订单范围或状态无效。');
+    }
     const reason = [
       `允许将协会 ${scope.shId}（分支 ${scope.branchId}，管理员 ${scope.adminId}）的以下 ${orders.length} 笔订单标为已开票（1）？`,
       ...orders.map(order => {
@@ -337,10 +347,10 @@ export class XhyTaskStore {
     if (decision !== 'allowed-once' || approvalSignal.aborted) {
       return { stop: stop('本批未取得对话授权，未提交写入任务。') };
     }
-    const { bindInvoiceApproval } = await import(pathToFileURL(path.join(
-      this.repoRoot, 'framework', 'dist', 'packages', 'services', 'invoice-mark.js',
-    )).href);
-    return { invoiceApproval: bindInvoiceApproval(submissionId, scope, orders) };
+    const { issueWriteApproval } = await import(pathToFileURL(path.join(servicesDir, 'write-approvals.js')).href);
+    signal?.throwIfAborted();
+    const binding = { ...invoiceApprovalContext(submissionId, scope, input), ...invoiceApprovalTarget(scope, orders) };
+    return { writeApproval: issueWriteApproval(path.join(this.dataDir, 'approvals'), binding) };
   }
 
   async submitTask({
@@ -432,13 +442,14 @@ export class XhyTaskStore {
 
     const runSlug = `task-${sha256(submissionId)}`;
     const runDir = path.join(this.runsDir, runSlug);
-    let invoiceApproval;
-    if (isInvoiceMark && requestInvoiceApproval) {
+    let writeApproval;
+    if (isInvoiceMark) {
+      input = structuredClone(input);
       const previous = explicitSubmission ? await this.#submissionStatus(runDir, submissionId, storeDir, signal) : null;
       if (!previous?.taskId) {
         const approval = await this.#approveInvoice({ input, identity: resolvedIdentity, installed, submissionId, requestInvoiceApproval, signal });
         if (approval.stop) return approval.stop;
-        invoiceApproval = approval.invoiceApproval;
+        writeApproval = approval.writeApproval;
       }
     }
     fs.mkdirSync(this.runsDir, { recursive: true });
@@ -472,7 +483,7 @@ export class XhyTaskStore {
     try {
       // Once dispatched, let the framework finish its bounded acquisition and durable receipt.
       // Task cancellation is addressed to the original task through xhy_task_status.
-      accepted = await this.runFramework(cliArgs, { repoRoot: this.repoRoot, frameworkNode, ...(invoiceApproval ? { invoiceApproval } : {}) });
+      accepted = await this.runFramework(cliArgs, { repoRoot: this.repoRoot, frameworkNode, ...(writeApproval ? { writeApproval } : {}) });
       if (accepted?.runDir !== runDir || accepted?.submissionId !== submissionId || typeof accepted.taskId !== 'string' ||
           !['accepted', 'unknown'].includes(accepted.acceptance)) {
         throw Object.assign(moduleError('XHY_INVALID_OUTPUT', '框架返回的任务受理回执不符合契约'), { transportUnknown: true });
@@ -605,7 +616,7 @@ export class XhyTaskStore {
       const observed = await this.getTaskStatus(taskIdOrRunDir, { signal });
       if (observed.status === 'acceptance-unknown') return observed;
     }
-    const res = await this.runFramework(['task', 'reconcile', '--run-dir', runDir], { repoRoot: this.repoRoot, signal });
+    const res = await this.runFramework(['task', 'reconcile', '--run-dir', runDir], { repoRoot: this.repoRoot, signal, timeoutMs: 240000 });
     const latest = await this.getTaskStatus(rec?.taskId ?? runDir, { signal }).catch(() => res);
     this.onChange?.({ type: 'task.reconciled', taskId: rec?.taskId ?? runDir, status: latest.status });
     return latest;

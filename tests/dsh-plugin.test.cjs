@@ -156,6 +156,21 @@ test('dsh-plugin host loads in real Cordis, registers ten tools, enforces write 
   assert.equal(opsHttp.ok, true);
   assert.equal(opsHttp.total, 23);
 
+  const domainsHttp = `http://127.0.0.1:${port}/api/xhy-admin/domains`;
+  const schemaHttp = await fetch(`${domainsHttp}/invoice/ops/orders%2elist/schema`);
+  assert.equal(schemaHttp.status, 200);
+  assert.equal((await schemaHttp.json()).operation.id, 'orders.list');
+  for (const suffix of ['/local.reviewed/ops', '/local%2ereviewed/ops/query%2eitem/schema']) {
+    const unknown = await fetch(domainsHttp + suffix);
+    assert.equal(unknown.status, 404);
+    assert.equal((await unknown.json()).code, 'XHY_UNKNOWN_DOMAIN');
+  }
+  for (const suffix of ['/local%2freviewed/ops', '/local%5creviewed/ops', '/local%ZZreviewed/ops', '/invoice/ops/orders%2finspect/schema']) {
+    const invalid = await fetch(domainsHttp + suffix);
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json()).code, 'XHY_INVALID_ROUTE_ID');
+  }
+
   const subPreviewHttp = await fetch(`http://127.0.0.1:${port}/api/xhy-admin/tasks/submit`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

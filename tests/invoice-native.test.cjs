@@ -49,7 +49,7 @@ test('invoice passes framework static inspection and the read-only profile exclu
   ], { encoding: 'utf8', windowsHide: true }));
   assert.equal(res.status, 'available');
   assert.equal(res.manifest.id, 'invoice');
-  assert.equal(res.manifest.version, '2.1.6');
+  assert.equal(res.manifest.version, '2.1.7');
   assert.deepEqual(res.manifest.requires.map(r => r.interface).sort(),
     ['xhy.admin.ledger/v1', 'xhy.admin.read/v1', 'xhy.admin.write/v1', 'xhy.identity/v1']);
   assert.equal(res.manifest.operations.length, 5);

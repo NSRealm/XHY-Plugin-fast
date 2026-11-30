@@ -274,7 +274,7 @@ window.__ModuleLoader__.load({
         const params = new URLSearchParams();
         if (opFilter !== 'all') params.set('effect', opFilter);
         if (opSearch.trim()) params.set('q', opSearch.trim());
-        void apiGet(`/domains/${selectedDomain}/ops?${params.toString()}`)
+        void apiGet(`/domains/${encodeURIComponent(selectedDomain)}/ops?${params.toString()}`)
           .then(setOpsData)
           .catch(() => setOpsData(null));
       }, [tab, selectedDomain, opFilter, opSearch]);
@@ -286,7 +286,7 @@ window.__ModuleLoader__.load({
         setSubmitResult(null);
         setSubmitErr('');
         try {
-          const detail = await apiGet(`/domains/${domain}/ops/${encodeURIComponent(opId)}/schema`);
+          const detail = await apiGet(`/domains/${encodeURIComponent(domain)}/ops/${encodeURIComponent(opId)}/schema`);
           setSubOpMeta(detail.operation);
           setSubReadonly(detail.operation.mode !== 'write');
           const sessions = overview?.sessions?.sessions || [];
@@ -519,7 +519,7 @@ window.__ModuleLoader__.load({
                       h('button', {
                         type: 'button',
                         style: styles.btn(),
-                        onClick: () => void apiGet(`/domains/${selectedDomain}/ops/${encodeURIComponent(op.id)}/schema`).then(setSchemaDetail),
+                        onClick: () => void apiGet(`/domains/${encodeURIComponent(selectedDomain)}/ops/${encodeURIComponent(op.id)}/schema`).then(setSchemaDetail),
                       }, 'Schema'),
                       h('button', {
                         type: 'button',

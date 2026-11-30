@@ -13,6 +13,16 @@ import { searchConsoleApiCatalog } from './api-index.mjs';
 import { XhyBatchStore } from './batch-store.mjs';
 
 const MAX_BODY_BYTES = 256 * 1024;
+const routeIdPattern = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/;
+
+function decodeModuleRouteId(segment) {
+  let id;
+  try { id = decodeURIComponent(segment); } catch { /* A malformed escape is an invalid ID. */ }
+  if (!id || id.length > 100 || !routeIdPattern.test(id)) {
+    throw Object.assign(new Error('域或操作标识无效。'), { status: 400, code: 'XHY_INVALID_ROUTE_ID' });
+  }
+  return id;
+}
 
 function sendJson(res, status, payload) {
   const body = JSON.stringify(payload);
@@ -153,18 +163,18 @@ export function createApiHandler({ taskStore, sseHub, repoRoot = REPO_ROOT, batc
           return sendJson(res, 200, { ok: true, batch: await batchStore.cancelBatch(batchRoute[1], options) });
         }
       }
-      const mOps = /^\/domains\/([a-z0-9-]+)\/ops$/.exec(route);
+      const mOps = /^\/domains\/([^/]+)\/ops$/.exec(route);
       if (method === 'GET' && mOps) {
-        const data = listDomainOperations(mOps[1], {
+        const data = listDomainOperations(decodeModuleRouteId(mOps[1]), {
           effect: url.searchParams.get('effect') || undefined,
           group: url.searchParams.get('group') || undefined,
           search: url.searchParams.get('q') || undefined,
         }, repoRoot);
         return sendJson(res, 200, { ok: true, ...data });
       }
-      const mSchema = /^\/domains\/([a-z0-9-]+)\/ops\/([^/]+)\/schema$/.exec(route);
+      const mSchema = /^\/domains\/([^/]+)\/ops\/([^/]+)\/schema$/.exec(route);
       if (method === 'GET' && mSchema) {
-        const data = getOperationSchema(mSchema[1], decodeURIComponent(mSchema[2]), repoRoot);
+        const data = getOperationSchema(decodeModuleRouteId(mSchema[1]), decodeModuleRouteId(mSchema[2]), repoRoot);
         return sendJson(res, 200, { ok: true, ...data });
       }
       if (method === 'GET' && route === '/tasks') {

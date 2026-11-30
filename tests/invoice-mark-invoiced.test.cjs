@@ -15,7 +15,15 @@ const row = (outTradeNo, id = orderId, overrides = {}) => ({
   id, outTradeNo, shId: '455', branchId: '0', payStatus: 1, invoiceStatus: 0, ...overrides,
 });
 const validOrder = row('READY');
-const accepted = { output: { errno: 0 }, receipt: { outcome: 'accepted' } };
+const version = require('../plugins/invoice/module/module.json').version;
+function accepted(params, rows) {
+  const invoiceVerification = params.invoiceSelection.map(({ notifyId, outTradeNo }) => {
+    const invoiceStatus = rows.find(row => row.id === notifyId).invoiceStatus;
+    return { notifyId, outTradeNo, invoiceStatus, verified: invoiceStatus === 1 };
+  });
+  return { output: { errno: 0, invoiceVerification }, receipt: { outcome: 'accepted',
+    verification: invoiceVerification.every(order => order.verified) ? 'passed' : 'failed' } };
+}
 
 function mockInvoice(rows, onWrite = () => assert.fail('write must not run'), principal = frozen) {
   const writes = [];
@@ -93,7 +101,7 @@ test('invoice ledger records the selection before sending and rejects overlappin
     assert.deepEqual([...context.ledger.values()].map(record => record.status), ['pending', 'pending', 'pending']);
     orders[0].invoiceStatus = 1;
     orders[1].invoiceStatus = 1;
-    return accepted;
+    return accepted(params, orders);
   });
   const result = await mark(request({ notifyIds: [orderId, '2'], dryRun: false, batchKey: 'fixture-batch' }), {}, context);
   assert.equal(result.status, 'verified');
@@ -115,13 +123,13 @@ test('invoice ledger records the selection before sending and rejects overlappin
 test('invoice distinguishes an accepted write from unverified business state and leaves unknown sends blocked', async () => {
   const { mark } = await worker;
   const input = request({ outTradeNos: ['READY'], dryRun: false });
-  const stale = mockInvoice([validOrder], () => accepted);
+  const stale = mockInvoice([validOrder], accepted);
   const observed = await mark(input, {}, stale);
   assert.equal(observed.status, 'needsReview');
   assert.equal(observed.writeAccepted, true);
   assert.equal(observed.businessVerified, false);
   assert.equal(observed.orders[0].verified, false);
-  assert.equal(stale.reads.length, 2);
+  assert.equal(stale.reads.length, 1);
   assert.equal((await mark(input, {}, stale)).status, 'blocked');
   assert.equal(stale.writes.length, 1);
 
@@ -136,12 +144,12 @@ test('invoice distinguishes an accepted write from unverified business state and
 
 test('invoice permits an explicit later attempt only when the broker proved the first request was not sent', async () => {
   const { mark } = await worker;
-  const context = mockInvoice([{ ...validOrder }], (_params, rows) => {
+  const context = mockInvoice([{ ...validOrder }], (params, rows) => {
     if (context.writes.length === 1) {
       throw Object.assign(new Error('fixture broker precheck'), { receipt: { outcome: 'not_sent', effectId: 'invoice-mark-invoiced' } });
     }
     rows[0].invoiceStatus = 1;
-    return accepted;
+    return accepted(params, rows);
   });
   const input = request({ notifyIds: [orderId], dryRun: false });
   assert.equal((await mark(input, {}, context)).status, 'blocked');
@@ -156,7 +164,7 @@ test('invoice passes the preflight status to the host and can be submitted again
     assert.deepEqual(payload.invoiceSelection, [{ notifyId: '5', outTradeNo: 'NOT_NEEDED', invoiceStatus: -1 }]);
     if (context.writes.length === 1) return { output: { status: 'blocked', reason }, receipt: { outcome: 'not_sent' } };
     rows[0].invoiceStatus = 1;
-    return accepted;
+    return accepted(payload, rows);
   });
   const input = request({ outTradeNos: ['NOT_NEEDED'], dryRun: false });
   const denied = await mark(input, {}, context);
@@ -186,7 +194,7 @@ test('DSH invoice default and dryRun requests run the read-only preflight, with 
       state: { status: 'completed', output: await preview(input, {}, mockInvoice([validOrder])) },
     };
   } });
-  tasks.ensureDomainInstalled = async () => ({ moduleId: 'invoice', version: '2.1.6' });
+  tasks.ensureDomainInstalled = async () => ({ moduleId: 'invoice', version });
   tasks.buildProfile = async (_domain, options) => {
     assert.equal(options.readonly, true);
     return {};
@@ -238,14 +246,14 @@ test('the DSH submit tool asks in the calling chat before launching a write for 
     const value = flag => args[args.indexOf(flag) + 1];
     const operation = value('--operation');
     const input = JSON.parse(fs.readFileSync(value('--input'), 'utf8'));
-    calls.push({ operation, invoiceApproval: options.invoiceApproval });
+    calls.push({ operation, writeApproval: options.writeApproval });
     const output = operation === 'orders.mark-invoiced.preview' ? await preview(input, {}, mockInvoice(rows)) : {};
     return {
       acceptance: 'accepted', taskId: value('--submission-id'), runDir: value('--run-dir'), submissionId: value('--submission-id'),
       state: { status: 'completed', cleanupStatus: 'verified', output },
     };
   } });
-  tasks.ensureDomainInstalled = async () => ({ moduleId: 'invoice', version: '2.1.6' });
+  tasks.ensureDomainInstalled = async () => ({ moduleId: 'invoice', version });
   tasks.buildProfile = async () => ({});
   const agent = {};
   let decision = 'rejected';
@@ -264,7 +272,8 @@ test('the DSH submit tool asks in the calling chat before launching a write for 
     assert.equal(stopped.task.output.status, 'approvalRequired');
     assert.match(stopped.message, /未取得对话授权/);
   }
-  assert.ok(calls.every(call => call.operation === 'orders.mark-invoiced.preview' && !call.invoiceApproval));
+  assert.ok(calls.every(call => call.operation === 'orders.mark-invoiced.preview' && !call.writeApproval));
+  assert.equal(fs.existsSync(path.join(dataDir, 'approvals')), false);
   assert.equal(prompts.length, 3);
   assert.equal(prompts[0].agent, agent);
   assert.equal(prompts[0].callId, 'invoice-chat-call');
@@ -274,12 +283,36 @@ test('the DSH submit tool asks in the calling chat before launching a write for 
   assert.match(prompts[0].reason, /无需开票（-1）.*NOT_NEEDED.*记录 5/);
 
   decision = 'allowed-once';
-  assert.equal((await tool.execute(args, exec)).executed, true);
+  const approved = await tool.execute(args, exec);
+  assert.equal(approved.executed, true);
   assert.equal(calls.at(-1).operation, 'orders.mark-invoiced');
-  assert.match(calls.at(-1).invoiceApproval, /^\d{13}\.[a-f0-9]{64}$/);
+  const { approvalId, recordDigest } = calls.at(-1).writeApproval;
+  const record = JSON.parse(fs.readFileSync(path.join(dataDir, 'approvals', approvalId + '.json'), 'utf8'));
+  assert.equal(record.approvedBy, 'dsh-approval');
+  assert.equal(record.submissionId, approved.accepted.submissionId);
+  assert.equal(record.contractId, 'admin.invoice.mark-invoiced.v1');
+  assert.match(record.canonicalParamsDigest, /^[a-f0-9]{64}$/);
+  assert.match(record.targetDigest, /^[a-f0-9]{64}$/);
+  assert.equal(JSON.stringify(approved).includes(recordDigest), false);
+
+  const { createApiHandler, createSseHub } = await import('../dsh-plugin/src/http-api.mjs');
+  const http = require('node:http');
+  const hub = createSseHub();
+  const server = http.createServer(createApiHandler({ taskStore: tasks, sseHub: hub, batchStore: {} }));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { hub.close(); return new Promise(resolve => server.close(resolve)); });
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/xhy-admin/tasks/submit`, {
+    method: 'POST', body: JSON.stringify({ ...args, writeApproval: calls.at(-1).writeApproval, approvalId }),
+  });
+  assert.equal(response.status, 200);
+  const attempted = await response.json();
+  assert.equal(attempted.executed, false);
+  assert.equal(attempted.task.output.status, 'approvalRequired');
+  assert.equal(calls.at(-1).operation, 'orders.mark-invoiced.preview');
+  assert.equal(calls.at(-1).writeApproval, undefined);
 
   await tool.execute({ ...args, input: request({ outTradeNos: ['READY'], dryRun: false }) }, exec);
   assert.equal(prompts.length, 4);
   assert.equal(calls.at(-1).operation, 'orders.mark-invoiced');
-  assert.equal(calls.at(-1).invoiceApproval, undefined);
+  assert.equal(calls.at(-1).writeApproval, undefined);
 });

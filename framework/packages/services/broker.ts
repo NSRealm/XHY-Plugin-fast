@@ -29,7 +29,9 @@ import {
   type AdminUploadInput,
   type AssociationSession,
 } from './xhy-admin.js';
-import { checkInvoiceMark, invoiceMarkPath, type InvoiceApprovalBinding } from './invoice-mark.js';
+import { checkInvoiceMark, invoiceApprovalContext, invoiceApprovalTarget, invoiceEffectId, invoiceMarkPath, invoiceReadProvider, invoiceScope,
+  recordInvoiceVerification, verifyInvoiceTargets, type InvoiceWriteContext, type InvoiceTarget } from './invoice-mark.js';
+import { consumeWriteApproval } from './write-approvals.js';
 import {
   buildSuperRequest,
   executeSuperRequest,
@@ -44,7 +46,7 @@ import {
 
 type State = Record<string, Json>;
 interface Grant { binding: BoundService; revoked: boolean; controller: AbortController }
-export interface ServiceReceipt { effectId: string; outcome: 'not_sent' | 'accepted' | 'rejected' | 'unknown'; verification: 'not_run' | 'passed' | 'failed'; receiptDigest: string }
+export interface ServiceReceipt { effectId: string; outcome: 'not_sent' | 'accepted' | 'rejected' | 'unknown'; verification: 'not_run' | 'passed' | 'failed' | 'inconclusive'; receiptDigest: string }
 export interface ServiceInvokeResult { output?: Record<string, Json>; receipt?: ServiceReceipt; error?: FrameworkError }
 export interface BrokerOptions {
   correlation: Correlation;
@@ -53,7 +55,7 @@ export interface BrokerOptions {
   stateDir?: string;
   workDir?: string;
   invocationSignal?: AbortSignal;
-  invoiceApproval?: InvoiceApprovalBinding;
+  invoiceWrite?: InvoiceWriteContext;
   record(type: string, value: State): void;
 }
 
@@ -251,7 +253,7 @@ export class ServiceBroker {
           ? await executeSuperSslDeploy(provider, superSession, superIdentity, superWriteInput as SuperSslDeployInput, grant.controller.signal, this.options.workDir)
           : await executeSuperRequest(provider, superSession, superIdentity, superWriteInput as SuperRequestInput, 'write', grant.controller.signal);
         const outcome: ServiceReceipt['outcome'] = res.status;
-        const verification: ServiceReceipt['verification'] = outcome === 'unknown' ? 'not_run' : 'passed';
+        const verification = 'not_run' as const;
         const receiptBody = { effectId: effectId!, effectKey, outcome, verification };
         const receiptDigest = digest({ intent, ...receiptBody });
         const fullReceipt = { ...receiptBody, receiptDigest };
@@ -400,28 +402,44 @@ export class ServiceBroker {
         const receiptDigest = digest({ intent, ...receiptBody });
         return { effectId: effectId!, outcome: receiptBody.outcome, verification: receiptBody.verification, receiptDigest };
       };
-      let res;
+      let invoiceRead: { provider: XhyAdminProvider; targets: InvoiceTarget[]; signal: AbortSignal } | undefined;
       let approvedByUser = false;
       try {
+        const write = this.options.invoiceWrite;
+        if (write && (isUpload || reqInput.path !== invoiceMarkPath || effectId !== invoiceEffectId)) {
+          fail('identityDenied', '当前开票操作只授权一次精确的开票写入。', 'service');
+        }
         if (isUpload) {
           prevalidateAdminUpload(provider, session, uploadInput!, this.options.workDir);
         } else {
           assertAdminEndpointAllowed(reqInput.method, reqInput.path, 'write');
           buildAdminRequest(session, reqInput.method, reqInput.path, reqInput.params);
           if (reqInput.path === invoiceMarkPath) {
+            if (!write) fail('identityDenied', '开票端点需要已冻结的专用任务契约。', 'service');
+            const readProvider = invoiceReadProvider(write, this.options.services);
+            const scope = invoiceScope(write.input, this.identity);
             const signal = this.options.invocationSignal
               ? AbortSignal.any([grant.controller.signal, this.options.invocationSignal])
               : grant.controller.signal;
-            const decision = await checkInvoiceMark(provider, session, reqInput, signal, this.options.invoiceApproval);
-            if ('blocked' in decision || signal.aborted) {
-              const reason = 'blocked' in decision ? decision.blocked : '任务已结束，未发送开票写入。';
+            try {
+              const orders = await checkInvoiceMark(provider, session, reqInput, write, signal);
+              const targets = orders.map(({ notifyId, outTradeNo }) => ({ notifyId, outTradeNo }));
+              if (write.approval) {
+                const binding = { ...invoiceApprovalContext(write.submissionId, scope, write.input), ...invoiceApprovalTarget(scope, orders) };
+                consumeWriteApproval(write.approval, binding, this.correlation.runId);
+                approvedByUser = true;
+              }
+              invoiceRead = { provider: readProvider, targets, signal };
+              intent.invoiceTargets = targets;
+              intent.contractDigest = digest(write.contract);
+            } catch (error) {
+              const reason = error instanceof FrameworkError ? error.message : '无法确认开票范围或一次性授权，未发送写入。';
               const output = { status: 'blocked', reason };
               const receipt = notSentReceipt();
               validateServiceValue(grant.binding.interface, 'output', output);
               this.options.record('service.responded', { ...requestMeta, status: 'ok', outputDigest: digest(output), receiptDigest: receipt.receiptDigest });
               return { output, receipt };
             }
-            approvedByUser = decision.approvedByUser;
           } else if (reqInput.invoiceSelection !== undefined) {
             fail('inputInvalid', '只有标记已开票接口接受开票预检范围', 'service');
           }
@@ -435,28 +453,35 @@ export class ServiceBroker {
 
       this.options.record('effect.prepared', { intent });
       this.options.record('effect.authorized', { effectKey, attemptId: this.correlation.attemptId, requestDigest: intent.requestDigest!,
-        ...(approvedByUser ? { invoiceApproval: 'dsh-chat' } : {}),
+        ...(approvedByUser ? { invoiceApproval: 'dsh-chat', approvalId: this.options.invoiceWrite!.approval!.approvalId } : {}),
       });
 
-      res = isUpload
+      const res = isUpload
         ? await executeAdminUpload(provider, session, uploadInput!, grant.controller.signal, this.options.workDir)
-        : await executeAdminRequest(provider, session, reqInput, grant.controller.signal, 'write');
+        : await executeAdminRequest(provider, session, reqInput, invoiceRead?.signal ?? grant.controller.signal, 'write');
       const outcome: ServiceReceipt['outcome'] = res.status;
-      const verification: ServiceReceipt['verification'] = outcome === 'unknown' ? 'not_run' : 'passed';
+      const verification = 'not_run' as const;
       const receiptBody = { effectId: effectId!, effectKey, outcome, verification };
       const receiptDigest = digest({ intent, ...receiptBody });
       const fullReceipt = { ...receiptBody, receiptDigest };
       const wireReceipt: ServiceReceipt = { effectId: effectId!, outcome, verification, receiptDigest };
 
       this.options.record('effect.receipt', { receipt: fullReceipt as unknown as Json });
-      if (outcome === 'accepted' || outcome === 'rejected') {
+      if (outcome === 'rejected' || (outcome === 'accepted' && !invoiceRead)) {
         this.options.record('effect.closed', { effectKey, receiptDigest });
       }
 
       if (outcome === 'accepted' && res.output) {
-        validateServiceValue(grant.binding.interface, 'output', res.output);
-        this.options.record('service.responded', { ...requestMeta, status: 'ok', outputDigest: digest(res.output), receiptDigest });
-        return { output: res.output, receipt: wireReceipt };
+        let output = res.output;
+        if (invoiceRead) {
+          const result = await verifyInvoiceTargets(invoiceRead.provider, session, invoiceRead.targets, invoiceRead.signal);
+          wireReceipt.verification = result.verification;
+          wireReceipt.receiptDigest = recordInvoiceVerification(this.options.record, fullReceipt, result);
+          output = { ...output, invoiceVerification: result.orders };
+        }
+        validateServiceValue(grant.binding.interface, 'output', output);
+        this.options.record('service.responded', { ...requestMeta, status: 'ok', outputDigest: digest(output), receiptDigest: wireReceipt.receiptDigest });
+        return { output, receipt: wireReceipt };
       }
 
       const err = res.error ?? new FrameworkError(outcome === 'unknown' ? 'effectUnknown' : 'inputInvalid', '生产写入未确认成功；保留效果事实且未重试', 'service');

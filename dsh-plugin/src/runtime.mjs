@@ -276,7 +276,7 @@ export async function findSystemPython(runtime, repoRoot = REPO_ROOT) {
     { code: 'XHY_PYTHON_UNAVAILABLE' });
 }
 
-export async function runFrameworkCliAsync(args, { repoRoot = REPO_ROOT, frameworkNode, timeoutMs = 60000, signal, invoiceApproval } = {}) {
+export async function runFrameworkCliAsync(args, { repoRoot = REPO_ROOT, frameworkNode, timeoutMs = 60000, signal, writeApproval } = {}) {
   signal?.throwIfAborted();
   const root = path.join(repoRoot, 'framework');
   const cliPath = frameworkEntry(root);
@@ -287,10 +287,9 @@ export async function runFrameworkCliAsync(args, { repoRoot = REPO_ROOT, framewo
   }
   const { executable } = selected;
   const env = frameworkEnvironment();
-  const approvalKey = 'XHY_DSH_INVOICE_APPROVAL';
-  for (const name of Object.keys(env)) if (name.toUpperCase() === approvalKey) delete env[name];
-  // Keep the per-submission binding out of the tool arguments, task files and worker environment.
-  if (invoiceApproval) env[approvalKey] = invoiceApproval;
+  const approvalKey = 'XHY_DSH_WRITE_APPROVAL';
+  for (const name of Object.keys(env)) if ([approvalKey, 'XHY_DSH_INVOICE_APPROVAL'].includes(name.toUpperCase())) delete env[name];
+  if (writeApproval) env[approvalKey] = JSON.stringify(writeApproval);
   return new Promise((resolve, reject) => {
     const child = execFile(
       executable,

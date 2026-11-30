@@ -63,8 +63,23 @@
     "responseValidatorId": {
       "type": "string",
       "minLength": 1
+    },
+    "verification": {
+      "type": "object",
+      "properties": {
+        "readContractId": { "type": "string", "pattern": "^[a-z][a-z0-9.-]+$" },
+        "targetParam": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$" },
+        "lookupParam": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$" },
+        "rowIdField": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$" },
+        "statusField": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$" },
+        "equals": { "type": "integer" }
+      },
+      "required": ["readContractId", "targetParam", "lookupParam", "rowIdField", "statusField", "equals"],
+      "additionalProperties": false
     }
   },
+  "if": { "properties": { "effect": { "const": "read" } } },
+  "then": { "properties": { "verification": false } },
   "required": [
     "schemaVersion",
     "contractId",

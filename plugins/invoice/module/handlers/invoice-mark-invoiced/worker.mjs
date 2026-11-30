@@ -181,19 +181,13 @@ export async function mark(input, _config, context = {}) {
     }
     writeAccepted = true;
 
-    const verified = [];
-    for (const { notifyId, outTradeNo } of orders) {
-      const row = { notifyId, outTradeNo, eligible: true };
-      try {
-        // Read the same order and compare the exact record ID and final state.
-        const readback = await lookup(context, selected.scope, row);
-        verified.push({ ...row, invoiceStatus: readback.invoiceStatus ?? null,
-          verified: readback.notifyId === row.notifyId && readback.invoiceStatus === 1 });
-      } catch {
-        verified.push({ ...row, invoiceStatus: null, verified: false });
-      }
-    }
-    const businessVerified = verified.every(order => order.verified);
+    const readback = new Map((outputOf(reply).invoiceVerification ?? []).map(order => [order.notifyId, order]));
+    const verified = orders.map(({ notifyId, outTradeNo }) => {
+      const observed = readback.get(notifyId);
+      const invoiceStatus = observed?.outTradeNo === outTradeNo ? observed.invoiceStatus : null;
+      return { notifyId, outTradeNo, eligible: true, invoiceStatus, verified: invoiceStatus === 1 && observed.verified === true };
+    });
+    const businessVerified = reply.receipt.verification === 'passed' && verified.every(order => order.verified);
     for (const lockToken of locks) {
       await ledger({ action: 'put', lockToken, entry: { selectionDigest, status: businessVerified ? 'verified' : 'needsReview' } });
     }

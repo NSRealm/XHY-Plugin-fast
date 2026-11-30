@@ -4,6 +4,7 @@ import { canonicalJson, digest, parseJson, type Json } from '../protocol/json.js
 import { regularPath } from '../registry/storage.js';
 import { fail } from '../protocol/errors.js';
 import { acquireLease } from './lease.js';
+import { INVOICE_WRITE_CONTRACT } from '../services/admin-endpoint-catalog.js';
 
 export interface Binding { taskId: string; planDigest: string }
 export interface JournalEvent extends Binding {
@@ -101,9 +102,23 @@ export function projectJournal(events: JournalEvent[]) {
     } : {}),
     journal: { sequence: head?.sequence ?? 0, hash: head?.eventHash ?? ZERO }, persistence: 'F3-journal' } as Record<string, Json>;
 
-  // When a task fails after one or more remote writes were already accepted (e.g. post-write report failure),
-  // surface accepted write facts explicitly so operators do not misread it as "not written" and retry blindly.
-  if (projected.status === 'failed') {
+  delete projected.businessWriteAccepted;
+  delete projected.acceptedWriteCount;
+  delete projected.acceptedWrites;
+
+  const invoice = events.findLast(event => event.type === 'effect.verified' &&
+    event.payload.contractId === INVOICE_WRITE_CONTRACT.write.contractId);
+  if (invoice) {
+    const receipt = invoice.payload.receipt as Record<string, Json>;
+    const { orders } = invoice.payload.evidence as { orders: Record<string, Json>[] };
+    const businessVerified = receipt.verification === 'passed';
+    projected.invoiceReadback = { status: businessVerified ? 'verified' : 'needsReview',
+      writeAccepted: receipt.outcome === 'accepted' ? true : null, businessVerified,
+      orders: orders.map(order => ({ ...order, eligible: true })) };
+  }
+
+  // Keep accepted effects visible during recovery as well as after a terminal failure.
+  if (projected.status === 'failed' || projected.status === 'needsReview') {
     const intents = new Map<string, Record<string, Json>>();
     const latestReceipt = new Map<string, Record<string, Json>>();
     for (const ev of events) {

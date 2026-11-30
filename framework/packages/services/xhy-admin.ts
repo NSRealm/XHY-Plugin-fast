@@ -134,7 +134,7 @@ export function safeAdminPath(p: string): string {
   return p;
 }
 
-export function scopeAdminParams(input: Record<string, Json> | Json[], session: AssociationSession): Record<string, Json> | Json[] {
+export function scopeAdminParams(input: Record<string, Json> | Json[], session: Pick<AssociationSession, 'shId' | 'branchId'>): Record<string, Json> | Json[] {
   if (!input || typeof input !== 'object') fail('inputInvalid', '参数必须是 JSON 对象或数组', 'service');
   const copy = structuredClone(input);
   const apply = (item: unknown): Record<string, Json> => {

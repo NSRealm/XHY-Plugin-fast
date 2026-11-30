@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "id": "invoice",
-  "version": "2.1.6",
+  "version": "2.1.7",
   "hostApi": "^1.0.0",
   "kind": "business",
   "runtime": {

@@ -41,6 +41,11 @@ export function unresolvedEffects(events: JournalEvent[]) {
   return effectReceipts(events).filter(r => !closed.has(r.effectKey));
 }
 
+export function effectAllowsTaskOutput(receipt: Receipt, simulation: boolean) {
+  // Closed production effects without a business rule preserve their transport-based completion.
+  return receipt.outcome === 'accepted' && (receipt.verification === 'passed' || (!simulation && receipt.verification === 'not_run'));
+}
+
 /** Durable send gate for the explicit local fake authority; production transport is not wired. */
 export class EffectCoordinator {
   readonly root: string;

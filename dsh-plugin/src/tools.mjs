@@ -209,7 +209,7 @@ export function createXhyTools({ taskStore, repoRoot = REPO_ROOT, batchStore = n
         }),
       },
       isParallelSafe: args => (args?.action ?? 'status') === 'status',
-      timeoutMs: 60000,
+      timeoutMs: 240000,
       async execute(args, exec) {
         exec?.signal?.throwIfAborted?.();
         const action = args.action ?? 'status';

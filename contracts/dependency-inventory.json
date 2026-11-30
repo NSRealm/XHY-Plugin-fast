@@ -659,7 +659,7 @@
       "domain": "legacy-cli"
     },
     "功能清单.md": {
-      "sha256": "6fb8fc8d65ab18f9d816cbe7441b0865b44379a5b368742b728efcd5b43b9e56",
+      "sha256": "495566b757e5e5a0de78027c8eb5509eacbf5eab00fd6f8c59874e4440116079",
       "domain": "legacy-cli"
     },
     "官网管理与SSL工具使用说明.md": {
@@ -1051,7 +1051,7 @@
       "domain": "core"
     },
     "contracts/contract.schema.json": {
-      "sha256": "d47de2fbcf5acc20f2605da82fe31d3001c51c93bf509ed8c76ad3795057e3dd",
+      "sha256": "f3cd253dae6a04af2efb483591ff58723ebaaa30a8c0989cce024401421e9dab",
       "domain": "core"
     },
     "contracts/dependency-domains.json": {
@@ -1435,7 +1435,7 @@
       "domain": "core"
     },
     "contracts/endpoints/admin.invoice.mark-invoiced.v1.json": {
-      "sha256": "66b71ae749d0a260a3ce5df1032b57d7c5d2dce91de6aba943cf271adcc1c2b2",
+      "sha256": "6a9c8d9d171cb03dd16c9269fb532c13386867e280694c5c0b074d6986c0565c",
       "domain": "core"
     },
     "contracts/endpoints/admin.invoice.orders.export.v1.json": {
@@ -3543,15 +3543,15 @@
       "domain": "verification"
     },
     "docs/未收录能力扩展与逃生舱-交接.md": {
-      "sha256": "4e5029c05680a87bfd6552853914c5553b67bd3d0ec88954414eabd19c9ccd60",
+      "sha256": "3c865bdf0bbfdefc6a40ab96eb0d42a263aa584dfb02be4689322d0a4e69f229",
       "domain": "verification"
     },
     "docs/未收录能力扩展与逃生舱设计方案-交接版.md": {
-      "sha256": "b8c386a58d15aba5b99ad8f4a18c7dc1177e2b7b882db524edf9d1d384a7a40a",
+      "sha256": "08245e044e917f951bf4784ea3101bbd3007c2ff4e3981cc7c35bdaccc62e823",
       "domain": "verification"
     },
     "docs/未收录能力扩展与逃生舱实现文档-交接版.md": {
-      "sha256": "8da805c5d477006ac395a5a5d0e9e3fdce78a4e152b2f8af7e19ff3482e9b1b7",
+      "sha256": "b6fdfdb506bbccbfee00ba118d2e050df5a993dab9eaa9f88727ffa4481cbfe7",
       "domain": "verification"
     },
     "docs/文章搬运实现与验收记录.md": {
@@ -3867,7 +3867,7 @@
       "domain": "verification"
     },
     "dsh-plugin/client.js": {
-      "sha256": "42336b3ef950b0ba80c06961d1415c4828dcc7e38f3d7c0a889c17fd54a48856",
+      "sha256": "665130a7d85ede11c5d7b39378ccad59e3e7e6500f98a0df59d31b8620a7c7eb",
       "domain": "dsh-plugin"
     },
     "dsh-plugin/cordis.patch.yml": {
@@ -3879,7 +3879,7 @@
       "domain": "dsh-plugin"
     },
     "dsh-plugin/README.md": {
-      "sha256": "b825bd8a622637d70acc7575fc056e87d92a663d64bf054a1f29a2078b032be9",
+      "sha256": "81d35e37fde4dfbe4a22253afcdc4a9bebb547c8547218154e61e267d7e40ccc",
       "domain": "dsh-plugin"
     },
     "dsh-plugin/src/api-index.mjs": {
@@ -3891,19 +3891,19 @@
       "domain": "dsh-plugin"
     },
     "dsh-plugin/src/http-api.mjs": {
-      "sha256": "75accfdd2ec75ed9a8a4c27f4598c1dccaaf67c9a08d4132897242a03bc03eb2",
+      "sha256": "c1529f4120317afe5d1af0d0ef934b787e88c3bc7be73151736c8bd00f701efe",
       "domain": "dsh-plugin"
     },
     "dsh-plugin/src/runtime.mjs": {
-      "sha256": "b6ce48c21ec3c598f50d86fefc85ee2a53a79dc514ee2d5f51cb9404a46df1a6",
+      "sha256": "0a9600e6b3a05079be272ac777f9d41fab0ac0c79673893c06acc22abe877726",
       "domain": "dsh-plugin"
     },
     "dsh-plugin/src/task-store.mjs": {
-      "sha256": "e47aae4f8cbb544be11e1618cd7df52d88e3a6b9407aeb0ede135a83b8f287e6",
+      "sha256": "5b5362ae2c7d4918b6a8e9cee912dfa02b68693dfb091c6cd2f9bb3179bcbe19",
       "domain": "dsh-plugin"
     },
     "dsh-plugin/src/tools.mjs": {
-      "sha256": "1fc05da040346701ce0cef8fde40c758b77c3cf46acf7a2b5f81e35c4df2ca4c",
+      "sha256": "43e7a4b09139239ab3303f2371cb1f9babdab235e4d86a9ff59b6d5732a5ba29",
       "domain": "dsh-plugin"
     },
     "dsh-plugin/standalone-ui.mjs": {
@@ -3947,7 +3947,7 @@
       "domain": "legacy-cli"
     },
     "framework/apps/cli/main.ts": {
-      "sha256": "265bd9e2d495c3169e0ac0d8b207c84009c9fc51c336516754f39e1514f8eb7c",
+      "sha256": "1b1854ba0b94c46d3a5f06c68ffe33818bff3750dd3281a6b9395920e7ff9603",
       "domain": "framework"
     },
     "framework/apps/simulation/main.ts": {
@@ -3960,6 +3960,10 @@
     },
     "framework/apps/workflow/main.ts": {
       "sha256": "aad14c11dd9e0a7cb5c269931001cb7514ff0d5fac36879a39e0f6d3cf078270",
+      "domain": "framework"
+    },
+    "framework/contracts/extra-endpoints.schema.json": {
+      "sha256": "b479033c95b2e528a20e079556c2c979f4e9631caa331e3da622743cf4ca1785",
       "domain": "framework"
     },
     "framework/contracts/installation.schema.json": {
@@ -4000,6 +4004,10 @@
     },
     "framework/contracts/synthetic-identity.schema.json": {
       "sha256": "ab242f54d6a265181d972d9bb1b241b07b7fbd82a11b4cd59658bf92695f8aa4",
+      "domain": "framework"
+    },
+    "framework/contracts/trusted-extensions.schema.json": {
+      "sha256": "2617b0be9b24afdc350d250f423625b3055b58c2d51beb968d25141758d18d45",
       "domain": "framework"
     },
     "framework/contracts/workflow.schema.json": {
@@ -4263,11 +4271,11 @@
       "domain": "framework"
     },
     "framework/packages/persistence/effects.ts": {
-      "sha256": "2c09c06885bdad8f4a162661aed16751a4ed5c223f30db188cccadec5aafa6a7",
+      "sha256": "1c03ae98b153fc884b4b550d2e49fa67c8b88ad2ba618ff2678e0236e0df9d48",
       "domain": "framework"
     },
     "framework/packages/persistence/journal.ts": {
-      "sha256": "7db5fc450b13e2eb1ea1fa43bab32e4076fc6475122469c16f56b4f1ce7f36b5",
+      "sha256": "346fc0922b6e8034a4b0762b47d1a13c6c7fa87e521efcbe934d1a90fccea5dd",
       "domain": "framework"
     },
     "framework/packages/persistence/lease.ts": {
@@ -4304,6 +4312,10 @@
     },
     "framework/packages/registry/index.ts": {
       "sha256": "e818796fc0305ca9463ab01cfcbf44aa3220af0b8b53ecf1fef18685fee48cd3",
+      "domain": "framework"
+    },
+    "framework/packages/registry/local-extensions.ts": {
+      "sha256": "4348920f4fe3f71a5a15e3efce6e4cf57d140741af2a6c3eba1284cd94eb24a9",
       "domain": "framework"
     },
     "framework/packages/registry/provider.ts": {
@@ -4347,27 +4359,31 @@
       "domain": "framework"
     },
     "framework/packages/services/admin-endpoint-catalog.ts": {
-      "sha256": "bd1bedc254f50cc4c1a6eefa9070cfc007056b26d54808dfab2d38b3c03ba55b",
+      "sha256": "5f19fbce166bf48acda1bb9ed6baf34db5f9420bb0a1bf7c8b9540e9d120e78f",
       "domain": "framework"
     },
     "framework/packages/services/broker.ts": {
-      "sha256": "85f965c2e8167cca4f1353e1f5b65a5731bb00c5ba7237487ea52294049893dd",
+      "sha256": "efa0a6bdaa3bea0b0eb874b6b3abc42ae3078080c466083e02f067a5cd46f9de",
       "domain": "framework"
     },
     "framework/packages/services/contracts.ts": {
-      "sha256": "6a50743923bbdd973c57731c3a022f9d293535112d6fcadc75bea851bcfe60f1",
+      "sha256": "9217c9c3fb69d9f7dd14d7b3006326e09c08fbc79819da338de437473880cba8",
       "domain": "framework"
     },
     "framework/packages/services/invoice-mark.ts": {
-      "sha256": "c7a2b2ad90e3483d4d734d0eaa635eb02e4577cadc147b77de4aa323396f0f86",
+      "sha256": "9ba90363d96a800de12d5c0ff5c48109aa453e6cd6de3576ce4b3e60f897ebff",
       "domain": "framework"
     },
     "framework/packages/services/provider.ts": {
       "sha256": "ea5bae55b1788460d1d4b1343916b5c3df4f4fc761dc7bfc04c98dfd4820cd50",
       "domain": "framework"
     },
+    "framework/packages/services/write-approvals.ts": {
+      "sha256": "0779c6b4613328d6dc63bd18d4f7a5fbbeb201a6f24be224a714850506d6ed4e",
+      "domain": "framework"
+    },
     "framework/packages/services/xhy-admin.ts": {
-      "sha256": "aa1c06790ab9feeaa08e70f697256f6fab8aebeab2d68259204242c5d6d0fbf1",
+      "sha256": "c9ff0f974474caf721557045866dfda93b975b1d1bd5569e9a64397b5400b917",
       "domain": "framework"
     },
     "framework/packages/services/xhy-super.ts": {
@@ -4382,24 +4398,32 @@
       "sha256": "0205c6a5724d4b83aa7b4b243c44c2820cb2e5baaae405cfbf92a05f48544571",
       "domain": "framework"
     },
+    "framework/packages/supervisor/invoice-recovery.ts": {
+      "sha256": "e22ea4c49329fa3b851732123b4b444301a5dc02da9840164712ac1f309ccc57",
+      "domain": "framework"
+    },
+    "framework/packages/supervisor/local-extension-task.ts": {
+      "sha256": "3283ad8f239e3c88c6dc6cc4e353bd02297fc298d852c49bc636667bb1a899cb",
+      "domain": "framework"
+    },
     "framework/packages/supervisor/provider.ts": {
       "sha256": "60a3d6cb515c4d97a4d1940f0393231ffe49c25b1365dcb1b099d58e3837d98c",
       "domain": "framework"
     },
     "framework/packages/supervisor/reconcile.ts": {
-      "sha256": "96ea465853eb0a3ea09967f833677149d12ae1db91ae1d04045ec8630e4f0e0b",
+      "sha256": "10d83ef3ed9f2ba8dbb328931badc13a978576626e556e7f73b16e454705950b",
       "domain": "framework"
     },
     "framework/packages/supervisor/run.ts": {
-      "sha256": "56f8988297d636908d63149774f5abd790bfbbba6427bf3e5431d230a9051deb",
+      "sha256": "070e990318538b34f439cb88d3c88cc4137b1f1c85a6817fe8e5cd5dba7e80ba",
       "domain": "framework"
     },
     "framework/packages/supervisor/tasks.ts": {
-      "sha256": "b1645d2bf832ddaddc1e4a2005e583e52b550e4837050135730cb5957c4d9ab6",
+      "sha256": "57bde4d211d782213f75497b4a6a2c2a748432d7c43a75f1e19c470ad23f7260",
       "domain": "framework"
     },
     "framework/packages/supervisor/types.ts": {
-      "sha256": "4784741a7d473f381660d3b57cf3eeaeb26e0a787753d5ff49de946484ac399e",
+      "sha256": "e8b0adf7bce569af2bf7505af6ff3176bbf5613a1b08473e02f50f1fae5c97bb",
       "domain": "framework"
     },
     "framework/packages/testkit/consumer.ts": {
@@ -4451,7 +4475,7 @@
       "domain": "framework"
     },
     "framework/packages/workflow/definition.ts": {
-      "sha256": "50e45b0eb215fb21c7848c5e2fcee84a2c37ed7c1f5f325c2a193fcc126b546c",
+      "sha256": "42a82fa0cbe77d4446ff93e1cb97a05c1f99bf5457bcf73f0c0dc12e6b278539",
       "domain": "framework"
     },
     "framework/packages/workflow/index.ts": {
@@ -4491,7 +4515,7 @@
       "domain": "framework"
     },
     "framework/README.md": {
-      "sha256": "b765cd957056c2dc38c91cff8cc49c81f13fc179baa3ea4cab952925175b3cc9",
+      "sha256": "f875fb4eafd4ad85daccc723186f84ec96a32528518dbdeb161c310f52373a5f",
       "domain": "framework"
     },
     "framework/scripts/build.mjs": {
@@ -4570,6 +4594,10 @@
       "sha256": "1efd02c48a5cc18052fa9833bf9cfbe6e44fcc4eebbfb631ddb3a2d92943b479",
       "domain": "framework"
     },
+    "framework/tests/local-extensions.test.mjs": {
+      "sha256": "5af51dae39d93361888f1783537fa53ea53816aae87174c63bb31ed85e99904e",
+      "domain": "framework"
+    },
     "framework/tests/operation-controls.test.mjs": {
       "sha256": "c1cd5f5689173c9a43df1eb0556ffededaaf001bbadf95cf8e22984a09b9f7c2",
       "domain": "framework"
@@ -4579,7 +4607,7 @@
       "domain": "framework"
     },
     "framework/tests/production-services.test.mjs": {
-      "sha256": "bfcfa6f65258a691b1ac9841048a21a988511da00cf1b5028430ea00f501e24a",
+      "sha256": "b0eef7768c88482eb293b34c03f4de24d63acfad609df939265faf4de84cc951",
       "domain": "framework"
     },
     "framework/tests/profile.test.mjs": {
@@ -5319,7 +5347,7 @@
       "domain": "reusable-domain"
     },
     "packaging/skill-files.json": {
-      "sha256": "4457fcf1c18956a5998486728ae20f08162e923c77c7328462f3eac7296a0662",
+      "sha256": "71d5555a03f159e64df8f4a99275ca726fae05d464d0a10078dea5cc3e36374b",
       "domain": "distribution"
     },
     "patchright-login.test.cjs": {
@@ -6659,7 +6687,7 @@
       "domain": "plugin-invoice"
     },
     "plugins/invoice/module/handlers/invoice-mark-invoiced/worker.mjs": {
-      "sha256": "f78edc543767b9f6e93da36af6eabc3aa8f8f69f97aa0e4bd8c709734e88a2c1",
+      "sha256": "711fdd26159bf9cc45924296862cda4e99a92318abd804f32fdde2135504c478",
       "domain": "plugin-invoice"
     },
     "plugins/invoice/module/handlers/invoice-orders/worker.mjs": {
@@ -6671,7 +6699,7 @@
       "domain": "plugin-invoice"
     },
     "plugins/invoice/module/module.json": {
-      "sha256": "4772f8e856851c1ba7af58dc1a94a0aefc5259d29a49f5345af2c8c72882e855",
+      "sha256": "d242f75d52d45668ccdd6f62d7d19a0d77a68ed5f2ec41f599c8287b07bdcfa6",
       "domain": "plugin-invoice"
     },
     "plugins/invoice/module/schemas/config.json": {
@@ -6719,11 +6747,11 @@
       "domain": "plugin-invoice"
     },
     "plugins/invoice/profile.example.json": {
-      "sha256": "d104debcb8ac810a0b66f9087960df47919fd78dc31334764a3ed050ec33a735",
+      "sha256": "5af21301fe9376931238eac528b16e32756f31cdff319fe66559259cb86468ab",
       "domain": "plugin-invoice"
     },
     "plugins/invoice/README.md": {
-      "sha256": "559751d4bc7071b25bcc4b7e2d5a885412ae296dd9e0626385042ffddcb5e105",
+      "sha256": "4123d099da80152ff2c8fe56f660a7fa085d2747464355ae6d850631b6d58042",
       "domain": "plugin-invoice"
     },
     "plugins/journal/cli.cjs": {
@@ -8063,7 +8091,7 @@
       "domain": "legacy-cli"
     },
     "README.md": {
-      "sha256": "e5ff96467d2fa1b927e33447465fcf3c85c5c7ffe68f9f22c87ae8ff8874227b",
+      "sha256": "da8b44854b0c302c6568db42aa41d0d6730c1374cd5fb115f440676d908e8954",
       "domain": "legacy-cli"
     },
     "scripts/analyze-impact.cjs": {
@@ -8199,7 +8227,7 @@
       "domain": "distribution"
     },
     "scripts/sync-admin-endpoint-catalog.cjs": {
-      "sha256": "0e32f20e6dfcf5dcb4c2dc8f501d907afee97a90fa1314ba19324fc5c8aaf4ae",
+      "sha256": "7ab17f61da8c9c15b7aee188ffd6d4d0571e823aeecb4e4fdb02385907ff5208",
       "domain": "distribution"
     },
     "scripts/sync-verified-read.cjs": {
@@ -8631,7 +8659,7 @@
       "domain": "verification"
     },
     "tests/domain-plugins-pilot.test.cjs": {
-      "sha256": "bfbd683f98a091c6256c8058bc07339c5e987383cc27eae9c20a63ee97f3d361",
+      "sha256": "2ce677e80a16b0f2c04096eeaaff79093c219bd3ce11b2022a66066e16dc1703",
       "domain": "verification"
     },
     "tests/dsh-api-search.test.cjs": {
@@ -8639,11 +8667,11 @@
       "domain": "verification"
     },
     "tests/dsh-batch-read.test.cjs": {
-      "sha256": "df83148036cdc596516006fd787ca7eb2ed7733c0ea6b12022e2e825c7937f3d",
+      "sha256": "581cc9632215b5eaf16bbb39810091c23d2fc4e919c7982e7e17965bc3663a08",
       "domain": "verification"
     },
     "tests/dsh-plugin.test.cjs": {
-      "sha256": "7e9ef4b097ec7617aa21adf33d725c0ce1b033a83a3646e9e97d763b7bb80225",
+      "sha256": "bd55d67dba74db28716a5b91aa1e236bed85453a9087695f83617d7ef1bbb98b",
       "domain": "verification"
     },
     "tests/expert-form.test.cjs": {
@@ -8755,11 +8783,11 @@
       "domain": "verification"
     },
     "tests/invoice-mark-invoiced.test.cjs": {
-      "sha256": "3c1b55eaa5097ca3ed7d33114ce71163f87f30ff4c3210c861c0870c392ee819",
+      "sha256": "604f3cf12bccb9bd1a5e8c3429d93e3499cd3af8086328c65bc659a61a9d7e04",
       "domain": "verification"
     },
     "tests/invoice-native.test.cjs": {
-      "sha256": "41e9f2776d2bd4b5843fbb807e7e168ab8c90c54d670832202520f61bda011f6",
+      "sha256": "f6e3a1ea651e50c5920007bc49771c244b3f37a5ee31da8e6ad7257809de7b7d",
       "domain": "verification"
     },
     "tests/journal-module.test.cjs": {
@@ -8775,7 +8803,7 @@
       "domain": "verification"
     },
     "tests/legacy-cli-freeze.test.cjs": {
-      "sha256": "cb327098a4888df7df5cc46ddffce4329e1e42917b83b36714ecdc89ff3f8abf",
+      "sha256": "0496cda31a794fd5698a3048c48aee571eb6cfd12ae35c7b7e3a42829ca21538",
       "domain": "verification"
     },
     "tests/member-application-writes.test.cjs": {

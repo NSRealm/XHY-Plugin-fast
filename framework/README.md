@@ -61,6 +61,32 @@ node framework/examples/modules/echo/tests/run.mjs
 
 静态检查首期最多 1,024 个文件、4,096 个目录项、32 层目录、32 MiB 包内容，JSON 文件最多 1 MiB；拒绝链接、目录联接、越界路径、Windows 路径别名、网络 schema 引用、未知关键字、重复操作及不安全整数。静态检查不启动进程；实际 task 执行另由 Windows Job 实施资源与时间限制。
 
+## 本地扩展离线评审
+
+`extension inspect` 静态检查显式指定的 `local.*` 模块。每个操作的 `executor` 须为 `isolated`，缺省值按 `isolated` 处理。检查输出包含包摘要、端点摘要、操作与服务依赖。管理员审查源码、依赖和检查结果后，在宿主管理的信任清单中记录 `id`、`version`、`packageDigest`、`extraEndpointsDigest` 及 UTC `approvedAt`。完整结构见 [信任清单 Schema](contracts/trusted-extensions.schema.json)。
+
+```powershell
+node framework/dist/apps/cli/main.js extension inspect --directory D:/Review/local.echo --endpoints D:/Review/extra-endpoints.json
+node framework/dist/apps/cli/main.js extension freeze --directory D:/Review/local.echo --endpoints D:/Review/extra-endpoints.json --trust D:/Host/trusted-extensions.json --out D:/Review/echo-snapshot
+node framework/dist/apps/cli/main.js extension verify --directory D:/Review/echo-snapshot --trust D:/Host/trusted-extensions.json
+```
+
+省略 `--endpoints` 时，信任清单中的 `extraEndpointsDigest` 填 `null`。端点摘要使用规范化 JSON 的 SHA-256。端点只接受精确路径，遇到内置路径、模板实例、保留前缀或重复记录即拒绝。端点声明格式见 [额外端点 Schema](contracts/extra-endpoints.schema.json)。
+
+`freeze` 使用全新的输出目录，复制并复查模块包和端点，最后写入 `review.json`。`verify` 核对副本与当前的宿主信任清单。三条命令用于离线评审。JobHost 提供进程和资源隔离，同一 Windows 用户下运行的扩展代码拥有该用户的文件和网络访问权限。
+
+### 提交已评审的本地任务
+
+在 `--store` 指定的模块仓库根目录，由宿主管理 `trusted-extensions.json`。评审快照的批准记录须与该清单一致，Profile 须选择同一 ID、版本和包摘要的已安装模块。`local.*` 的单任务提交必须提供 `--extension-review`。操作须为 `isolated` 且效果为 `none` 或 `local`，身份、服务依赖和合成服务绑定须为空。
+
+```powershell
+node framework/dist/apps/cli/main.js task submit --store D:/Review/store --profile D:/Review/profile.json --module local.echo --operation echo --input D:/Review/input.json --run-dir D:/Review/echo-run --extension-review D:/Review/echo-snapshot
+node framework/dist/apps/cli/main.js task status --run-dir D:/Review/echo-run
+node framework/dist/apps/cli/main.js task reconcile --run-dir D:/Review/echo-run
+```
+
+任务目录保留私有模块包、`review.json` 和适用时的 `extra-endpoints.json`。`plan.json` 的 `localExtension` 固定评审摘要、模块摘要和端点摘要，幂等键也绑定该评审记录。启动前重新对照宿主信任清单和任务副本。撤回批准可阻止尚未启动的任务，原任务的 `reconcile` 继续核对冻结副本和原回执，`recovery.localExtensionVerified` 表示校验通过。端点清单用于记录评审范围，平台服务授权继续由内置端点白名单管理。
+
 ## 本地安装与引用管理
 
 仓库必须显式指定，初始化目标必须是新目录。`module install` 只接受已准备好依赖的模块包，不联网、不执行 npm/pip 安装脚本、不导入业务代码；会执行可信解释器的版本探测。Node 默认固定当前解释器，Python 必须通过 `--runtime` 提供可信解释器路径。运行时只记录路径、版本和可执行文件 SHA-256，不复制 Node/venv，也未证明第三方依赖闭包或业务可运行性。

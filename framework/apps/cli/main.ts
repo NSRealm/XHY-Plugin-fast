@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { diagnostic, fail } from '../../packages/protocol/errors.js';
 import { discover, inspect, listOperations, operationSchema } from '../../packages/registry/index.js';
+import { freezeLocalExtension, inspectLocalExtension, verifyLocalExtension } from '../../packages/registry/local-extensions.js';
 import { compileProfile, readProfile } from '../../packages/composition/profile.js';
 import { compositionDemo } from '../../packages/testkit/demo.js';
 import { createPlatformHost } from '../../packages/composition/host.js';
@@ -25,11 +26,14 @@ export async function main(argv: string[]) {
     'module list --store <仓库目录> [--id <模块ID> --version <精确版本>]', 'module resolve|enable|disable|remove --store <仓库目录> --id <模块ID> --version <精确版本> --digest <安装记录摘要>',
     'module ops (--directory <模块包> | --store <仓库> --id <模块ID> [--version <版本>]) [--effect read|write|externalRead|externalWrite] [--group <分组>]',
     'module op-schema (--directory <模块包> | --store <仓库> --id <模块ID> [--version <版本>]) --operation <操作ID>',
+    'extension inspect --directory <local.* 模块包> [--endpoints <额外端点清单>]',
+    'extension freeze --directory <local.* 模块包> --trust <宿主信任清单> --out <新评审目录> [--endpoints <额外端点清单>]',
+    'extension verify --directory <原评审目录> --trust <宿主信任清单>',
     'profile explain --profile <配置.json> (--modules <模块集合目录> | --store <仓库目录>) [--override <覆盖.json>]',
     'profile pin --store <仓库目录> --profile <配置.json> --owner <引用ID> --kind task|pending [--override <覆盖.json>]',
     'reference show --store <仓库目录> --owner <引用ID>', 'reference release --store <仓库目录> --owner <引用ID> --digest <引用摘要>',
     'composition-demo', 'protocol demo --python <已验证的 Python 解释器路径>',
-    'task submit --store <仓库> --profile <配置.json> --module <模块ID> --operation <操作> --input <输入.json> --run-dir <新目录> [--submission-id <幂等键>] [--simulation <本地假服务配置.json>] [--identity <合成身份.json>；legacy-* 不接受]',
+    'task submit --store <仓库> --profile <配置.json> --module <模块ID> --operation <操作> --input <输入.json> --run-dir <新目录> [--submission-id <幂等键>] [--simulation <本地假服务配置.json>] [--identity <合成身份.json>；legacy-* 不接受] [--extension-review <local.* 评审快照>]',
     'task status|cancel|reconcile --run-dir <原目录>', 'task submission-status --store <仓库> --submission-id <幂等键> --run-dir <原目录>',
     'simulation init --directory <全新本地假服务目录>', 'simulation start|status|stop --directory <本地假服务目录>',
     'simulation identities --directory <本地假服务目录> --input <合成身份数据.json>',
@@ -46,12 +50,14 @@ export async function main(argv: string[]) {
     'module ops': ['directory', 'store', 'id', 'version', 'effect', 'group'],
     'module op-schema': ['directory', 'store', 'id', 'version', 'operation'],
     'module install': ['store', 'directory', 'runtime', 'package-digest'],
+    'extension inspect': ['directory', 'endpoints'], 'extension freeze': ['directory', 'endpoints', 'trust', 'out'],
+    'extension verify': ['directory', 'trust'],
     ...Object.fromEntries(['resolve', 'enable', 'disable', 'remove'].map(name => ['module ' + name, ['store', 'id', 'version', 'digest']])),
     'store init': ['store', 'if-missing'], 'store status': ['store'], 'store recover-lock': ['store', 'token'],
     'profile explain': ['profile', 'modules', 'store', 'override'], 'profile pin': ['profile', 'store', 'override', 'owner', 'kind'],
     'reference show': ['store', 'owner'], 'reference release': ['store', 'owner', 'digest'],
     'protocol demo': ['python'],
-    'task submit': ['store', 'profile', 'module', 'operation', 'input', 'run-dir', 'submission-id', 'simulation', 'identity'],
+    'task submit': ['store', 'profile', 'module', 'operation', 'input', 'run-dir', 'submission-id', 'simulation', 'identity', 'extension-review'],
     'task status': ['run-dir'], 'task cancel': ['run-dir'], 'task reconcile': ['run-dir'],
     'task submission-status': ['store', 'submission-id', 'run-dir'],
     ...Object.fromEntries(['init', 'start', 'status', 'stop'].map(name => ['simulation ' + name, ['directory']])),
@@ -69,6 +75,14 @@ export async function main(argv: string[]) {
     options[key.slice(2)] = value;
   }
   const required = (...names: string[]) => { for (const name of names) if (!options[name]) fail('inputInvalid', '需要 --' + name); };
+  if (group === 'extension') {
+    required('directory');
+    if (action === 'inspect') return inspectLocalExtension(options.directory!, options.endpoints);
+    required('trust');
+    if (action === 'verify') return verifyLocalExtension(options.directory!, options.trust!);
+    required('out');
+    return freezeLocalExtension({ directory: options.directory!, endpointsFile: options.endpoints, trustFile: options.trust!, out: options.out! });
+  }
   if (group === 'workflow') {
     required('run-dir');
     if (action === 'status') return workflowStatus(options['run-dir']!);
@@ -98,7 +112,7 @@ export async function main(argv: string[]) {
     }
     required('store', 'profile', 'module', 'operation', 'input');
     return submitTask({ store: options.store!, profile: options.profile!, module: options.module!, operation: options.operation!, input: options.input!, runDir: options['run-dir']!,
-      submissionId: options['submission-id'], simulation: options.simulation, identity: options.identity });
+      submissionId: options['submission-id'], simulation: options.simulation, identity: options.identity, extensionReview: options['extension-review'] });
   }
   if (group === 'module' && (action === 'inspect' || ((action === 'list' || action === 'ops' || action === 'op-schema') && options.directory))) {
     if (options.store) fail('inputInvalid', '--store 与 --directory 只能选择一个');

@@ -19,7 +19,9 @@ import { verifyArtifacts } from '../persistence/artifacts.js';
 import { requireSimulationDriver, type Simulation } from '../runtime/simulation-contract.js';
 import { assertFrameworkNode, frameworkRoot, frameworkDigest } from '../runtime/framework.js';
 import { checkIdentity, executionServices, type ExecutionIdentity } from '../services/contracts.js';
-import { invoiceApprovalEnv } from '../services/invoice-mark.js';
+import { invoiceApprovalContext, invoiceReadProvider, invoiceScope, invoiceWriteContract, isInvoiceMark, type InvoiceWritePlan } from '../services/invoice-mark.js';
+import { parseWriteApprovalRef, verifyWriteApproval, writeApprovalEnv } from '../services/write-approvals.js';
+import { prepareTaskLocalExtension, verifyTaskLocalExtension } from './local-extension-task.js';
 export { frameworkRoot, frameworkDigest } from '../runtime/framework.js';
 function storageFailureHint(directory: string) {
   // Diagnostic-only: bounded, private, regular file. This can classify a failure, never authorize a release or success.
@@ -42,7 +44,7 @@ export function loadPlan(directory: string): TaskPlan {
   if (plan.schemaVersion !== 2 || plan.kind !== 'xhy-journal-task' || digest(body) !== planDigest) fail('versionMismatch', '需要当前日志协议的完整计划；旧任务使用原执行器');
   return plan;
 }
-export interface SubmitOptions { store: string; profile?: string; module: string; operation: string; input: string; runDir: string; submissionId?: string; simulation?: string;
+export interface SubmitOptions { store: string; profile?: string; module: string; operation: string; input: string; runDir: string; submissionId?: string; simulation?: string; extensionReview?: string;
   identity?: string; retainedIdentity?: ExecutionIdentity; retainedSimulation?: Simulation; retained?: NonNullable<TaskPlan['parentWorkflow']>; signal?: AbortSignal }
 function submissionLocation(root: string, submissionId: string) {
   if (!/^[a-zA-Z0-9._-]{1,128}$/.test(submissionId)) fail('inputInvalid', 'submissionId 必须为 1–128 位字母、数字、点、下划线或连字符');
@@ -95,6 +97,10 @@ export async function submitTask(options: SubmitOptions) {
   const operation = source.manifest.operations.find(o => o.id === options.operation);
   if (!operation) fail('inputInvalid', '模块没有该操作');
   assertOperationAllowed(selected.operationPolicy, operation);
+  const localExtension = prepareTaskLocalExtension(options.extensionReview, store.root, source, operation);
+  if (localExtension && (options.identity || options.simulation || options.retained)) {
+    fail('identityDenied', '受评审扩展只接受单任务提交，身份和合成服务绑定须为空。');
+  }
   const resolvedLimits = effectiveLimits(source.manifest, operation);
   if (options.identity && (operation.executor ?? 'isolated').startsWith('legacy-')) fail('inputInvalid', operation.executor + ' 操作不接受 --identity；身份由原执行器按输入核对');
   if ((options.simulation || options.retainedSimulation) && operation.executor === 'legacy-write-isolated') fail('inputInvalid', 'legacy-write-isolated 不接受合成写绑定');
@@ -112,17 +118,30 @@ export async function submitTask(options: SubmitOptions) {
     : options.retainedSimulation ? requireSimulationDriver('checkSimulation')(structuredClone(options.retainedSimulation)) : undefined;
   const taskId = randomUUID(), submissionId = options.submissionId ?? taskId;
   const requestDigest = digest({ directory, module: selected, installation: installation.recordDigest, operation: options.operation, input, framework,
-    simulation: simulation ?? null, profileDigest: compiled.digest, ...(identity ? { identity, services } : {}), ...(options.retained ? { parentWorkflow: options.retained } : {}) });
+    simulation: simulation ?? null, profileDigest: compiled.digest, ...(identity ? { identity, services } : {}),
+    ...(localExtension ? { localExtension: localExtension.review } : {}), ...(options.retained ? { parentWorkflow: options.retained } : {}) });
   const { directory: submissions, key: submissionKey, file: submissionFile } = submissionLocation(store.root, submissionId);
   options.signal?.throwIfAborted();
   fs.mkdirSync(submissions, { recursive: true });
   const lease = acquireLease(path.join(submissions, '.lock-' + submissionKey));
   const receipt = { submissionId, taskId, runDir: directory };
+  let invoiceWrite: InvoiceWritePlan | undefined;
   let reserved = false;
   try {
     try {
       if (fs.existsSync(submissionFile)) return observeSubmission(submissionFile, submissionId, directory, requestDigest);
       if (fs.existsSync(directory)) fail('inputInvalid', '新提交不能覆盖已有任务目录');
+      if (isInvoiceMark(selected.id, operation.id)) {
+        const scope = invoiceScope(input, identity);
+        const rawApproval = process.env[writeApprovalEnv];
+        invoiceWrite = { contract: invoiceWriteContract };
+        invoiceReadProvider(invoiceWrite, services);
+        if (rawApproval !== undefined) {
+          const approval = parseWriteApprovalRef(rawApproval);
+          verifyWriteApproval(approval, invoiceApprovalContext(submissionId, scope, input));
+          invoiceWrite.approval = approval;
+        }
+      }
       durableWrite(submissionFile, { ...receipt, requestDigest });
       reserved = true;
     } finally { lease.release(); }
@@ -132,14 +151,22 @@ export async function submitTask(options: SubmitOptions) {
       : await waitForStore(() => prepared!.pin(taskId, 'task'), wait);
     if (reference.plan.digest !== compiled.digest) fail('versionMismatch', '提交期间组合配置变化，未启动 worker');
     // A private exact package copy decouples an executing attempt from later source edits/uninstall.
-    fs.cpSync(source.root, path.join(directory, 'package'), { recursive: true, force: false, errorOnExist: true });
-    assertPinned({ ...source, root: path.join(directory, 'package'), digest: selected.digest });
+    const frozenPackage = { ...source, root: path.join(directory, 'package'), digest: selected.digest };
+    fs.cpSync(source.root, frozenPackage.root, { recursive: true, force: false, errorOnExist: true });
+    assertPinned(frozenPackage);
+    if (localExtension) {
+      if (localExtension.endpoints) durableWrite(path.join(directory, 'extra-endpoints.json'), localExtension.endpoints);
+      durableWrite(path.join(directory, 'review.json'), localExtension.review);
+    }
     for (const name of ['work', 'artifacts']) fs.mkdirSync(path.join(directory, name));
     const body = { schemaVersion: 2 as const, kind: 'xhy-journal-task' as const, taskId, store: store.root, referenceDigest: reference.referenceDigest,
       module: selected.id, version: selected.version, operation: options.operation, executionBoundary: operation.executor ?? 'isolated', input, config: selected.config,
       packageDigest: selected.digest, runtime: installation.runtime, limits: resolvedLimits, frameworkDigest: framework,
-      submissionId, requestDigest, ...(identity ? { identity, services } : {}), ...(simulation ? { simulation } : {}), ...(options.retained ? { parentWorkflow: options.retained } : {}) };
+      submissionId, requestDigest, ...(identity ? { identity, services } : {}), ...(simulation ? { simulation } : {}),
+      ...(invoiceWrite ? { invoiceWrite } : {}), ...(localExtension ? { localExtension: localExtension.review } : {}),
+      ...(options.retained ? { parentWorkflow: options.retained } : {}) };
     const plan: TaskPlan = { ...body, planDigest: digest(body) };
+    if (localExtension) verifyTaskLocalExtension(directory, plan, frozenPackage, 'start');
     durableWrite(path.join(directory, 'plan.json'), plan);
     const control = { taskId, pipe: '\\\\.\\pipe\\xhy-task-' + randomUUID(), token: randomUUID() + randomUUID() };
     durableWrite(path.join(directory, 'control.json'), control);
@@ -149,9 +176,6 @@ export async function submitTask(options: SubmitOptions) {
     let child;
     try {
       const env = cleanEnvironment(path.join(directory, 'work'));
-      if (selected.id === 'invoice' && operation.id === 'orders.mark-invoiced' && process.env[invoiceApprovalEnv]) {
-        env[invoiceApprovalEnv] = process.env[invoiceApprovalEnv];
-      }
       child = spawn(process.execPath, [path.join(frameworkRoot, 'dist/apps/supervisor/main.js'), directory], {
         cwd: directory, detached: true, windowsHide: true, stdio: ['ignore', output, output], env,
       });
@@ -173,8 +197,10 @@ export async function submitTask(options: SubmitOptions) {
 }
 export function taskStatus(runDir: string): Record<string, Json> {
   const directory = regularPath(runDir), plan = loadPlan(directory);
+  const extension: Record<string, Json> = plan.localExtension ? { localExtension: plan.localExtension as unknown as Json } : {};
   let journal = readJournal(directory, plan), state = projectJournal(journal.events);
   if (!journal.events.length) return { taskId: plan.taskId, status: 'acceptance-unknown', cleanupStatus: 'unknown', executionBoundary: plan.executionBoundary ?? 'isolated',
+    ...extension,
     ...(plan.executionBoundary === 'legacy-write-isolated' ? { writeTracking: 'legacy-executor' } : {}) };
   if (state.status === 'running') {
     const owner = processIdentity(state.supervisorPid as number, state.supervisorTicks as string);
@@ -207,7 +233,7 @@ export function taskStatus(runDir: string): Record<string, Json> {
     try { state.artifacts = verifyArtifacts(directory, journal.events); }
     catch (error) { state.status = 'needsReview'; state.error = publicError(error) as unknown as Json; state.output = null; }
   }
-  return { ...state, executionBoundary: plan.executionBoundary ?? 'isolated',
+  return { ...state, ...extension, executionBoundary: plan.executionBoundary ?? 'isolated',
     ...(plan.executionBoundary === 'legacy-write-isolated' ? { writeTracking: 'legacy-executor' } : {}) };
 }
 export async function cancelTask(runDir: string) {

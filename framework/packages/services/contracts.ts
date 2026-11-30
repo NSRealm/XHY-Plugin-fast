@@ -75,17 +75,18 @@ const adminReadInput = object(
   },
   ['method', 'path', 'params']
 );
-const adminRequestOutput = object(
-  {
+const adminWriteOutput = {
+  oneOf: [object({
     errno: { const: 0 },
     errmsg: { type: 'string' },
     data: {},
     identity: object({ shId: digitsField, branchId: digitsField, adminId: digitsField }),
-  },
-  ['errno', 'data', 'identity']
-);
-const adminWriteOutput = {
-  oneOf: [adminRequestOutput, object({ status: { const: 'blocked' }, reason: { type: 'string' } })],
+    invoiceVerification: {
+      type: 'array', minItems: 1, maxItems: 100,
+      items: object({ notifyId: positiveDigitsField, outTradeNo: { type: 'string', minLength: 1, maxLength: 100 },
+        invoiceStatus: { type: ['integer', 'null'] }, verified: { type: 'boolean' } }),
+    },
+  }, ['errno', 'data', 'identity']), object({ status: { const: 'blocked' }, reason: { type: 'string' } })],
 };
 const adminReadOutput = object(
   {

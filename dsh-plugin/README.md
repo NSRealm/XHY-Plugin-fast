@@ -86,6 +86,8 @@ Pop-Location
 
 `xhy_domains.framework.distReady` 表示 CLI 文件可读。`executionReady` 汇总系统 Node、运行依赖、JobHost 和框架文件的核验。缺件和错配见 `issues`。发票标记默认提交只读逐单预检，需要框架就绪和普通协会会话。实际标记同时要求 `submit: true` 和 `input.args.dryRun: false`。含无需开票订单的批次还需用户在当前对话的 Harness 授权卡片核对并选择「允许一次」。详情见 [发票域使用说明](../plugins/invoice/README.md)。
 
+开票授权由宿主保存到插件数据目录，有效期 5 分钟，和原提交、协会身份、已核对的目标及参数绑定。对话与 HTTP 提交都使用同一预检和派发保护。开票任务的写入受理与业务核验各有回执。通过原任务 ID 执行 `reconcile` 时，`invoiceReadback` 展示只读核验结果，`recovery.sentRequests` 记录复核期间的写请求数。
+
 接口搜索支持关键词、路径前缀、服务、编码、路径类型和契约状态筛选，最多每页 50 条。服务、HTTP 方法、编码和路径共同匹配契约。历史在线证据记录决定 `verified-read` 与 `verified-write`，静态发现用 `static-candidate-only` 表示。返回的 `domainOpRefs` 可以直接用于查操作 Schema。
 
 结果带有 `verifiedReadPilot` 时，可把该对象中的契约 ID、方法和路径用于 `xhy_verified_read`。再通过 `xhy_op_schema` 查看 `verified-read.query` 的参数要求。首批契约和结果产物格式见 [只读试点说明](../plugins/verified-read/README.md)。
@@ -97,6 +99,8 @@ Pop-Location
 离线验收可用 [合成文章输入](../test-fixtures/dsh-article-convert.json) 调 `xhy_task_submit`，设置 `domain=article-convert`、`operation=convert`、`waitMs=0`。用回执的任务 ID 调 `xhy_task_status`，等待 `completed`，按对应回执核对 `articles.json` 与正文 HTML 的 SHA-256。
 
 已安装域运行前只核对对应 ID 和精确版本。模块仓库按所选系统解释器区分，升级解释器后新任务会安装到对应仓库。已有任务沿用其原仓库与解释器绑定。任务受理未知或已有写入回执时，用原任务 ID 和运行目录查询或核验。框架也支持 `task submission-status --store <仓库> --submission-id <原键> --run-dir <原目录>`。
+
+操作浏览地址支持模块和操作 ID 中的点号。DSH 业务运行使用已登记的标准域。`local.*` 开发包的快照评审和无平台服务的单任务验收由框架 CLI 提供。见 [本地扩展离线评审](../framework/README.md#本地扩展离线评审)。
 
 升级或回退时保留已验收的安装目录和任务数据。让新任务使用所选发布版，已有任务的恢复由原框架摘要对应的安装目录处理。框架的 `--runtime` 仍指定模块工作进程解释器。
 

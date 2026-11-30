@@ -6,6 +6,7 @@ const path = require('node:path');
 const ROOT = path.resolve(__dirname, '..');
 const ENDPOINTS_DIR = path.join(ROOT, 'contracts', 'endpoints');
 const OUT_FILE = path.join(ROOT, 'framework', 'packages', 'services', 'admin-endpoint-catalog.ts');
+const invoiceWriteId = 'admin.invoice.mark-invoiced.v1';
 
 // Additional verified production /admin endpoints used by native domain plugins
 // that are not yet individually materialized in contracts/endpoints/*.json.
@@ -88,6 +89,9 @@ function renderTs({ exact, patterns }) {
     }),
     '];',
     '',
+    '// Frozen for the dedicated invoice operation. Does not confer a general write grant.',
+    `export const INVOICE_WRITE_CONTRACT = ${JSON.stringify(invoiceWriteContract(exact), null, 2)} as const;`,
+    '',
     'export function lookupAdminEndpointEffect(method: AdminHttpMethod, apiPath: string): AdminEndpointEffect | null {',
     '  const exact = ADMIN_EXACT_ENDPOINTS.get(`${method} ${apiPath}`);',
     '  if (exact) return exact;',
@@ -99,6 +103,32 @@ function renderTs({ exact, patterns }) {
     '',
   ];
   return lines.join('\n');
+}
+
+function invoiceWriteContract(exact) {
+  const registry = require('../packages/core/registry.cjs').loadRegistry();
+  const write = registry.contracts[invoiceWriteId];
+  const read = registry.contracts[write?.verification?.readContractId];
+  const pin = (contract, effect, method) => {
+    const source = contract && exact.find(row => row.method === method && row.path === contract.path && row.effect === effect)?.source;
+    const evidence = registry.catalog.evidence.some(row => row.contractId === contract?.contractId &&
+      row.kind === `online-${effect}` && row.environment === 'production' && row.outcome === 'passed' && row.scope.authKind === 'admin');
+    const contractPath = 'endpoints/' + source;
+    if (!source || !registry.catalog.contractFiles.includes(contractPath) ||
+        !evidence || contract.effect !== effect || contract.service !== 'admin' || contract.encoding !== method ||
+        contract.authKind !== 'admin' || contract.scope.association !== 'shId') {
+      throw Error('开票回查底座只接受有对应线上证据的精确协会契约。');
+    }
+    return {
+      contractId: contract.contractId,
+      contractVersion: contract.contractId.split('.').at(-1),
+      contractPath: 'contracts/' + contractPath,
+      contractDigest: registry.contractHashes[contract.contractId],
+      method,
+      path: contract.path,
+    };
+  };
+  return { write: pin(write, 'write', 'form'), read: pin(read, 'read', 'json'), verification: write.verification };
 }
 
 function main(argv = process.argv.slice(2)) {

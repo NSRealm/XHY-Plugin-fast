@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { loadPlan, frameworkDigest } from './tasks.js';
 import { Journal, projectJournal } from '../persistence/journal.js';
 import { verifyArtifacts } from '../persistence/artifacts.js';
-import { EffectCoordinator, unresolvedEffects, effectReceipts } from '../persistence/effects.js';
+import { EffectCoordinator, effectAllowsTaskOutput, unresolvedEffects, effectReceipts } from '../persistence/effects.js';
 import { ModuleStore } from '../registry/store.js';
 import { inspect } from '../registry/index.js';
 import { readJson } from '../registry/files.js';
@@ -12,7 +12,10 @@ import { regularPath, atomicWrite, waitForStore } from '../registry/storage.js';
 import { verifyRuntime } from '../registry/runtime.js';
 import { processIdentity } from '../windows-process/index.js';
 import { fail } from '../protocol/errors.js';
-import type { Json } from '../protocol/json.js';
+import { digest, type Json } from '../protocol/json.js';
+import { executionServices } from '../services/contracts.js';
+import { reconcileInvoiceWrite } from './invoice-recovery.js';
+import { verifyTaskLocalExtension } from './local-extension-task.js';
 
 /** Explicit local repair/reconciliation, never a worker restart or send retry. */
 export async function reconcileTask(runDir: string) {
@@ -21,7 +24,15 @@ export async function reconcileTask(runDir: string) {
   const store = new ModuleStore(plan.store), retained = await waitForStore(() => store.resolveReference(plan.taskId));
   if (retained.reference.referenceDigest !== plan.referenceDigest) fail('versionMismatch', '任务精确引用不匹配');
   verifyRuntime(plan.runtime);
-  if (inspect(path.join(directory, 'package')).digest !== plan.packageDigest) fail('versionMismatch', '任务模块包摘要变化');
+  const module = inspect(path.join(directory, 'package'));
+  if (module.digest !== plan.packageDigest) fail('versionMismatch', '任务模块包摘要变化');
+  verifyTaskLocalExtension(directory, plan, module, 'reconcile');
+  if (plan.invoiceWrite) {
+    const operation = module.manifest.operations.find(item => item.id === plan.operation);
+    if (!operation) fail('versionMismatch', '原开票操作不可用。');
+    const services = executionServices(module.manifest, operation, retained.reference.plan.platformServices ?? {}, plan.identity, retained.reference.plan.services);
+    if (digest(services) !== digest(plan.services ?? [])) fail('versionMismatch', '回查服务与原任务引用不一致。');
+  }
   const journal = new Journal(directory, plan, true);
   try {
     const state = projectJournal(journal.events);
@@ -39,18 +50,22 @@ export async function reconcileTask(runDir: string) {
     const confirmed = cleanup === 'verified' || cleanup === 'not-started';
     const coordinator = plan.simulation ? new EffectCoordinator(journal, store, plan.simulation, plan.frameworkDigest, plan.referenceDigest) : null;
     await coordinator?.reconcile(confirmed);
+    const readRequests = confirmed ? await reconcileInvoiceWrite(plan, journal) : 0;
     const pending = unresolvedEffects(journal.events), effects = effectReceipts(journal.events);
     const previousStatus = state.status;
     if (state.status === 'prepared') { state.executionStatus = 'failed'; state.status = 'failed'; }
     if (state.status === 'running') { state.executionStatus = 'failed'; state.status = 'failed'; }
     if (pending.length || !confirmed) state.status = 'needsReview';
-    else if (state.executionStatus === 'completed' && Object.hasOwn(state, 'candidateOutput') && effects.every(e => e.outcome === 'accepted' && e.verification === 'passed')) {
-      state.status = 'completed'; state.output = state.candidateOutput!;
+    else if (state.executionStatus === 'completed' && Object.hasOwn(state, 'candidateOutput') && effects.every(e => effectAllowsTaskOutput(e, Boolean(plan.simulation)))) {
+      const readback = plan.invoiceWrite ? projectJournal(journal.events).invoiceReadback : undefined;
+      state.status = 'completed'; state.output = readback ?? state.candidateOutput!;
     } else if (state.status === 'needsReview') state.status = state.cancelRequested ? 'cancelled' : 'failed';
     if (state.status === 'completed') state.error = null;
     state.cleanupStatus = cleanup; state.effects = effects as unknown as Json; state.artifacts = artifacts;
     state.reconciledAt = new Date().toISOString();
-    state.recovery = { attemptId: randomUUID(), mode: 'verification-only', previousStatus: previousStatus ?? null, sentRequests: 0 };
+    state.recovery = { attemptId: randomUUID(), mode: 'verification-only', previousStatus: previousStatus ?? null, sentRequests: 0,
+      ...(plan.localExtension ? { localExtensionVerified: true } : {}),
+      ...(plan.invoiceWrite ? { readRequests } : {}) };
     delete state.journal;
     journal.append('task.reconciled', state.recovery as Record<string, Json>);
     journal.append('state.recorded', { state });

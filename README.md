@@ -4,7 +4,8 @@
 
 - **运行环境** Windows 10/11。域框架使用电脑已安装的 Windows x64 Node 24 或更新版本。离线文章转换使用已安装的 64 位 Python 3.10–3.x。DSH 通过 PATH 选择 Node，并通过 PATH 或 Windows Python Launcher 查找 Python。
 - **DSH 安装** 在桌面版填写已发布的 npm 包名或 GitHub 发布标签地址。生成发布包与验证安装的步骤见 [DSH 安装说明](dsh-plugin/README.md)。
-- **订单开票状态** 先逐单预检。含「无需开票」订单的批次提交时，需用户在 DeepSeek Harness 对话中授权。见 [发票域使用说明](plugins/invoice/README.md)。
+- **订单开票状态** 逐单预检和回查。含「无需开票」的批次由 Harness 对话授权一次。受理未知时用原任务 ID 执行只读核验。见 [发票域使用说明](plugins/invoice/README.md)。
+- **本地扩展评审** 使用框架 CLI 静态检查 `local.*` 包，按宿主信任清单冻结模块和端点摘要，并将评审快照绑定到无平台服务的本地任务。见 [本地扩展离线评审](framework/README.md#本地扩展离线评审)。
 - **快速入口**：先读 [功能清单.md](功能清单.md) 与 [AGENTS.md](AGENTS.md)
 - **历史变更**：完整版本演进记录见 [CHANGELOG.md](CHANGELOG.md)
 

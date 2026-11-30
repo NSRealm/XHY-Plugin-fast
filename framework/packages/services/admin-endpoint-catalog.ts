@@ -188,6 +188,34 @@ export const ADMIN_PATTERN_ENDPOINTS: readonly AdminPatternEndpoint[] = [
   { method: "form", pattern: "/questionnaire/{id}/questionnaireDelete", regex: new RegExp("^/questionnaire/[0-9]{1,20}/questionnaireDelete$"), effect: "write" },
 ];
 
+// Frozen for the dedicated invoice operation. Does not confer a general write grant.
+export const INVOICE_WRITE_CONTRACT = {
+  "write": {
+    "contractId": "admin.invoice.mark-invoiced.v1",
+    "contractVersion": "v1",
+    "contractPath": "contracts/endpoints/admin.invoice.mark-invoiced.v1.json",
+    "contractDigest": "d1fa9fde60c897e07188dc97813464aa377426602f7626b6d4a406e4326b12a2",
+    "method": "form",
+    "path": "/pay_notify/batchInvoice"
+  },
+  "read": {
+    "contractId": "admin.invoice.orders.list.v1",
+    "contractVersion": "v1",
+    "contractPath": "contracts/endpoints/admin.invoice.orders.list.v1.json",
+    "contractDigest": "2336dd62c70adbec9a52ca31ffb0227efcb6a8574ac16f110d4f568b17539abe",
+    "method": "json",
+    "path": "/pay_notify/orderList"
+  },
+  "verification": {
+    "readContractId": "admin.invoice.orders.list.v1",
+    "targetParam": "notifyIds",
+    "lookupParam": "outTradeNo",
+    "rowIdField": "id",
+    "statusField": "invoiceStatus",
+    "equals": 1
+  }
+} as const;
+
 export function lookupAdminEndpointEffect(method: AdminHttpMethod, apiPath: string): AdminEndpointEffect | null {
   const exact = ADMIN_EXACT_ENDPOINTS.get(`${method} ${apiPath}`);
   if (exact) return exact;

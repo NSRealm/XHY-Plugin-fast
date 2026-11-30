@@ -4,6 +4,7 @@ import { fail } from '../protocol/errors.js';
 import { contract, compileSchema, validate } from '../protocol/schema.js';
 import { readJson, packagePath } from '../registry/files.js';
 import { effectiveLimits, inspect } from '../registry/index.js';
+import { isLocalExtensionId } from '../registry/local-extensions.js';
 import { ModuleStore } from '../registry/store.js';
 import { assertOperationAllowed, matchExtension, type Profile } from '../composition/profile.js';
 import type { RuntimePin } from '../registry/runtime.js';
@@ -117,6 +118,7 @@ export function compileWorkflow(store: ModuleStore, profile: { profile: Profile;
     return inspections.get(id)!;
   };
   const target = (moduleId: string, operationId: string): WorkflowTarget => {
+    if (isLocalExtensionId(moduleId)) fail('identityDenied', 'local.* 扩展须通过绑定评审快照的单任务提交。');
     const compiled = composition.modules.find(m => m.id === moduleId), installation = installations.find(m => m.id === moduleId && m.version === compiled?.version && m.status === 'available');
     if (!compiled || !installation || !('runtime' in installation)) fail('dependencyUnavailable', '工作流模块未固定在 Profile 中');
     const checked = inspectModule(moduleId, installation.recordDigest);

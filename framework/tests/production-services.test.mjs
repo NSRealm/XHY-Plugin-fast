@@ -4,8 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { ServiceBroker } from '../dist/packages/services/broker.js';
-import { bindInvoiceApproval } from '../dist/packages/services/invoice-mark.js';
+import { invoiceApprovalContext, invoiceApprovalTarget, invoiceEffectId, invoiceWriteContract } from '../dist/packages/services/invoice-mark.js';
+import { issueWriteApproval, writeApprovalEnv } from '../dist/packages/services/write-approvals.js';
 import { executionServices, checkIdentity, checkProvider } from '../dist/packages/services/contracts.js';
 import {
   signAdminParams,
@@ -18,10 +21,15 @@ import {
 } from '../dist/packages/services/xhy-admin.js';
 import { compileProfile } from '../dist/packages/composition/profile.js';
 import { inspect } from '../dist/packages/registry/index.js';
+import { ModuleStore } from '../dist/packages/registry/store.js';
+import { durableWrite } from '../dist/packages/registry/storage.js';
 import { frameworkDigest } from '../dist/packages/runtime/framework.js';
 import { unresolvedEffects, effectReceipts } from '../dist/packages/persistence/effects.js';
-import { projectJournal } from '../dist/packages/persistence/journal.js';
+import { Journal, projectJournal } from '../dist/packages/persistence/journal.js';
 import { processIdentity } from '../dist/packages/windows-process/index.js';
+import { digest } from '../dist/packages/protocol/json.js';
+import { submitTask, submissionStatus, taskStatus } from '../dist/packages/supervisor/tasks.js';
+import { reconcileTask } from '../dist/packages/supervisor/reconcile.js';
 
 const FAKE_SESSION = {
   schema: 1,
@@ -50,23 +58,24 @@ function makeProvider() {
   });
 }
 
-function makeNativeModule(dir, { effect = 'externalRead', requires }) {
+function makeNativeModule(dir, { effect = 'externalRead', requires, id = 'native.test-mod', operation = 'run',
+  inputSchema = { type: 'object', additionalProperties: false, properties: {} } }) {
   fs.mkdirSync(path.join(dir, 'schemas'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'worker.mjs'), 'export async function run() { return { ok: true }; }\n');
   fs.writeFileSync(path.join(dir, 'selftest.mjs'), 'console.log("ok");\n');
-  fs.writeFileSync(path.join(dir, 'schemas/in.json'), JSON.stringify({ type: 'object', additionalProperties: false, properties: {} }));
+  fs.writeFileSync(path.join(dir, 'schemas/in.json'), JSON.stringify(inputSchema));
   fs.writeFileSync(path.join(dir, 'schemas/out.json'), JSON.stringify({ type: 'object', additionalProperties: false, required: ['ok'], properties: { ok: { type: 'boolean' } } }));
   fs.writeFileSync(path.join(dir, 'module.json'), JSON.stringify({
     manifestVersion: 1,
-    id: 'native.test-mod',
+    id,
     version: '1.0.0',
     hostApi: '^1.0.0',
     kind: 'business',
     runtime: { kind: 'node', entry: 'worker.mjs', version: '>=24.0.0' },
-    provides: [{ interface: 'native.test/v1', operation: 'run', version: '1.0.0' }],
+    provides: [{ interface: 'native.test/v1', operation, version: '1.0.0' }],
     requires,
     operations: [{
-      id: 'run',
+      id: operation,
       inputSchema: 'schemas/in.json',
       outputSchema: 'schemas/out.json',
       effect,
@@ -214,7 +223,7 @@ test('ServiceBroker xhy.admin.write/v1 records durable receipts, blocks replay, 
   assert.equal(ok.error, undefined);
   assert.equal(ok.output.data.id, '14277477152018432');
   assert.equal(ok.receipt.outcome, 'accepted');
-  assert.equal(ok.receipt.verification, 'passed');
+  assert.equal(ok.receipt.verification, 'not_run');
   assert.equal(unresolvedEffects(eventsA).length, 0);
   // Replay with same effectId must be rejected before fetch
   await assert.rejects(() => brokerA.invokeService(corrA, writeHandleA, 'w2', { method: 'json', path: '/form/save', params: { label: 'test' } }, 'eff-1'), { code: 'protocolViolation' });
@@ -255,11 +264,13 @@ test('ServiceBroker xhy.admin.write/v1 records durable receipts, blocks replay, 
 });
 
 test('invoice writes recheck live orders and require a fresh chat approval bound to the exact submission', async t => {
-  t.after(resetAdminTransport);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-invoice-approval-'));
+  t.after(() => { resetAdminTransport(); fs.rmSync(tmp, { recursive: true, force: true }); });
   const provider = makeProvider();
   const { shId, branchId, adminId } = FAKE_SESSION;
   const identity = checkIdentity({ kind: 'association', shId, branchId, adminId });
-  const services = [{ provider, interface: 'xhy.admin.write/v1', operation: 'write', effect: 'externalWrite', serviceVersion: '1.0.0', source: 'platform', scope: 'identity' }];
+  const services = ['write', 'read'].map(operation => ({ provider, interface: `xhy.admin.${operation}/v1`, operation,
+    effect: operation === 'write' ? 'externalWrite' : 'externalRead', serviceVersion: '1.0.0', source: 'platform', scope: 'identity' }));
   const orderId = '9223372036854775801';
   const currentOrders = [
     { id: orderId, outTradeNo: 'NO_INVOICE', payStatus: 1, invoiceStatus: '-1', shId, branchId },
@@ -271,7 +282,10 @@ test('invoice writes recheck live orders and require a fresh chat approval bound
   ];
   const batch = { method: 'form', path: '/pay_notify/batchInvoice', params: { shId, notifyIds: '22,' + orderId }, invoiceSelection };
   const submissionId = 'fixture-invoice';
-  const binding = { submissionId, value: bindInvoiceApproval(submissionId, FAKE_SESSION, invoiceSelection) };
+  const taskInput = { target: { shId, branchId }, identity: { adminId }, args: { outTradeNos: ['NO_INVOICE', 'PENDING'], dryRun: false } };
+  const binding = { ...invoiceApprovalContext(submissionId, FAKE_SESSION, taskInput), ...invoiceApprovalTarget(FAKE_SESSION, invoiceSelection) };
+  const directory = path.join(tmp, 'approvals');
+  const approval = issueWriteApproval(directory, binding);
   let trace = [];
   registerAdminTransport({
     loadSession: () => FAKE_SESSION,
@@ -287,20 +301,21 @@ test('invoice writes recheck live orders and require a fresh chat approval bound
       trace.push('write:' + params.get('notifyIds'));
       assert.equal(params.get('shId'), shId);
       assert.equal(params.has('invoiceSelection'), false);
+      for (const row of currentOrders) if (params.get('notifyIds').split(',').includes(row.id)) row.invoiceStatus = 1;
       return { ok: true, status: 200, text: async () => '{"errno":0,"data":{}}' };
     },
   });
-  const invoke = async (input, { invoiceApproval, invocationSignal } = {}) => {
+  const invoke = async (input, { write = { contract: invoiceWriteContract, submissionId, input: taskInput }, invocationSignal } = {}) => {
     trace = [];
     const events = [];
     const correlation = { runId: randomUUID(), invocationId: randomUUID(), attemptId: randomUUID() };
     const broker = new ServiceBroker({
       correlation, identity, services, invocationSignal,
-      invoiceApproval,
+      invoiceWrite: write,
       record: (type, payload) => events.push({ type, payload }),
     });
     try {
-      const result = await broker.invokeService(correlation, broker.grants()[0].serviceHandle, 'write', input, 'invoice');
+      const result = await broker.invokeService(correlation, broker.grants()[0].serviceHandle, 'write', input, invoiceEffectId);
       return { ...result, events };
     } finally { broker.revoke(); }
   };
@@ -312,7 +327,7 @@ test('invoice writes recheck live orders and require a fresh chat approval bound
 
   const missing = await invoke({ method: batch.method, path: batch.path, params: batch.params });
   noSend(missing);
-  assert.equal(missing.error.code, 'inputInvalid');
+  assert.match(missing.output.reason, /预检订单范围/);
   assert.deepEqual(trace, []);
   noSend(await invoke({ ...batch, params: { shId, notifyIds: orderId } }));
 
@@ -324,37 +339,204 @@ test('invoice writes recheck live orders and require a fresh chat approval bound
   const denied = await invoke(batch);
   noSend(denied);
   assert.match(denied.output.reason, /对话中授权/);
-  assert.deepEqual(trace, ['read:NO_INVOICE', 'read:PENDING']);
+  assert.deepEqual(trace, []);
+
+  const withoutContract = await invoke(batch, { write: null });
+  noSend(withoutContract);
+  assert.equal(withoutContract.error.code, 'identityDenied');
 
   const abort = new AbortController();
   abort.abort();
-  noSend(await invoke(batch, { invoiceApproval: binding, invocationSignal: abort.signal }));
+  const write = { contract: invoiceWriteContract, submissionId, input: taskInput, approval };
+  noSend(await invoke(batch, { write, invocationSignal: abort.signal }));
   assert.deepEqual(trace, []);
-  noSend(await invoke(batch, { invoiceApproval: { ...binding, submissionId: 'other-submission' } }));
-  noSend(await invoke(batch, { invoiceApproval: { ...binding, value: '0000000000000.' + binding.value.split('.')[1] } }));
+  noSend(await invoke(batch, { write: { ...write, submissionId: 'other-submission' } }));
+  noSend(await invoke(batch, { write: { ...write, input: { ...taskInput, args: { ...taskInput.args, batchKey: 'changed' } } } }));
+  noSend(await invoke(batch, { write: { ...write, approval: issueWriteApproval(directory, binding, Date.now() - 300_001) } }));
+  noSend(await invoke(batch, { write: { ...write, approval: issueWriteApproval(directory, { ...binding, canonicalParamsDigest: '0'.repeat(64) }) } }));
 
   currentOrders[1].payStatus = 0;
-  const changed = await invoke(batch, { invoiceApproval: binding });
+  const changed = await invoke(batch, { write });
   noSend(changed);
   assert.match(changed.output.reason, /发送前未能确认/);
   assert.deepEqual(trace, ['read:NO_INVOICE', 'read:PENDING']);
   currentOrders[1].payStatus = 1;
   currentOrders[0].invoiceStatus = 0;
   const changedInvoice = await invoke({ ...batch, invoiceSelection: [{ ...invoiceSelection[0], invoiceStatus: 0 }, invoiceSelection[1]] },
-    { invoiceApproval: binding });
+    { write });
   noSend(changedInvoice);
-  assert.match(changedInvoice.output.reason, /范围、状态或授权有效期已变化/);
+  assert.match(changedInvoice.output.reason, /身份、目标、契约或参数不匹配/);
   currentOrders[0].invoiceStatus = '-1';
 
-  const approved = await invoke(batch, { invoiceApproval: binding });
+  const approved = await invoke(batch, { write });
   assert.equal(approved.receipt.outcome, 'accepted');
-  assert.deepEqual(trace, ['read:NO_INVOICE', 'read:PENDING', 'write:22,' + orderId]);
+  assert.equal(approved.receipt.verification, 'passed');
+  assert.deepEqual(trace, ['read:NO_INVOICE', 'read:PENDING', 'write:22,' + orderId, 'read:NO_INVOICE', 'read:PENDING']);
+  assert.equal(approved.events.find(event => event.type === 'effect.receipt').payload.receipt.verification, 'not_run');
+  assert.equal(approved.events.find(event => event.type === 'effect.verified').payload.receipt.verification, 'passed');
   assert.equal(approved.events.find(event => event.type === 'effect.authorized').payload.invoiceApproval, 'dsh-chat');
+  const used = JSON.parse(fs.readFileSync(path.join(directory, approval.approvalId + '.used.json')));
+  assert.equal(used.approvalId, approval.approvalId);
+  assert.equal(used.recordDigest, approval.recordDigest);
+  assert.ok(used.usedAt >= Date.now() - 300_000);
 
-  const pending = await invoke({ ...batch, params: { shId, notifyIds: '22' }, invoiceSelection: [invoiceSelection[1]] });
+  currentOrders[0].invoiceStatus = '-1';
+  currentOrders[1].invoiceStatus = 0;
+  const reused = await invoke(batch, { write });
+  noSend(reused);
+  assert.match(reused.output.reason, /已消费/);
+
+  const pending = await invoke({ ...batch, params: { shId, notifyIds: '22' }, invoiceSelection: [invoiceSelection[1]] },
+    { write: { contract: invoiceWriteContract, submissionId, input: { ...taskInput, args: { notifyIds: ['22'], dryRun: false } } } });
   assert.equal(pending.receipt.outcome, 'accepted');
-  assert.deepEqual(trace, ['read:PENDING', 'write:22']);
+  assert.deepEqual(trace, ['read:PENDING', 'write:22', 'read:PENDING']);
   assert.equal(pending.events.find(event => event.type === 'effect.authorized').payload.invoiceApproval, undefined);
+});
+
+test('two independent processes cannot consume the same persisted authorization', async t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-approval-race-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const binding = { ...invoiceApprovalContext('approval-race', FAKE_SESSION, {}),
+    ...invoiceApprovalTarget(FAKE_SESSION, [{ notifyId: '22', outTradeNo: 'PENDING', invoiceStatus: -1 }]) };
+  const ref = issueWriteApproval(path.join(tmp, 'approvals'), binding);
+  const uri = new URL('../dist/packages/services/write-approvals.js', import.meta.url).href;
+  const script = `import { consumeWriteApproval } from ${JSON.stringify(uri)};
+    const { ref, binding, taskId } = JSON.parse(process.argv[1]);
+    try { consumeWriteApproval(ref, binding, taskId); console.log('used'); }
+    catch (error) { console.log(error.code); }`;
+  const run = taskId => promisify(execFile)(process.execPath, ['--input-type=module', '-e', script, JSON.stringify({ ref, binding, taskId })], { windowsHide: true });
+  const results = await Promise.all([run('task-a'), run('task-b')]);
+  assert.deepEqual(results.map(result => result.stdout.trim()).sort(), ['identityDenied', 'used']);
+});
+
+test('production invoice reconciliation reopens the journal and reads exact targets without replaying an uncertain write', async t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-invoice-recovery-'));
+  t.after(() => { resetAdminTransport(); fs.rmSync(tmp, { recursive: true, force: true }); });
+  const provider = makeProvider();
+  const { shId, branchId, adminId } = FAKE_SESSION;
+  const identity = checkIdentity({ kind: 'association', shId, branchId, adminId });
+  const selectors = [{ notifyId: '9223372036854775801', outTradeNo: 'RECOVERY', invoiceStatus: 0 }];
+  const invoiceWrite = { contract: invoiceWriteContract };
+  const input = { target: { shId, branchId }, identity: { adminId }, args: { outTradeNos: ['RECOVERY'], dryRun: false } };
+  const operation = 'orders.mark-invoiced';
+  const source = makeNativeModule(path.join(tmp, 'module'), { id: 'invoice', operation, effect: 'externalWrite', inputSchema: { type: 'object' },
+    requires: ['read', 'write'].map(op => ({ interface: `xhy.admin.${op}/v1`, version: '^1.0.0', optional: false, scope: 'identity' })) });
+  const store = new ModuleStore(path.join(tmp, 'store'));
+  store.initialize();
+  const installation = store.install(source.root);
+  const profile = { schemaVersion: 1, id: 'invoice-recovery', platformProviders: [provider],
+    modules: [{ id: 'invoice', version: '1.0.0', config: {} }], bindings: {} };
+  const prepared = store.prepareProfile(profile);
+  const services = executionServices(source.manifest, source.manifest.operations[0], prepared.plan.platformServices, identity, prepared.plan.services);
+  const profileFile = path.join(tmp, 'profile.json'), inputFile = path.join(tmp, 'input.json'), identityFile = path.join(tmp, 'identity.json');
+  durableWrite(profileFile, profile); durableWrite(inputFile, input); durableWrite(identityFile, identity);
+  const submissionId = 'invalid-approval';
+  const expired = issueWriteApproval(path.join(tmp, 'approvals'),
+    { ...invoiceApprovalContext(submissionId, FAKE_SESSION, input), ...invoiceApprovalTarget(FAKE_SESSION, selectors) }, Date.now() - 300_001);
+  const previousEnv = process.env[writeApprovalEnv];
+  process.env[writeApprovalEnv] = JSON.stringify(expired);
+  const invalid = { store: store.root, profile: profileFile, module: 'invoice', operation, input: inputFile, identity: identityFile,
+    submissionId, runDir: path.join(tmp, 'invalid') };
+  try {
+    await assert.rejects(submitTask(invalid), { code: 'identityDenied' });
+    assert.equal(submissionStatus(store.root, submissionId, invalid.runDir).acceptance, 'unrecorded');
+  } finally {
+    if (previousEnv === undefined) delete process.env[writeApprovalEnv];
+    else process.env[writeApprovalEnv] = previousEnv;
+  }
+
+  let mode, invoiceStatus, writes = 0, reads = 0;
+  registerAdminTransport({
+    loadSession: (_provider, requested) => { assert.deepEqual(requested, identity); return FAKE_SESSION; },
+    fetcher: async (url, init) => {
+      if (new URL(url).pathname.endsWith('/pay_notify/batchInvoice')) {
+        writes++;
+        if (mode === 'timeout') throw new Error('synthetic response loss');
+        return { ok: true, status: 200, text: async () => '{"errno":0}' };
+      }
+      assert.equal(new URL(url).pathname, '/admin/pay_notify/orderList');
+      assert.equal(JSON.parse(init.body).outTradeNo, 'RECOVERY');
+      reads++;
+      const list = [{ id: selectors[0].notifyId, outTradeNo: 'RECOVERY', payStatus: 1, invoiceStatus, shId, branchId }];
+      return { ok: true, status: 200, text: async () => JSON.stringify({ errno: 0, data: { list, total: 1 } }) };
+    },
+  });
+  for (mode of ['accepted', 'timeout', 'interrupted', 'before-authorization']) {
+    const directory = path.join(tmp, mode);
+    fs.mkdirSync(directory);
+    fs.cpSync(source.root, path.join(directory, 'package'), { recursive: true });
+    const taskId = randomUUID();
+    const reference = prepared.pin(taskId, 'task');
+    const body = { schemaVersion: 2, kind: 'xhy-journal-task', taskId, store: store.root, referenceDigest: reference.referenceDigest,
+      module: 'invoice', version: '1.0.0', operation, input, config: {}, packageDigest: source.digest, runtime: installation.runtime,
+      limits: source.manifest.limits, frameworkDigest: frameworkDigest(), submissionId: taskId, requestDigest: digest(input), identity, services, invoiceWrite };
+    const plan = { ...body, planDigest: digest(body) };
+    durableWrite(path.join(directory, 'plan.json'), plan);
+    fs.mkdirSync(path.join(directory, 'artifacts'));
+    const journal = new Journal(directory, plan);
+    const correlation = { runId: taskId, invocationId: randomUUID(), attemptId: randomUUID() };
+    const broker = new ServiceBroker({ correlation, identity, services, invoiceWrite: { ...invoiceWrite, submissionId: taskId, input },
+      record(type, payload) {
+        if (mode === 'interrupted' && type === 'effect.receipt') throw new Error('synthetic crash before receipt persisted');
+        if (mode === 'before-authorization' && type === 'effect.authorized') throw new Error('synthetic crash before authorization persisted');
+        journal.append(type, payload);
+      } });
+    journal.append('task.accepted', {});
+    invoiceStatus = 0;
+    const baselineWrites = writes;
+    const handle = broker.grants().find(grant => grant.interface === 'xhy.admin.write/v1').serviceHandle;
+    const result = await broker.invokeService(correlation, handle, 'write', {
+      method: 'form', path: '/pay_notify/batchInvoice', params: { shId, notifyIds: selectors[0].notifyId }, invoiceSelection: selectors,
+    }, invoiceEffectId);
+    if (mode === 'accepted') assert.equal(result.receipt.verification, 'failed');
+    if (mode === 'timeout') assert.equal(result.receipt.outcome, 'unknown');
+    assert.equal(writes, baselineWrites + (mode === 'before-authorization' ? 0 : 1));
+    broker.revoke();
+    journal.append('state.recorded', { state: { taskId, status: 'needsReview', cleanupStatus: 'verified',
+      executionStatus: mode === 'accepted' ? 'completed' : 'failed', candidateOutput: { status: 'needsReview' } } });
+    journal.close();
+
+    const waiting = await reconcileTask(directory);
+    if (mode === 'before-authorization') {
+      assert.equal(waiting.status, 'failed');
+      assert.equal(waiting.effects[0].outcome, 'not_sent');
+      assert.equal(waiting.effects[0].verification, 'not_run');
+      assert.equal(waiting.recovery.sentRequests, 0);
+      assert.equal(waiting.recovery.readRequests, 0);
+      assert.equal(taskStatus(directory).unresolvedEffects, 0);
+      assert.equal((await reconcileTask(directory)).effects[0].outcome, 'not_sent');
+      assert.equal(writes, baselineWrites);
+      continue;
+    }
+    assert.equal(waiting.status, 'needsReview');
+    assert.equal(waiting.recovery.sentRequests, 0);
+    assert.equal(waiting.invoiceReadback.businessVerified, false);
+    if (mode === 'timeout') {
+      invoiceStatus = null;
+      const inconclusive = await reconcileTask(directory);
+      assert.equal(inconclusive.status, 'needsReview');
+      assert.equal(inconclusive.recovery.readRequests, 1);
+      assert.equal(inconclusive.effects[0].verification, 'inconclusive');
+      assert.equal(inconclusive.effects[0].outcome, 'unknown');
+    }
+    invoiceStatus = 1;
+    const readBeforeRecovery = reads;
+    const recovered = await reconcileTask(directory);
+    assert.equal(recovered.recovery.sentRequests, 0);
+    assert.equal(recovered.recovery.readRequests, 1);
+    assert.equal(reads, readBeforeRecovery + 1);
+    assert.equal(recovered.effects[0].outcome, mode === 'accepted' ? 'accepted' : 'unknown');
+    assert.equal(recovered.effects[0].verification, 'passed');
+    assert.equal(recovered.invoiceReadback.writeAccepted, mode === 'accepted' ? true : null);
+    assert.equal(recovered.invoiceReadback.businessVerified, true);
+    assert.equal(taskStatus(directory).unresolvedEffects, 0);
+    if (mode === 'accepted') {
+      assert.equal(recovered.output.businessVerified, true);
+      assert.equal(recovered.businessWriteAccepted, undefined);
+    }
+    assert.equal((await reconcileTask(directory)).recovery.readRequests, 0);
+    assert.equal(writes, baselineWrites + 1);
+  }
 });
 
 test('mixed read/write domain plugin omits xhy.admin.write/v1 from externalRead operations (least privilege)', t => {

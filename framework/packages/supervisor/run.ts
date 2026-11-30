@@ -15,15 +15,13 @@ import { loadPlan, frameworkRoot, frameworkDigest } from './tasks.js';
 import type { Bootstrap } from './types.js';
 import { Journal } from '../persistence/journal.js';
 import { commitArtifact, verifyArtifacts } from '../persistence/artifacts.js';
-import { EffectCoordinator, effectReceipts, unresolvedEffects } from '../persistence/effects.js';
+import { EffectCoordinator, effectAllowsTaskOutput, effectReceipts, unresolvedEffects } from '../persistence/effects.js';
 import { executionServices } from '../services/contracts.js';
 import type { ServiceBroker, BrokerOptions } from '../services/broker.js';
-import { invoiceApprovalEnv } from '../services/invoice-mark.js';
+import { verifyTaskLocalExtension } from './local-extension-task.js';
 
 export async function runTask(directory: string, serviceFactory: { create(options: BrokerOptions): ServiceBroker; release(broker: ServiceBroker): void }) {
   const plan = loadPlan(directory);
-  const invoiceApproval = plan.module === 'invoice' && plan.operation === 'orders.mark-invoiced' && process.env[invoiceApprovalEnv];
-  delete process.env[invoiceApprovalEnv];
   const identity = processIdentity(process.pid);
   if (identity.state !== 'alive' || !identity.ticks) fail('isolationUnavailable', '无法固定监护进程身份');
   const journal = new Journal(directory, plan);
@@ -93,6 +91,7 @@ export async function runTask(directory: string, serviceFactory: { create(option
     verifyRuntime(plan.runtime);
     const module = inspect(path.join(directory, 'package'));
     if (module.digest !== plan.packageDigest) fail('versionMismatch', '私有模块包摘要不匹配');
+    verifyTaskLocalExtension(directory, plan, module, 'start');
     validateOperation(module, plan.operation, 'input', plan.input);
     const operation = module.manifest.operations.find(o => o.id === plan.operation)!;
     const boundServices = executionServices(module.manifest, operation, retained.reference.plan.platformServices ?? {}, plan.identity, retained.reference.plan.services);
@@ -114,7 +113,7 @@ export async function runTask(directory: string, serviceFactory: { create(option
     void job.completion.then(() => invocationLifetime.abort(), () => invocationLifetime.abort());
     if (plan.identity) broker = serviceFactory.create({ correlation: boot.correlation, identity: plan.identity, services: boundServices, stateDir: path.join(plan.store, 'state'), workDir: path.join(directory, 'work'),
       invocationSignal: invocationLifetime.signal,
-      ...(invoiceApproval && plan.submissionId ? { invoiceApproval: { submissionId: plan.submissionId, value: invoiceApproval } } : {}),
+      ...(plan.invoiceWrite ? { invoiceWrite: { ...plan.invoiceWrite, submissionId: plan.submissionId, input: plan.input } } : {}),
       record(type, value) { journal.append(type, value); state.serviceRequests = journal.events.filter(e => e.type === 'service.requested').length;
         state.serviceErrors = journal.events.filter(e => e.type === 'service.responded' && e.payload.status === 'error').length; } });
     coordinator = plan.simulation ? new EffectCoordinator(journal, store, plan.simulation, plan.frameworkDigest, plan.referenceDigest) : null;
@@ -193,7 +192,7 @@ export async function runTask(directory: string, serviceFactory: { create(option
     if (state.status !== 'cancelled') state.status = failure ? 'failed' : 'completed';
     state.executionStatus = state.status;
     if (unresolvedEffects(journal.events).length) { state.status = 'needsReview'; failure = publicError(new FrameworkError('effectUnknown', '仍有未决或核验失败的写入，禁止重发', 'recovery')); }
-    else if (state.status === 'completed' && effectReceipts(journal.events).some(e => e.outcome !== 'accepted' || e.verification !== 'passed')) {
+    else if (state.status === 'completed' && effectReceipts(journal.events).some(e => !effectAllowsTaskOutput(e, Boolean(plan.simulation)))) {
       state.status = 'failed'; failure = publicError(new FrameworkError('inputInvalid', '写入结果未通过成功条件，候选输出不能作为成功发布', 'service'));
     }
     if (state.status === 'completed') {

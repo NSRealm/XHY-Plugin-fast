@@ -14,7 +14,7 @@
   "modules": [
     {
       "id": "invoice",
-      "version": "2.1.6",
+      "version": "2.1.7",
       "allowEffects": ["externalRead"],
       "config": {
         "schemaVersion": 1
