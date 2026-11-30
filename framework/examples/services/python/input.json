@@ -1,1 +1,0 @@
-{ "type": "object", "additionalProperties": false, "required": ["key"], "properties": { "key": { "type": "string", "pattern": "^[a-zA-Z0-9._-]{1,100}$" } } }

@@ -1,345 +1,213 @@
-// Raw JSON Schema ToolDefinitions registered onto DeepSeek Harness `ctx.tools`.
-// Follows @deepseek-ai/dsh-tools ToolDefinition contract (packages/core/tools/src/contracts.ts)
-// with zero runtime peer-dependency lock-in and progressive disclosure.
-import {
-  REPO_ROOT,
-  getOperationSchema,
-  listDomainOperations,
-  listDomains,
-  listLocalSessionsRedacted,
-  resolveFrameworkInfo,
-} from './runtime.mjs';
-import { searchConsoleApiCatalog } from './api-index.mjs';
-import { XhyBatchStore } from './batch-store.mjs';
-
-function asJsonText(value) {
-  return [{ type: 'text', text: JSON.stringify(value, null, 2) }];
+// C1, C4: guarantee every tool return value is strictly lossless JSON (no undefined/NaN/Infinity/BigInt) and matches output.schema.
+export function toLosslessJson(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'bigint') return value.toString();
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string' || typeof value === 'boolean') return value;
+  if (Array.isArray(value)) return value.map(v => (v === undefined ? null : toLosslessJson(v)));
+  if (typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+      out[k] = toLosslessJson(v);
+    }
+    return out;
+  }
+  return String(value);
 }
 
-export function createXhyTools({ taskStore, repoRoot = REPO_ROOT, batchStore = new XhyBatchStore({ taskStore, repoRoot }), requestApproval }) {
-  const jsonOutput = { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => asJsonText(value) };
+function compactText(value) {
+  return [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(toLosslessJson(value)) }];
+}
+
+// C1: self-contained 5-tool surface with compact outputs and zero dependency on host source files or external docs.
+export function createXhyTools({ catalog, credStore, authService, http, workflows, ledger, requestApproval }) {
+  const outSpec = { schema: { type: 'object', additionalProperties: true }, render: (_a, v) => compactText(v) };
+  const textSpec = { schema: { type: 'string' }, render: (_a, v) => compactText(v) };
+  const wrapObj = fn => async (args, exec) => toLosslessJson(await fn(args, exec));
+
   return [
     {
-      name: 'xhy_domains',
-      description: '列出协会易（XHY）全部已安装业务域插件及 @xhy/framework 运行状态。第 0 级发现入口。',
+      name: 'xhy_find',
+      description: '1跳搜索协会易全部后台网页接口(1897+)、超管、MMS申请人接口及组合工作流，返回极简TypeScript签名与可逆性标签(read/reversible/irreversible/unknown)。',
       parameters: {
         type: 'object',
         additionalProperties: false,
-        properties: {},
-      },
-      output: {
-        schema: { type: 'object', additionalProperties: true },
-        render: (_args, value) => asJsonText(value),
-      },
-      isParallelSafe: () => true,
-      timeoutMs: 15000,
-      async execute(_args, exec) {
-        exec?.signal?.throwIfAborted?.();
-        return {
-          framework: resolveFrameworkInfo(repoRoot),
-          ...await (taskStore.listDomains?.() ?? listDomains(repoRoot)),
-        };
-      },
-    },
-    {
-      name: 'xhy_ops',
-      description: '列出指定协会易业务域的操作摘要（支持按 read/write、分组或关键词筛选）。第 1 级发现入口。',
-      parameters: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['domain'],
         properties: {
-          domain: {
-            type: 'string',
-            description: '业务域 ID（activity/album/article/article-convert/cert/invoice/journal/member/person/questionnaire/site）',
-          },
-          effect: {
-            type: 'string',
-            enum: ['read', 'write'],
-            description: '可选：按只读（read）或写入（write）筛选',
-          },
-          group: { type: 'string', description: '可选：按操作分组筛选' },
-          search: { type: 'string', description: '可选：按操作 ID 或摘要关键词模糊筛选' },
+          query: { type: 'string', description: '中文业务意图、关键词或接口路径（如"高级会员人数"、"/job/listV2"、"开票"、"SSL"）；留空返回各业务域总览' },
+          domain: { type: 'string', description: '可选业务域过滤：member/activity/cert/invoice/article/questionnaire/album/journal/person/site/branch/declare/super/system' },
+          service: { type: 'string', enum: ['all', 'admin', 'super', 'super-admin-path', 'mms', 'resource', 'local'], description: '可选服务过滤，默认 all' },
+          effect: { type: 'string', enum: ['all', 'read', 'write'], description: '可选读写过滤，默认 all' },
+          limit: { type: 'integer', minimum: 1, maximum: 15, description: '返回条数，默认 6' },
         },
       },
-      output: {
-        schema: { type: 'object', additionalProperties: true },
-        render: (_args, value) => asJsonText(value),
-      },
+      output: textSpec,
       isParallelSafe: () => true,
-      timeoutMs: 15000,
+      timeoutMs: 10000,
       async execute(args, exec) {
         exec?.signal?.throwIfAborted?.();
-        const filters = {
-          effect: args.effect,
-          group: args.group,
-          search: args.search,
-        };
-        return taskStore.listDomainOperations?.(String(args.domain), filters) ?? listDomainOperations(String(args.domain), filters, repoRoot);
+        const res = catalog.find(args || {});
+        return catalog.formatCompact(res);
       },
     },
     {
-      name: 'xhy_op_schema',
-      description: '展开单个协会易操作的完整输入/输出 JSON Schema、身份要求与限额。第 2 级按需发现入口。',
+      name: 'xhy_read',
+      description: '直接执行协会易只读查询（支持传 chamber 协会名或 shId 自动绑定本机有效会话，无需先查会话列表）。支持单次查询、自动分页聚合(paginate)或多步只读串联(steps)。',
       parameters: {
         type: 'object',
         additionalProperties: false,
-        required: ['domain', 'operation'],
         properties: {
-          domain: { type: 'string', description: '业务域 ID' },
-          operation: { type: 'string', description: '操作 ID（例如 list、migrate、records.remove）' },
+          op: { type: 'string', description: 'xhy_find 返回的操作 ID（与 path 二选一）' },
+          path: { type: 'string', description: '直接指定接口路径（如 /job/listV2 或 /user/memberList）' },
+          service: { type: 'string', enum: ['admin', 'resource', 'inner-admin', 'external', 'cert-auto-node', 'super', 'super-admin-path', 'mms'], description: '可选，默认由目录自动匹配或 admin' },
+          method: { type: 'string', enum: ['GET', 'POST'] },
+          encoding: { type: 'string', enum: ['query', 'form', 'json'] },
+          chamber: { type: 'string', description: '目标协会名称（自动匹配本机有效会话；若有多分会/多管理员会返回候选消歧）' },
+          shId: { type: 'string', description: '目标协会数字 ID（与 chamber 二选一，超管全局接口可省略）' },
+          branchId: { type: 'string', description: '可选分会 ID（多身份消歧时指定）' },
+          adminId: { type: 'string', description: '可选管理员 ID（多身份消歧时指定）' },
+          userId: { type: 'string', description: '可选 MMS 申请人 userId' },
+          params: { type: 'object', additionalProperties: true, description: '接口请求参数对象' },
+          pickFields: { type: 'array', items: { type: 'string' }, description: '可选：仅保留指定字段以保持上下文干净' },
+          maxItems: { type: 'integer', minimum: 0, maximum: 200, description: '可选：限制返回列表条数' },
+          paginate: {
+            type: 'object',
+            additionalProperties: true,
+            description: '可选自动分页汇总：{ pageParam:"page", sizeParam:"size", size:200, maxPages:100, listPath:"list", countBy:"jobName", filter:{...} }',
+          },
+          exportName: { type: 'string', description: '可选相对文件名（自动保存到本机 exports 目录，无需路径）' },
+          steps: {
+            type: 'array',
+            items: { type: 'object', additionalProperties: true },
+            description: '可选多步只读管道：每步含 { as, op/path, params, returnData }，params 支持 "$steps.s1.xxx" 或 "$find(steps.s1, name, 高级会员, id)"',
+          },
         },
       },
-      output: {
-        schema: { type: 'object', additionalProperties: true },
-        render: (_args, value) => asJsonText(value),
-      },
+      output: outSpec,
       isParallelSafe: () => true,
-      timeoutMs: 15000,
-      async execute(args, exec) {
+      timeoutMs: 120000,
+      execute: wrapObj(async (args, exec) => {
         exec?.signal?.throwIfAborted?.();
-        return taskStore.getOperationSchema?.(String(args.domain), String(args.operation)) ?? getOperationSchema(String(args.domain), String(args.operation), repoRoot);
-      },
+        return http.executeRead(args || {});
+      }),
     },
     {
-      name: 'xhy_sessions',
-      description: '只读查看本机 Windows DPAPI 已缓存的协会易管理会话标识（shId/branchId/adminId/协会名）及超管凭据就绪状态；绝不输出令牌或密钥。',
+      name: 'xhy_write',
+      description: '执行协会易后台/超管/MMS 写操作（含任意已发现的冷门前端接口）。可逆操作在自动留存改前原始快照后自主完成；不可逆或未确认可逆性的操作必须先经人工确认；内置防重入账本防止重复脏数据。',
       parameters: {
         type: 'object',
         additionalProperties: false,
-        properties: {},
-      },
-      output: {
-        schema: { type: 'object', additionalProperties: true },
-        render: (_args, value) => asJsonText(value),
-      },
-      isParallelSafe: () => true,
-      timeoutMs: 20000,
-      async execute(_args, exec) {
-        exec?.signal?.throwIfAborted?.();
-        return listLocalSessionsRedacted(repoRoot);
-      },
-    },
-    {
-      name: 'xhy_task_submit',
-      description: '通过 @xhy/framework 原生隔离执行器提交一个协会易业务任务。只读操作直接执行；写操作默认返回预检提示，必须显式传入 submit=true，并在当前对话取得宿主一次性授权后才实际提交执行。',
-      parameters: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['domain', 'operation', 'input'],
         properties: {
-          domain: { type: 'string', description: '业务域 ID' },
-          operation: { type: 'string', description: '操作 ID' },
-          input: { type: 'object', additionalProperties: true, description: '符合该操作 inputSchema 的完整输入 JSON 对象' },
-          identity: { type: 'object', additionalProperties: true, description: '可选：显式指定执行身份（association/super）；省略时自动从 input.target/identity 推导' },
-          submit: { type: 'boolean', description: '写操作安全闸门：设为 true 才真正提交写任务；默认 false 仅预览阻断' },
-          readonly: { type: 'boolean', description: '设为 true 时启用只读 Profile，只允许无副作用、本地操作及外部读取' },
-          submissionId: { type: 'string', description: '可选：幂等提交键' },
-          waitMs: { type: 'integer', description: '可选：最多等待毫秒数（0-30000，默认 5000）以便快速任务直接返回终态' },
+          op: { type: 'string', description: 'xhy_find 返回的操作 ID（与 path 二选一；传入 op 时不得与目录定义的路径/方法/编码冲突）' },
+          path: { type: 'string', description: '接口路径（模板路径可传展开后的具体路径）' },
+          service: { type: 'string', enum: ['admin', 'resource', 'inner-admin', 'external', 'cert-auto-node', 'super', 'super-admin-path', 'mms'] },
+          method: { type: 'string', enum: ['GET', 'POST'] },
+          encoding: { type: 'string', enum: ['query', 'form', 'json', 'multipart'] },
+          chamber: { type: 'string', description: '目标协会名称' },
+          shId: { type: 'string', description: '目标协会数字 ID' },
+          branchId: { type: 'string' },
+          adminId: { type: 'string' },
+          userId: { type: 'string' },
+          params: { type: 'object', additionalProperties: true, description: '写入文本/JSON 参数对象' },
+          files: { type: 'object', additionalProperties: true, description: 'multipart 接口必传本地文件映射，例如 { file: "D:/data.xlsx" }（禁止传凭证或私钥路径）' },
+          idempotencyKey: { type: 'string', description: '可选业务幂等键，防止重复提交' },
+          snapshot: { type: 'object', additionalProperties: true, description: '可选改前只读查询定义 { op/path, method, encoding, params }，宿主在写入前实时读取并留底' },
+          beforeReadId: { type: 'string', description: '可选：刚才 xhy_read 返回的宿主只读回执 ID（rr_...），同身份可逆修改可直接复用为改前快照' },
+          restoreHint: { type: 'string', description: '可选还原方式说明' },
+          reason: { type: 'string', description: '向技术支持展示的一句话业务说明' },
         },
       },
-      output: {
-        schema: { type: 'object', additionalProperties: true },
-        render: (_args, value) => asJsonText(value),
-        presentationMeta: (_args, value) => ({
-          kind: 'xhy-task-submit',
-          executed: Boolean(value?.executed),
-          preview: Boolean(value?.preview),
-          approvalRequired: Boolean(value?.approvalRequired),
-          domain: value?.domain ?? value?.task?.domain ?? null,
-          operation: value?.operation ?? value?.task?.operation ?? null,
-          taskId: value?.task?.taskId ?? value?.accepted?.taskId ?? null,
-          status: value?.approvalRequired ? 'approval-required'
-            : value?.task?.status ?? value?.accepted?.status ?? (value?.preview ? 'preview' : null),
-          businessWriteAccepted: Boolean(value?.task?.businessWriteAccepted),
-          invoiceNeedsReview: value?.task?.operation === 'orders.mark-invoiced' && value?.task?.output?.status === 'needsReview',
-          invoiceApprovalRequired: value?.task?.output?.status === 'approvalRequired',
-          acceptedWriteCount: Number(value?.task?.acceptedWriteCount ?? 0),
-          unresolvedEffects: Number(value?.task?.unresolvedEffects ?? 0),
-        }),
-      },
+      output: outSpec,
       isParallelSafe: () => false,
-      timeoutMs: 420000,
-      async execute(args, exec) {
+      timeoutMs: 180000,
+      execute: wrapObj(async (args, exec) => {
         exec?.signal?.throwIfAborted?.();
-        const requestWriteApproval = requestApproval && exec?.agent
-          ? ({ reason, signal }) => requestApproval({ agent: exec.agent, toolName: 'xhy_task_submit', callId: exec.callId, reason, signal })
+        const approve = requestApproval && exec?.agent
+          ? ({ reason, signal }) => requestApproval({ agent: exec.agent, toolName: 'xhy_write', callId: exec.callId, reason, signal })
           : undefined;
-        return taskStore.submitTask({
-          domain: String(args.domain),
-          operation: String(args.operation),
-          input: args.input,
-          identity: args.identity,
-          submit: args.submit === true,
-          readonly: args.readonly === true,
-          submissionId: args.submissionId,
-          waitMs: args.waitMs === undefined ? 5000 : Number(args.waitMs),
-          signal: exec?.signal,
-        }, { requestWriteApproval });
-      },
+        return http.executeWrite({ ...(args || {}), requestApproval: approve, signal: exec?.signal });
+      }),
     },
     {
-      name: 'xhy_task_status',
-      description: '查询、取消或只读核验恢复（reconcile）已提交的协会易隔离任务，返回状态、写回执（effects）、businessWriteAccepted 警示、产物与输出。',
+      name: 'xhy_auth',
+      description: '管理本机协会后台、超管与 MMS 申请人会话凭证（绝不输出令牌或密码）。支持按关键词过滤会话(status)、在线核验(verify)、超管弹窗更新(prompt_super)、协会/MMS 可见窗口重登(login_admin/login_mms，滑块由人工亲手完成，通过后自动超管取码并保存)。',
       parameters: {
         type: 'object',
         additionalProperties: false,
-        required: ['taskId'],
+        required: ['action'],
         properties: {
-          taskId: { type: 'string', description: '任务 taskId 或任务 runDir 绝对路径' },
-          action: {
-            type: 'string',
-            enum: ['status', 'cancel', 'reconcile'],
-            description: '动作：status（默认只读查询）、cancel（协作取消）、reconcile（只读核验恢复，绝不重发写入）',
-          },
+          action: { type: 'string', enum: ['status', 'verify', 'prompt_super', 'login_admin', 'login_mms', 'save_mobile'] },
+          query: { type: 'string', description: 'status 时按协会名或 shId 模糊过滤，避免上下文灌水' },
+          shId: { type: 'string' },
+          chamber: { type: 'string', description: 'login_admin 时必填协会全称' },
+          branchId: { type: 'string' },
+          adminId: { type: 'string' },
+          mobile: { type: 'string', description: '可选 11 位登录手机号（不同协会可传不同手机号）' },
+          kind: { type: 'string', enum: ['all', 'admin', 'super', 'mms'], description: 'status 范围，默认 all' },
+          includeExpired: { type: 'boolean', description: 'status 是否包含已过期会话，默认 false' },
+          limit: { type: 'integer', minimum: 1, maximum: 50, description: 'status 最多返回条数，默认 10' },
         },
       },
-      output: {
-        schema: { type: 'object', additionalProperties: true },
-        render: (_args, value) => asJsonText(value),
-        presentationMeta: (_args, value) => ({
-          kind: 'xhy-task-status',
-          taskId: value?.taskId ?? null,
-          domain: value?.domain ?? null,
-          operation: value?.operation ?? null,
-          status: value?.status ?? null,
-          cleanupStatus: value?.cleanupStatus ?? null,
-          businessWriteAccepted: Boolean(value?.businessWriteAccepted),
-          invoiceNeedsReview: value?.operation === 'orders.mark-invoiced' && value?.output?.status === 'needsReview',
-          invoiceApprovalRequired: value?.output?.status === 'approvalRequired',
-          acceptedWriteCount: Number(value?.acceptedWriteCount ?? 0),
-          unresolvedEffects: Number(value?.unresolvedEffects ?? 0),
-        }),
-      },
-      isParallelSafe: args => (args?.action ?? 'status') === 'status',
-      timeoutMs: 240000,
-      async execute(args, exec) {
+      output: outSpec,
+      isParallelSafe: args => args?.action === 'status' || args?.action === 'verify',
+      timeoutMs: 660000,
+      execute: wrapObj(async (args, exec) => {
         exec?.signal?.throwIfAborted?.();
-        const action = args.action ?? 'status';
-        if (action === 'cancel') return taskStore.cancelTask(String(args.taskId), { signal: exec?.signal });
-        if (action === 'reconcile') return taskStore.reconcileTask(String(args.taskId), { signal: exec?.signal });
-        return taskStore.getTaskStatus(String(args.taskId), { signal: exec?.signal });
-      },
+        const a = args || {};
+        if (a.action === 'status') {
+          const kind = a.kind || 'all';
+          const out = {};
+          if (kind === 'all' || kind === 'admin') {
+            out.admin = credStore.listAdmin({ query: a.query, shId: a.shId, includeExpired: a.includeExpired === true, limit: a.limit || 10 });
+          }
+          if (kind === 'all' || kind === 'super') out.super = credStore.superStatus();
+          if (kind === 'all' || kind === 'mms') out.mms = credStore.listMms({ shId: a.shId, includeExpired: a.includeExpired === true, limit: a.limit || 10 });
+          return out;
+        }
+        if (a.action === 'verify') {
+          const res = await http.executeRead({ op: 'chamber_admin.getAdminByUserId', chamber: a.chamber, shId: a.shId, branchId: a.branchId, adminId: a.adminId, params: {} });
+          return { ok: true, valid: true, identity: res.identity };
+        }
+        if (a.action === 'prompt_super') {
+          const entered = authService.promptSuper();
+          const saved = credStore.saveSuperSession(entered);
+          return { ok: true, message: '超管凭证已加密保存。', ...saved };
+        }
+        if (a.action === 'save_mobile') {
+          if (a.shId) return { ok: true, shId: a.shId, maskedMobile: credStore.saveChamberMobile(a.shId, a.mobile) };
+          return { ok: true, maskedMobile: credStore.saveDefaultMobile(a.mobile) };
+        }
+        if (a.action === 'login_admin') {
+          return authService.loginAdmin({ chamber: a.chamber, shId: a.shId, branchId: a.branchId, adminId: a.adminId, mobile: a.mobile });
+        }
+        if (a.action === 'login_mms') {
+          return authService.loginMms({ shId: a.shId, mobile: a.mobile });
+        }
+        throw new Error(`不支持的认证动作：${a.action}`);
+      }),
     },
     {
-      name: 'xhy_api_search',
-      description: '离线检索控制台接口快照及对应契约的核验证据。静态候选只供发现。',
+      name: 'xhy_workflow',
+      description: '执行高频多步组合工作流：workflow.member.stats（一键按等级/分支统计会员人数）、workflow.ssl.deploy（官网SSL校验与部署）、workflow.cos.upload（COS文件上传）、workflow.article.convert（微信文章离线转换）、workflow.wechat.crawl（公众号文章抓取）、workflow.snapshot.list / workflow.snapshot.restore（查看与还原改前快照）。',
       parameters: {
-        type: 'object', additionalProperties: false,
+        type: 'object',
+        additionalProperties: false,
+        required: ['name'],
         properties: {
-          keyword: { type: 'string', maxLength: 200 },
-          pathPrefix: { type: 'string', maxLength: 240 },
-          service: { enum: ['admin', 'resource', 'inner-admin', 'external', 'cert-auto-node'] },
-          encoding: { enum: ['query', 'form', 'json', 'multipart'] },
-          pathKind: { enum: ['static', 'template', 'dynamic', 'alternative'] },
-          contractStatus: { enum: ['verified-read', 'verified-write', 'static-candidate-only'] },
-          limit: { type: 'integer', minimum: 1, maximum: 50 },
-          offset: { type: 'integer', minimum: 0 },
+          name: { type: 'string', description: '工作流 ID（如 workflow.member.stats、workflow.ssl.deploy、workflow.snapshot.list、workflow.snapshot.restore）' },
+          params: { type: 'object', additionalProperties: true, description: '工作流参数对象' },
         },
       },
-      output: jsonOutput,
-      isParallelSafe: () => true,
-      timeoutMs: 15000,
-      async execute(args, exec) {
+      output: outSpec,
+      isParallelSafe: args => ['workflow.member.stats', 'member.stats', 'workflow.snapshot.list', 'snapshot.list', 'workflow.article.convert', 'article.convert'].includes(args?.name),
+      timeoutMs: 300000,
+      execute: wrapObj(async (args, exec) => {
         exec?.signal?.throwIfAborted?.();
-        return searchConsoleApiCatalog(args, repoRoot);
-      },
-    },
-    {
-      name: 'xhy_verified_read',
-      description: '执行已核验只读试点。用 xhy_op_schema 查看 verified-read.query 的契约参数，或使用接口搜索返回的 verifiedReadPilot。',
-      parameters: {
-        type: 'object', additionalProperties: false, required: ['target', 'identity', 'args'],
-        properties: {
-          target: {
-            type: 'object', additionalProperties: false, required: ['shId'],
-            properties: {
-              shId: { type: 'string', pattern: '^[0-9]{1,20}$' },
-              branchId: { type: 'string', pattern: '^[0-9]{1,20}$' },
-            },
-          },
-          identity: {
-            type: 'object', additionalProperties: false, required: ['adminId'],
-            properties: { adminId: { type: 'string', pattern: '^[0-9]{1,20}$' } },
-          },
-          args: {
-            type: 'object', additionalProperties: false, required: ['contractId', 'method', 'path', 'params'],
-            properties: {
-              contractId: { type: 'string', maxLength: 150 },
-              method: { enum: ['get', 'form', 'json'] },
-              path: { type: 'string', maxLength: 240 },
-              params: { type: 'object' },
-              allowedErrnos: {
-                type: 'array', minItems: 1, maxItems: 8, uniqueItems: true,
-                items: { type: 'integer', minimum: 1, maximum: 999999 },
-              },
-            },
-          },
-          waitMs: { type: 'integer', minimum: 0, maximum: 15000 },
-          submissionId: { type: 'string', maxLength: 128 },
-        },
-      },
-      output: jsonOutput,
-      isParallelSafe: () => true,
-      timeoutMs: 60000,
-      async execute({ target, identity, args, waitMs = 3000, submissionId }, exec) {
-        exec?.signal?.throwIfAborted?.();
-        return taskStore.submitTask({
-          domain: 'verified-read', operation: 'query', input: { target, identity, args },
-          readonly: true, submissionId, waitMs, signal: exec?.signal,
-        });
-      },
-    },
-    {
-      name: 'xhy_task_batch_read',
-      description: '异步批量运行同一只读域操作。返回批次 ID，按关键词查询所得结果仍需核对业务归属。',
-      parameters: {
-        type: 'object', additionalProperties: false, required: ['domain', 'operation', 'items'],
-        properties: {
-          domain: { type: 'string' },
-          operation: { type: 'string' },
-          identity: { type: 'object' },
-          sharedInput: { type: 'object' },
-          items: { type: 'array', minItems: 1, maxItems: 100, items: {
-            type: 'object', additionalProperties: false, required: ['input'],
-            properties: { key: { type: 'string', maxLength: 128 }, input: { type: 'object' } },
-          } },
-          maxConcurrency: { type: 'integer', minimum: 1, maximum: 4 },
-          delayMs: { type: 'integer', minimum: 0, maximum: 2000 },
-          pickFields: { type: 'array', maxItems: 20, items: { type: 'string', maxLength: 128 } },
-          outputFile: { type: 'string', description: '可选绝对路径，须位于插件数据目录 batch-exports 内且是新 JSON 文件。' },
-          waitMs: { type: 'integer', minimum: 0, maximum: 15000 },
-        },
-      },
-      output: jsonOutput,
-      isParallelSafe: () => true,
-      timeoutMs: 60000,
-      async execute(args, exec) {
-        exec?.signal?.throwIfAborted?.();
-        return batchStore.submitBatchRead(args);
-      },
-    },
-    {
-      name: 'xhy_batch_status',
-      description: '分页查看只读批次、各子任务和取消回执，或对该批次请求取消。',
-      parameters: {
-        type: 'object', additionalProperties: false, required: ['batchId'],
-        properties: {
-          batchId: { type: 'string' },
-          action: { enum: ['status', 'cancel'] },
-          includeItems: { type: 'boolean' },
-          limit: { type: 'integer', minimum: 1, maximum: 50 },
-          offset: { type: 'integer', minimum: 0 },
-        },
-      },
-      output: jsonOutput,
-      isParallelSafe: args => args?.action !== 'cancel',
-      timeoutMs: 60000,
-      async execute({ batchId, action, ...options }, exec) {
-        exec?.signal?.throwIfAborted?.();
-        if (action === 'cancel') return batchStore.cancelBatch(batchId, options);
-        return batchStore.getBatchStatus(batchId, options);
-      },
+        const approve = requestApproval && exec?.agent
+          ? ({ reason, signal }) => requestApproval({ agent: exec.agent, toolName: 'xhy_workflow', callId: exec.callId, reason, signal })
+          : undefined;
+        return workflows.run({ name: args.name, params: args.params || {}, requestApproval: approve, signal: exec?.signal });
+      }),
     },
   ];
 }

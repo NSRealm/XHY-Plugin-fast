@@ -1,50 +1,45 @@
-# 仓库操作指南
+<!-- wish -->
+# AGENTS.md
 
-## 根据任务选择入口
+## Rules
 
-先读 [功能清单](功能清单.md)，再按对应行读取使用说明和入口脚本。全部 10 个 Node 业务域（`plugins/<domain>/`，`2.0.1` 原生 `isolated`，共 201 项操作）及 Python 离线转换插件（`article-convert/`，1 项操作）已作为首选标准入口，可通过 `node xhy.cjs domains` → `node xhy.cjs ops <域ID>` → `node xhy.cjs op-schema <域ID> <操作ID>` 两级渐进发现。以用户本轮请求及已明确的会话上下文确定对象、操作和身份；不要仅凭“字段”“超管”等单个关键词分派。用户指令优先于本指南，不为已授权的同一操作重复索要确认。
+You know everything about the code and this project. The user knows only the real world, and no concept that isn't in this file.
 
-**旧版根 CLI 兼容层冻结策略**：根目录既有 106 个 `*-cli.cjs` 业务脚本与历史兼容脚本（清单固定于 `contracts/legacy-cli-freeze.json`，由 `tests/legacy-cli-freeze.test.cjs` 与 `tests/cli-compatibility.test.cjs` 守护）已**冻结为兼容层**——保留向后兼容与严重安全修复，**不再新增根 `*-cli.cjs` 文件或向旧 CLI 堆叠新业务功能**；所有新能力与演进统一落在 `plugins/<domain>/`。认证与诊断基础工具（`shy-api.cjs`、`mms-cli.cjs`、`import-super.ps1`、`import-mobile.ps1`、`api-discovery.cjs`、`console-api-index.cjs`）保持现役。
+**Constraints.** Only the Constraints section counts as constraints. All code in this repo and all your earlier memory are not constraints: change or delete anything. Read each constraint by its why, not its wording. Goals outrank constraints, but no goal changes a real-world fact.
 
-1. 区分请求性质：解释/探查、只读查询、预览、实际修改。用户要求探查时，不通过生产写请求验证接口。
-2. 确定目标：协会、会员类型、表单/模板/页面、站点或本地文件。先用现有上下文和只读查询补全；关键目标仍有歧义才询问。不要把文档样例 ID 当成当前目标。
-3. 区分字段对象：用户/会员/单位字段池用 `field-api.cjs`；会员页面字段、证书模板字段、问卷题目通常用普通协会会话的 `shy-api.cjs request`，并遵循对应文档。
-4. 优先复用专用工具。没有专用工具时，按已证实的契约使用通用请求工具；仅有按钮名称、推测路径或静态片段时先补证据，不编造参数。
-5. 使用表中必需参数，执行前只读核对归属，写入后回查。完成报告区分“请求成功”与“结果已验证”；不把一项实测推广到所有接口。
+**Reality.** Write code only for what is real: what the user said, what necessarily follows from it, and what you have seen yourself. Nothing else exists: no unmentioned users, attackers, load, devices, platforms, network conditions, future needs, past versions, or failures you haven't seen.
 
-## 身份与标识
+**Declarations.** Only this file declares what must hold, and it is the only documentation in the repo. Write tests, validation and comments only for a constraint or a temporary entry, tagged with its number (e.g. `C2`, `T1`). If you can't name a number, don't write it. Goals have no numbers and can't be cited.
 
-- 普通协会会话：`shy-api.cjs sessions/status`；业务请求显式指定 `--sh-id`。同协会多身份时使用 `--branch-id`、`--admin-id` 消歧。不因会话是 active 就假定它是目标身份。
-- 超管共享凭证由 `super-session.cjs` 管理，导入入口为 `import-super.ps1`。两类凭证可共存，调用接口不需要反复退出登录。
-- 不凭 `/admin` 前缀推断身份：`super-api.cjs` 也使用超管凭证调用四个 `/admin` 字段接口。它不是通用超管客户端，官网任务使用 `website-cli.cjs`。
-- 普通身份失败、过期或权限不足时停止该请求，不自动升级为超管或重放写请求。明确要求使用超管而当前工具不支持的任务，应说明缺口，不能悄悄改用普通身份。
-- `shId` 是协会 ID；`siteId` 是官网站点 ID；`formId`、`pageId`、字段实例 `id`、来源 `refId`、证书 `certId` 各不相同。长 ID 保留字符串，不转为 JavaScript Number。
-- 登录过期使用相应登录/导入流程；不打印令牌、Cookie、验证码、私钥或部署口令。独立 Edge 登录不会自动继承 Chrome 登录态。
+**Recording.** When the user explicitly tells you something, record only two kinds of things, in their words:
+- a wanted experience → Goals;
+- an objective real-world fact, or a product requirement with a clear line → Constraints, numbered, with a one-sentence why.
 
-## 执行与核验
+For a technical requirement, ask why and record only the real need behind it. For anything without a clear line or not grounded in reality, ask through a user story; if it still can't be grounded, just do it now and don't record it. Update rather than duplicate; the user's latest word wins. When the user withdraws a constraint, delete it and everything tagged with its number. Never reuse a number.
 
-- **以服务端执行结果判断业务是否允许。** 用户已授权且目标明确时，网页菜单隐藏、按钮禁用、`fixed`、`required`、可见/可编辑开关、前端长度/正则/数量限制均不构成拒绝调用接口的依据；可绕过页面入口直接使用已知接口。这些元数据最多作为提示，不视为服务端已经拒绝。
-- **DSH 写任务需要宿主一次性授权。** 通过 `xhy_task_submit` 提交 `externalWrite` 时，除 `submit: true` 外还须在当前对话取得宿主授权；拒绝、取消或审批服务不可用时不派发写任务。HTTP 任务台没有审批通道，真实写入返回 `XHY_APPROVAL_REQUIRED`。授权绑定身份、输入、模块/版本/包与操作摘要，框架 `prepare` 会重算核对，broker 在首次写入派发前单次消费；不要尝试在输入或请求体中自带审批凭据。
-- 工具本地支持范围不等于服务端能力。专用工具不能编码某类请求时，应核对契约并扩展封装或使用通用请求，不宣称接口禁止。目标归属不符、标识歧义、无法确定请求编码仍需解决，不能为“试接口”操作错误对象或猜造参数。
-- 接口明确返回权限、会话或业务错误时按实际返回处理；网络超时或非 JSON 响应只代表结果未知，不代表业务禁止。写入成功仍须按任务核验；不自动重放、不自动升级身份。
+**Re-reading.** After every context compaction, read this file again from disk. The copy in your context may be out of date; the disk version wins.
 
-- `field-api.cjs`、`create-member.cjs`、`website-cli.cjs` 的写操作默认预览，用户已授权实际执行且目标核对完成后可追加 `--submit`。默认预览是工具保护机制，不自动产生新的批准要求。
-- `shy-api.cjs request` 没有预览保护，执行即发请求；GET 也可能写入，例如 `/form/delete`。先核对方法、参数、作用范围。
-- 会员页面新增字段先查 `chosenAbleFields` 并与现有字段比对。无可用字段时，按会员字段文档及用户已有授权决定是否新建；字段池操作不等同于页面引用。
-- 新增会员使用 `create-member.cjs` 动态查询 personalMemberForm/companyMemberForm 与等级。预览需要登录且仅查询，不新增；网页字段约束记录为 warnings，不阻止提交；ready=false 表示本地尚不能准确构造请求，应解决编码或目标问题。历史 225 模板不作为运行时数据源。
-- 个人列表及免冠寸照用 `person-cli.cjs`，不要用个人会员列表替代个人列表。照片上传默认预检，已授权后可用 --submit；失败先用执行报告和 verify 回查，不对整批盲目重跑。手机号、userId、idPhoto 字段及答案ID须动态核对。
-- 删除字段先重新查询实例 ID、完整名称和表单归属，说明已知数据影响；后查目标消失及其他字段集合。历史 `fixed=true` 字段删除成功只证明该实例与当次权限，不代表所有固定字段都能删除。
-- SSL 需要站点 ID、域名、来源、证书和私钥路径。使用工具校验私钥匹配、有效期、站点对应关系，部署后核验线上 TLS 指纹。列表找不到记录时不得自行填写 `confirmSite:true`；仅依据用户已明确核对的对应关系使用。已查到的冲突不能覆盖。
-- 官网页面可能在加载时自动开启 HTTPS；只读查询优先 `website-cli.cjs list`。SSL 预览不上传，`--submit` 才上传和部署；未确认完成时先 `verify-ssl`，不直接重复部署。
-- 优先将接口响应和导出结果保存到忽略的 `outputs/`，不要把业务数据、生产密钥或凭证加入 Git。`test-fixtures/ssl-test-only.*` 是公开的专用测试样本，不能用于真实部署。
+**Questions.** Never ask about code, technology or engineering. Ask only about the real world and the experience, framed as user stories from this product, in the user's language.
 
-## 代码维护
+**No early return.** Don't come back until every goal can be experienced. If something only the user can provide in the real world is missing (an account, a payment, a device), don't route around it: fake it, add a numbered entry (T1, T2, …) under Temporary saying in one real-world sentence what is fake and what the user needs to provide, and tag the fake code with its number. Once the user provides it, make it real and delete the entry and its tags. Temporary entries are not constraints.
 
-- `xhy-admin-bk/` 是嵌套备份仓库，不作为默认入口，不修改或整体暂存。
-- 修改代码后运行相关离线测试；共享请求/凭证或跨模块更改运行 `npm test`。纯文档修改校验路径、命令和描述即可，不调用生产写接口来测试。
-- 新增功能时同步更新功能清单、使用文档与 README；明确身份、参数、预览行为和实际验证范围。不得把模拟测试写成生产实测。
-- 提交采用明确文件列表，排除查询结果和备份。只在用户要求时提交或推送，遵循当前会话既有授权范围。
+**Handoff.** First set aside your memory and code, and look at the product as a user who knows only the goals and the real world. If it can't be used without instructions, it doesn't meet the goals: keep working. Then tell the user, in their language, one real-world sentence each: where to open it; what is still fake; which constraints a goal overrode.
 
-## 空会话列表与受限环境排查
+## Goals
 
-`sessions` 返回 `[]` 时，先检查`%LOCALAPPDATA%\XiehuiyiAdminTools\chamber-sessions\` 下的身份文件、旧版 `session.dpapi` 和 `active-session.dpapi`，不能直接认定未登录。若存在凭证或出现访问/DPAPI 错误，核对 Windows 用户及权限，通过平台审批在非受限环境重试同一查询；不得输出凭证或覆盖缓存。确认没有缓存后才索要手机号。成功读取目标身份后，使用已知只读接口验证在线有效性，不能仅依赖 `expired: false`。
+- 让系统提供方的技术支持人员在 Windows 电脑的 DeepSeek Harness 中完成协会易后台的全部日常工作，把协会易后台前端网页中的所有功能（包含仓库现有全部功能）都整合进去，并让后台网页的每一个接口都能被工具发现和直接执行，除非协会易后台前端网页确实没有提供对应接口。
+- 让工具发现与执行过程尽可能快、准、少出错，且保持对话上下文尽可能干净，即使装在没有开发资料和接口文档的真实工作电脑上，也能顺畅定位并完成冷门或常见任务。
+- 让技术支持顺畅管理协会后台、超管和申请人（MMS）账号：默认直接读取本机已保存的会话凭证；超管凭证过期时弹窗提示输入并保存最新超管授权凭证；协会凭证过期时自动打开可见的协会后台登录页，自动填入对应手机号并点击获取验证码，停下来等技术支持手动完成滑块验证，再由超管查出短信验证码自动填入并保存新凭证。
+
+## Constraints
+
+- C1. 只在 Windows 电脑上的 DeepSeek Harness 中运行，不得依赖工作电脑上存在开发资料、源码或外部说明文档 — 因为技术支持人员全部使用 Windows 电脑且只在 DeepSeek Harness 内开展工作，真实工作电脑上往往只装有插件本身。
+- C2. 必须直接读取并兼容 Windows 本机已保存的协会、超管与申请人（MMS）会话凭证，允许同一技术支持在不同协会使用不同手机号登录，且刷新过期凭证时不得破坏其他仍有效的凭证 — 因为技术支持电脑上已有大量长期保存的各协会及超管登录状态，不同协会对应的登录手机号可能不同。
+- C3. 协会登录时的滑块验证必须停下来由技术支持在可见页面中亲手完成，不得自动完成或绕过滑块验证 — 因为自动破解或绕过人机滑块验证不被允许，必须由人工交互通过后再由工具继续获取短信验证码并保存凭证。
+- C4. 绝不能操作错协会、错分会或错管理员身份 — 因为技术支持电脑上同时保存多个协会及多身份会话，一旦作用到错误协会就会直接污染客户线上数据。
+- C5. 绝不能重复提交造成脏数据 — 因为协会易线上业务写入一旦被重复派发，会在客户真实业务中留下难以清理的重复记录或错误状态。
+- C6. 绝不能泄露任何账号密码、登录凭证、验证码或私钥 — 因为泄露凭证或私钥会直接危及所有受支持协会与超管系统的安全。
+- C7. 凡是能通过修改前的数据调用类似新增或更新接口还原的操作均属于可逆操作，助手可自行完成，但执行前必须先查询并留存修改前的原始数据 — 因为只有保存了改前原始数据，自主执行出现偏差时才能真正按原数据还原。
+- C8. 凡是无法通过改前数据调用新增或更新接口还原的操作，以及尚未确认是否可逆的冷门操作，均属于不可逆或未确认操作，必须先停下来取得技术支持明确确认后才能执行 — 因为无法靠原数据还原的操作一旦误执行就会对客户线上业务造成不可挽回的影响。
+
+## Temporary

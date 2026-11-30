@@ -1,0 +1,353 @@
+import { createRequire } from 'node:module';
+import { promptMobileDialog, promptSuperCredentialDialog, parseLosslessJson } from './dpapi.mjs';
+import { ADMIN_ORIGIN, MMS_ORIGIN, encodeParams, signParams } from './sign.mjs';
+import { maskMobile, publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
+
+const require = createRequire(import.meta.url);
+
+// C2, C6: fetch SMS code via super-admin without ever logging or returning the code.
+export async function fetchSuperSmsCode(mobile, superSession, { fetcher = fetch, timeout = 30000, onExpired = () => {} } = {}) {
+  if (!/^1\d{10}$/.test(String(mobile || ''))) throw new Error('登录手机号必须为 11 位数字。');
+  const params = { mobile: String(mobile) };
+  let res;
+  try {
+    res = await fetcher(`${ADMIN_ORIGIN}/superAdmin/smsCode`, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeout),
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Authorization: 'Bearer ' + superSession.token,
+        'z-token': superSession.zToken,
+        Origin: ADMIN_ORIGIN,
+        Referer: `${ADMIN_ORIGIN}/super/`,
+        ...signParams(params),
+      },
+      body: new URLSearchParams(params).toString(),
+    });
+  } catch {
+    throw new Error('超管短信验证码查询连接失败，未自动重试。');
+  }
+  if ([401, 556].includes(res.status)) {
+    onExpired(superSession);
+    throw Object.assign(new Error('超管凭证已过期，请弹窗更新超管授权凭证。'), { code: 'SUPER_EXPIRED' });
+  }
+  let data;
+  try { data = parseLosslessJson(await res.text()); }
+  catch { throw new Error('超管短信验证码接口未返回有效 JSON。'); }
+  if ([401, 556].includes(Number(data?.errno))) {
+    onExpired(superSession);
+    throw Object.assign(new Error('超管凭证已过期，请弹窗更新超管授权凭证。'), { code: 'SUPER_EXPIRED' });
+  }
+  if (!res.ok || Number(data?.errno) !== 0) {
+    throw new Error(`超管获取短信验证码失败（HTTP ${res.status}，errno=${data?.errno}）。`);
+  }
+  if (typeof data.data !== 'string' || !/^\d{4,12}$/.test(data.data)) {
+    throw new Error('接口未返回有效数字验证码，请确认滑块已通过且短信已发送。');
+  }
+  return data.data;
+}
+
+async function captureAdminPage(page) {
+  if (new URL(page.url()).origin !== ADMIN_ORIGIN || /#\/login(?:[/?]|$)/.test(page.url())) return null;
+  return page.evaluate(() => {
+    const get = k => localStorage.getItem(k);
+    const parse = k => { try { return JSON.parse(get(k)); } catch { return null; } };
+    const token = get('_XHY_AUTHORIZATION_');
+    const zToken = get('_XHY_Z_TOKEN_');
+    const shId = get('shId');
+    const adminId = get('_XHY_ADMIN_ID_');
+    if (!token || !zToken || !shId || !adminId) return null;
+    const currentIdentity = parse('currentIdentity');
+    if (!currentIdentity) return null;
+    const asset = Array.from(document.scripts).map(s => s.src).find(s => s.includes('/console-vue/')) || '';
+    const version = asset.match(/\/console-vue\/([^/]+)\//)?.[1];
+    if (!version) return null;
+    return {
+      schema: 1,
+      token,
+      zToken,
+      shId: String(shId),
+      adminId: String(adminId),
+      version,
+      chamberName: get('shortName') || get('name') || '',
+      adminName: get('username') || '',
+      branchId: String(currentIdentity.branchId ?? get('branchId') ?? '0'),
+      currentIdentity,
+      identityList: parse('identityList') || [],
+      userAgent: navigator.userAgent,
+    };
+  });
+}
+
+async function captureMmsPage(page) {
+  const url = new URL(page.url());
+  if (url.origin !== MMS_ORIGIN || /^#\/login(?:[/?]|$)/.test(url.hash)) return null;
+  return page.evaluate(() => {
+    const vm = document.querySelector('#app')?.__vue__;
+    const current = vm?.$store?.getters['identity/currentIdentity'];
+    const ls = window.Vue?.ls;
+    const token = ls?.get('authorization');
+    const zToken = ls?.get('z_token');
+    if (!current?.shId || !current?.userId || !token || !zToken) return null;
+    const version = Array.from(document.scripts).map(s => s.src).find(s => s.includes('/mms-vue/'))?.match(/\/mms-vue\/([^/]+)\//)?.[1];
+    if (!version) return null;
+    const user = current.userInfo?.memberUser || {};
+    return {
+      schema: 1,
+      kind: 'mms',
+      token,
+      zToken,
+      version,
+      shId: String(current.shId),
+      userId: String(current.userId),
+      memberId: String(current.memberId ?? '0'),
+      offerId: String(current.offerId ?? '0'),
+      companyId: String(current.companyId ?? '0'),
+      level: String(current.level ?? '0'),
+      chamberName: current.chamberInfo?.name || current.chamberInfo?.shortName || '',
+      username: user.username || '',
+      userAgent: navigator.userAgent,
+    };
+  }, undefined, undefined, false);
+}
+
+export function createAuthService({
+  credStore,
+  verifyAdminOnline,
+  verifyMmsOnline,
+  fetcher = fetch,
+  promptSuper = promptSuperCredentialDialog,
+  promptMobile = promptMobileDialog,
+  launchBrowser,
+}) {
+  function ensureSuperSession() {
+    try {
+      return credStore.loadSuperSession();
+    } catch (err) {
+      if (['SUPER_NOT_FOUND', 'SUPER_EXPIRED', 'SUPER_INVALID'].includes(err.code)) {
+        const entered = promptSuper();
+        credStore.saveSuperSession(entered);
+        return credStore.loadSuperSession();
+      }
+      throw err;
+    }
+  }
+
+  async function openVisibleEdge() {
+    if (launchBrowser) return launchBrowser();
+    const { chromium } = require('patchright');
+    return chromium.launch({ channel: 'msedge', headless: false });
+  }
+
+  // C2, C3, C4, C6: visible login page -> autofill chamber & mobile -> click get code -> pause for human slider -> fetch SMS via super-admin -> autofill & save.
+  async function loginAdmin({ chamber, shId, branchId, adminId, mobile, verificationTimeoutMs = 5 * 60 * 1000, loginTimeoutMs = 10 * 60 * 1000 } = {}) {
+    let targetChamber = chamber ? String(chamber).trim() : '';
+    let targetShId = shId ? String(shId).trim() : '';
+    if (!targetChamber && targetShId) {
+      const existing = credStore.listAdmin({ shId: targetShId, includeExpired: true, limit: 1 }).items[0];
+      if (existing?.chamberName) targetChamber = existing.chamberName;
+    }
+    if (!targetChamber) throw new Error('登录协会后台需要提供协会名称（chamber）。');
+
+    let resolvedMobile = credStore.resolveMobileForChamber({ shId: targetShId, chamber: targetChamber, explicitMobile: mobile });
+    if (!resolvedMobile) {
+      const entered = promptMobile(targetChamber);
+      resolvedMobile = { mobile: entered, source: 'dialog' };
+    }
+    let superSession = ensureSuperSession();
+
+    const browser = await openVisibleEdge();
+    try {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      await page.goto(`${ADMIN_ORIGIN}/console/#/login`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+
+      if (!await page.getByPlaceholder('请输入验证码', { exact: true }).filter({ visible: true }).count()) {
+        await page.getByRole('button', { name: '验证码登录', exact: true }).filter({ visible: true }).click({ timeout: 30000 });
+      }
+      const form = page.locator('.sign-box').filter({ visible: true }).filter({ has: page.getByPlaceholder('请输入验证码', { exact: true }) });
+      await form.waitFor({ state: 'visible', timeout: 30000 });
+
+      const associationInput = form.getByPlaceholder('请输入协会名', { exact: true });
+      const phoneInput = form.getByPlaceholder('请输入手机号', { exact: true });
+      const codeInput = form.getByPlaceholder('请输入验证码', { exact: true });
+      const sendBtn = form.getByText('获取验证码', { exact: true });
+      const submitBtn = form.getByRole('button', { name: /^登\s*录$/ });
+
+      await associationInput.fill(targetChamber, { timeout: 30000 });
+      await phoneInput.fill(resolvedMobile.mobile, { timeout: 30000 });
+      await codeInput.fill('', { timeout: 30000 });
+
+      // C3: wait exclusively for human completion of the slider verification until the page confirms SMS sent.
+      const smsSentPromise = page.getByText('验证码已发送！', { exact: false })
+        .waitFor({ state: 'visible', timeout: verificationTimeoutMs })
+        .then(() => true, () => false);
+      await sendBtn.click({ timeout: 30000 });
+
+      const smsSent = await smsSentPromise;
+      if (!smsSent) throw new Error('等待人工完成滑块并确认短信发送超时，已停止登录。');
+
+      // C4: verify chamber and mobile inputs were not altered while waiting for slider verification.
+      if (await associationInput.inputValue() !== targetChamber || await phoneInput.inputValue() !== resolvedMobile.mobile) {
+        throw new Error('登录表单中的协会名或手机号已变化，已中止自动填码。');
+      }
+
+      let code;
+      try {
+        try {
+          code = await fetchSuperSmsCode(resolvedMobile.mobile, superSession, {
+            fetcher,
+            onExpired: s => credStore.expireSuperSession(s),
+          });
+        } catch (err) {
+          if (err.code !== 'SUPER_EXPIRED') throw err;
+          superSession = ensureSuperSession();
+          code = await fetchSuperSmsCode(resolvedMobile.mobile, superSession, {
+            fetcher,
+            onExpired: s => credStore.expireSuperSession(s),
+          });
+        }
+        await codeInput.fill(code, { timeout: 30000 });
+        await submitBtn.click({ timeout: 30000 });
+      } finally {
+        code = null;
+        superSession = null;
+      }
+
+      const deadline = Date.now() + loginTimeoutMs;
+      let previous = '';
+      let stable = 0;
+      while (Date.now() < deadline) {
+        if (!browser.isConnected() || page.isClosed()) throw new Error('登录窗口已关闭，未保存会话。');
+        let candidate = null;
+        try { candidate = await captureAdminPage(page); } catch {}
+        if (candidate) {
+          const key = JSON.stringify(candidate);
+          stable = key === previous ? stable + 1 : 0;
+          previous = key;
+          if (stable >= 2) {
+            // C4: reject mismatch if caller targeted a specific shId/branchId/adminId.
+            if (targetShId && candidate.shId !== targetShId) throw new Error(`登录后的协会 shId(${candidate.shId}) 与目标(${targetShId})不符，未保存。`);
+            if (branchId !== undefined && branchId !== '' && candidate.branchId !== String(branchId)) throw new Error('登录后的分会身份与目标不符，未保存。');
+            if (adminId !== undefined && adminId !== '' && candidate.adminId !== String(adminId)) throw new Error('登录后的管理员身份与目标不符，未保存。');
+            candidate.cookies = await context.cookies(`${ADMIN_ORIGIN}/admin/`);
+            if (verifyAdminOnline) await verifyAdminOnline(candidate);
+            const after = await captureAdminPage(page);
+            if (!after || JSON.stringify(after) !== key) throw new Error('身份在核验期间变化，未保存。');
+            candidate.loginMobile = resolvedMobile.mobile;
+            candidate.savedAt = new Date().toISOString();
+            candidate.lastVerifiedAt = candidate.lastCheckedAt = candidate.savedAt;
+            candidate.lastCheckStatus = 'valid';
+            const saved = credStore.saveAdminSession(candidate);
+            return { status: 'logged_in', identity: publicAdminIdentity(saved), mobileSource: resolvedMobile.source, maskedMobile: maskMobile(resolvedMobile.mobile) };
+          }
+        } else {
+          previous = '';
+          stable = 0;
+        }
+        await new Promise(r => setTimeout(r, 900));
+      }
+      throw new Error('等待登录完成超时，未保存新会话。');
+    } finally {
+      await browser.close();
+    }
+  }
+
+  // C2, C3, C4, C6: visible MMS login pausing for human slider verification before super-admin SMS fetch.
+  async function loginMms({ shId, mobile, verificationTimeoutMs = 5 * 60 * 1000, loginTimeoutMs = 10 * 60 * 1000 } = {}) {
+    if (!shId || !/^\d+$/.test(String(shId))) throw new Error('MMS 申请人登录需要有效的数字 shId。');
+    const targetShId = String(shId);
+    let resolvedMobile = credStore.resolveMobileForChamber({ shId: targetShId, explicitMobile: mobile });
+    if (!resolvedMobile) {
+      resolvedMobile = { mobile: promptMobile(`shId=${targetShId} MMS`), source: 'dialog' };
+    }
+    let superSession = ensureSuperSession();
+    const browser = await openVisibleEdge();
+    try {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      await page.goto(`${MMS_ORIGIN}/#/login?xhId=${targetShId}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('*')).some(el => {
+        const v = el.__vue__;
+        return v && typeof v.clickGetVerifyCode === 'function' && Number(v.mmsLoginConfig) > 0;
+      }), {}, { timeout: 30000 });
+
+      const prep = await page.evaluate(({ m, id }) => {
+        const v = Array.from(document.querySelectorAll('*')).map(el => el.__vue__).find(x => x && typeof x.clickGetVerifyCode === 'function');
+        if (!v || String(v.xhId) !== id) return 'mismatch';
+        if (!(Number(v.mmsLoginConfig) & 2)) return 'sms-disabled';
+        v.activeName = '2';
+        v.mobile = m;
+        v.mobileCode = '';
+        return 'ready';
+      }, { m: resolvedMobile.mobile, id: targetShId }, undefined, false);
+      if (prep !== 'ready') throw new Error(`MMS 登录页面状态不可用：${prep}`);
+
+      // C3: wait for human slider verification until mobileCountDown > 0 confirms SMS sent.
+      const sentPromise = page.waitForFunction(({ m, id }) => {
+        const v = Array.from(document.querySelectorAll('*')).map(el => el.__vue__).find(x => x && typeof x.clickGetVerifyCode === 'function');
+        return Boolean(v && String(v.xhId) === id && v.mobile === m && v.mobileCountDown > 0);
+      }, { m: resolvedMobile.mobile, id: targetShId }, { timeout: verificationTimeoutMs }).then(() => true, () => false);
+
+      await page.evaluate(() => {
+        const v = Array.from(document.querySelectorAll('*')).map(el => el.__vue__).find(x => x && typeof x.clickGetVerifyCode === 'function');
+        v.clickGetVerifyCode();
+      }, undefined, undefined, false);
+
+      if (!await sentPromise) throw new Error('等待人工完成滑块并确认 MMS 短信发送超时。');
+
+      let code;
+      try {
+        try {
+          code = await fetchSuperSmsCode(resolvedMobile.mobile, superSession, { fetcher, onExpired: s => credStore.expireSuperSession(s) });
+        } catch (err) {
+          if (err.code !== 'SUPER_EXPIRED') throw err;
+          superSession = ensureSuperSession();
+          code = await fetchSuperSmsCode(resolvedMobile.mobile, superSession, { fetcher, onExpired: s => credStore.expireSuperSession(s) });
+        }
+        await page.evaluate(async ({ m, id, c }) => {
+          const v = Array.from(document.querySelectorAll('*')).map(el => el.__vue__).find(x => x && typeof x.clickLoginByVerifyCode === 'function');
+          if (!v || String(v.xhId) !== id || v.mobile !== m) throw new Error('target changed');
+          v.mobileCode = c;
+          try { await v.clickLoginByVerifyCode(); } finally { v.mobileCode = ''; }
+        }, { m: resolvedMobile.mobile, id: targetShId, c: code }, undefined, false);
+      } finally {
+        code = null;
+        superSession = null;
+      }
+
+      const deadline = Date.now() + loginTimeoutMs;
+      let previous = '';
+      let stable = 0;
+      while (Date.now() < deadline) {
+        if (!browser.isConnected() || page.isClosed()) throw new Error('MMS 登录窗口已关闭，未保存会话。');
+        let candidate = null;
+        try { candidate = await captureMmsPage(page); } catch {}
+        if (candidate) {
+          const key = JSON.stringify(candidate);
+          stable = key === previous ? stable + 1 : 0;
+          previous = key;
+          if (stable >= 2) {
+            if (candidate.shId !== targetShId) throw new Error('MMS 登录协会与目标不符，未保存。');
+            if (verifyMmsOnline) await verifyMmsOnline(candidate);
+            candidate.loginMobile = resolvedMobile.mobile;
+            candidate.savedAt = new Date().toISOString();
+            const saved = credStore.saveMmsSession(candidate);
+            return { status: 'logged_in', identity: publicMmsIdentity(saved), maskedMobile: maskMobile(resolvedMobile.mobile) };
+          }
+        } else {
+          previous = '';
+          stable = 0;
+        }
+        await new Promise(r => setTimeout(r, 800));
+      }
+      throw new Error('等待 MMS 登录超时，未保存新会话。');
+    } finally {
+      await browser.close();
+    }
+  }
+
+  return { promptSuper, loginAdmin, loginMms, ensureSuperSession };
+}

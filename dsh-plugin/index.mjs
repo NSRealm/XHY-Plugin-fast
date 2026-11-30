@@ -1,90 +1,102 @@
-// DeepSeek Harness (.dsh-plugin) Host Entry for XHY Admin Tools.
-// Uses optional nested `ctx.inject(...)` fibers so headless, CLI, and Web compositions
-// all degrade cleanly without blocking unrelated services.
-import { REPO_ROOT } from './src/runtime.mjs';
-import { XhyTaskStore, resolveDefaultDataDir } from './src/task-store.mjs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createCatalogIndex } from './src/catalog.mjs';
+import { createCredentialStore } from './src/credentials.mjs';
+import { createWriteLedger } from './src/ledger.mjs';
+import { createHttpExecutor } from './src/client-http.mjs';
+import { createAuthService } from './src/auth-login.mjs';
+import { createWorkflowService } from './src/workflows.mjs';
 import { createXhyTools } from './src/tools.mjs';
-import { createApiHandler, createSseHub } from './src/http-api.mjs';
-import { XhyBatchStore } from './src/batch-store.mjs';
+import { createApiHandler } from './src/http-api.mjs';
+
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export const name = 'xhy-admin';
-// Keep root inject empty so this plugin works across headless, CLI, and Web profiles.
 export const inject = [];
 
-const SYSTEM_PROMPT_NOTE = [
-  '已挂载协会易（XHY）原生隔离域插件。',
-  '按两级渐进发现调用：`xhy_domains` -> `xhy_ops` -> `xhy_op_schema` -> `xhy_task_submit` / `xhy_task_status`；',
-  '先用 `xhy_sessions` 核对本机会话与目标协会（shId/branchId/adminId）；',
-  '缺少操作时先用 `xhy_api_search` 查离线接口证据。对已有只读操作做批量查询，使用 `xhy_task_batch_read` 与 `xhy_batch_status`；',
-  '接口搜索结果提供 `verifiedReadPilot` 时，可以使用 `xhy_verified_read`。调用前查 `verified-read.query` 的 Schema 并核对目标协会；',
-  '宿主配置的 local.* 扩展通过相同发现和提交入口运行，只允许已评审、预安装的无身份、无平台服务本地单任务；评审路径和模块配置由宿主持有；',
-  '写操作默认受保护。实际提交需传 `submit: true`，并在当前对话取得宿主一次性授权；拒绝或审批通道不可用时不会派发写任务；',
-  '`invoice.orders.mark-invoiced` 默认逐单预检。实际提交需同时传 `submit: true` 和 `args.dryRun: false`，并核对输出中的 `businessVerified`；',
-  '授权卡片会列出协会、操作和输入摘要，请让用户核对后回应；HTTP 控制台没有审批通道，写任务只能从工具入口提交；',
-  '若 `xhy_task_status` 返回 `businessWriteAccepted: true` 或 `needsReview`，先核查 `acceptedWrites` / `reconcile`，严禁盲目重试写入。',
-].join(' ');
+// C1: concise fallback prompt note; all tools remain fully self-contained even if host omits systemPrompt injection.
+const SYSTEM_NOTE = '协会易插件已就绪（5工具）：用 xhy_find 1跳查1931+接口与工作流；xhy_read 直接按 chamber/shId 只读查询、分页聚合或串联；xhy_write 执行修改（可逆自动留改前快照后完成，不可逆或未知操作须人工确认）；xhy_auth 管理协会/超管/MMS凭证（滑块由人工手动完成）；xhy_workflow 运行统计/SSL/上传/文章转换/快照还原。';
+
+export function createRuntime({ credRoot, stateDir, catalogFile, fetcher, protectFn, promptSuper, promptMobile, launchBrowser, COS } = {}) {
+  const catalog = createCatalogIndex(catalogFile);
+  const credStore = createCredentialStore({
+    credRoot,
+    legacyPrivateDir: path.join(ROOT_DIR, '.private'),
+    protectFn,
+  });
+  const ledger = createWriteLedger({ stateDir });
+  const http = createHttpExecutor({ credStore, catalog, ledger, fetcher });
+  const authService = createAuthService({
+    credStore,
+    fetcher,
+    promptSuper,
+    promptMobile,
+    launchBrowser,
+    verifyAdminOnline: s => http.dispatchRaw({
+      service: 'admin',
+      method: 'GET',
+      encoding: 'query',
+      routePath: '/chamber_admin/getAdminByUserId',
+      params: { userId: s.adminId },
+      session: s,
+      onExpired: () => {},
+    }),
+    verifyMmsOnline: s => http.dispatchRaw({
+      service: 'mms',
+      method: 'GET',
+      encoding: 'query',
+      routePath: '/mms/my/userInfo',
+      params: { shId: s.shId, userId: s.userId, memberId: s.memberId === '0' ? '' : s.memberId, offerId: s.offerId === '0' ? '' : s.offerId },
+      session: s,
+      onExpired: () => {},
+    }),
+  });
+  const workflows = createWorkflowService({ http, ledger, fetcher, COS });
+  return { catalog, credStore, ledger, http, authService, workflows };
+}
 
 export function apply(ctx, config = {}) {
   const logger = ctx.logger ?? console;
-  const repoRoot = typeof config?.repoRoot === 'string' && config.repoRoot ? config.repoRoot : REPO_ROOT;
-  const dataDir = typeof config?.dataDir === 'string' && config.dataDir ? config.dataDir : resolveDefaultDataDir();
-
-  const sseHub = createSseHub();
-  const taskStore = new XhyTaskStore({
-    dataDir,
-    repoRoot,
-    localExtensions: config?.localExtensions,
-    onChange: ev => sseHub.broadcast(ev),
+  const runtime = createRuntime({
+    credRoot: config?.credRoot,
+    stateDir: config?.stateDir,
+    catalogFile: config?.catalogFile,
   });
-  const batchStore = new XhyBatchStore({ taskStore, repoRoot, onChange: ev => sseHub.broadcast(ev) });
-  const apiHandler = createApiHandler({ taskStore, batchStore, sseHub, repoRoot });
+  const apiHandler = createApiHandler(runtime);
 
-  ctx.effect?.(() => () => { batchStore.close(); sseHub.close(); }, 'xhy-admin: batch scheduler and SSE');
-
-  // 1. Model-facing progressive-disclosure tools.
   if (typeof ctx.inject === 'function') {
     let requestApproval;
     ctx.inject(['approval'], scoped => {
       scoped.effect(() => {
-        requestApproval = request => scoped.approval.request(request);
+        requestApproval = req => scoped.approval.request(req);
         return () => { requestApproval = undefined; };
-      }, 'xhy-admin: chat approvals');
-    });
-    ctx.inject(['tools'], scoped => {
-      const tools = createXhyTools({ taskStore, batchStore, repoRoot,
-        requestApproval: request => requestApproval?.(request) ?? 'unavailable',
-      });
-      for (const tool of tools) {
-        scoped.tools.register(tool);
-      }
-      logger.info?.(`xhy-admin: registered ${tools.length} progressive-disclosure tools`);
+      }, 'xhy-admin: approvals');
     });
 
-    // 2. Web UI Task Console API & live SSE stream (`/api/xhy-admin`)
+    ctx.inject(['tools'], scoped => {
+      const tools = createXhyTools({
+        ...runtime,
+        requestApproval: req => requestApproval?.(req) ?? 'unavailable',
+      });
+      for (const tool of tools) scoped.tools.register(tool);
+      logger.info?.(`xhy-admin: registered ${tools.length} tools (${runtime.catalog.total} catalog operations)`);
+    });
+
     ctx.inject(['webServer'], scoped => {
-      const server = scoped.webServer;
-      scoped.effect(() => server.register({
+      scoped.effect(() => scoped.webServer.register({
         kind: 'prefix',
         path: '/api/xhy-admin',
         auth: 'required',
         handler: apiHandler,
-      }), 'xhy-admin: api routes');
-      scoped.effect(() => server.register({
-        kind: 'exact',
-        path: '/api/xhy-admin/events',
-        auth: 'required',
-        handler: apiHandler,
-      }), 'xhy-admin: events stream');
-      logger.info?.('xhy-admin: task console API mounted at /api/xhy-admin');
+      }), 'xhy-admin: web api');
     });
 
-    // 3. Concise model guidance section (opportunistic — omitted cleanly if systemPrompt absent)
     ctx.inject(['systemPrompt'], scoped => {
       if (typeof scoped.systemPrompt?.section === 'function') {
-        scoped.systemPrompt.section('xhy-admin', () => SYSTEM_PROMPT_NOTE, { order: 60 });
+        scoped.systemPrompt.section('xhy-admin', () => SYSTEM_NOTE, { order: 60 });
       }
     });
   }
 }
 
-export { createXhyTools, createApiHandler, createSseHub, XhyTaskStore };
+export { createXhyTools, createApiHandler };

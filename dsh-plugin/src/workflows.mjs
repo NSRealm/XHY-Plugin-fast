@@ -1,0 +1,305 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import tls from 'node:tls';
+import { execFile } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { Readable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+import { isHostApproved } from './approval.mjs';
+import { redact } from './dpapi.mjs';
+
+const require = createRequire(import.meta.url);
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+function verifyLiveTls(domainName, expectedFingerprint) {
+  return new Promise(resolve => {
+    const socket = tls.connect({ host: domainName, port: 443, servername: domainName, rejectUnauthorized: true }, () => {
+      const peer = socket.getPeerCertificate();
+      resolve({
+        verified: Boolean(socket.authorized && peer.fingerprint256 === expectedFingerprint),
+        authorized: Boolean(socket.authorized),
+        fingerprint: peer.fingerprint256 || null,
+        validTo: peer.valid_to || null,
+      });
+      socket.end();
+    });
+    socket.setTimeout(20000, () => { resolve({ verified: false, error: 'TLS_TIMEOUT' }); socket.destroy(); });
+    socket.on('error', () => resolve({ verified: false, error: 'TLS_CHECK_FAILED' }));
+  });
+}
+
+function convertWechatArticlesLocal({ inputFile, outputDir, shId, categoryIds, publication = 'draft' }) {
+  const records = JSON.parse(fs.readFileSync(inputFile, 'utf8'));
+  if (!Array.isArray(records) || !records.length) throw new Error('输入文件必须是非空文章 JSON 数组。');
+  if (!/^\d+$/.test(String(shId || ''))) throw new Error('shId 必须为纯数字字符串。');
+  const cats = [...new Set((categoryIds || []).map(String))].filter(v => /^\d+$/.test(v));
+  if (!cats.length) throw new Error('至少需要一个有效的数字栏目 ID（categoryIds）。');
+  fs.mkdirSync(outputDir, { recursive: true });
+  const articles = [];
+  const seen = new Set();
+  for (let i = 0; i < records.length; i++) {
+    const r = records[i];
+    const url = String(r?.url || '').trim();
+    const title = String(r?.title || '').trim();
+    const content = String(r?.content || '').trim();
+    if (!title || !content) throw new Error(`第 ${i + 1} 篇文章缺少标题或正文。`);
+    const hash = crypto.createHash('sha256').update(url || `${title}:${i}`).digest('hex');
+    if (seen.has(hash)) throw new Error(`存在重复文章来源：${title}`);
+    seen.add(hash);
+    const bodyFile = `article-${String(i + 1).padStart(3, '0')}.html`;
+    fs.writeFileSync(path.join(outputDir, bodyFile), content, 'utf8');
+    articles.push({
+      sourceId: hash,
+      url,
+      title,
+      publishTime: String(r.publishTime || r.publish_date || r.publish_time || ''),
+      cover: r.cover || '',
+      summary: r.summary || '',
+      bodyFile,
+      bodySha256: crypto.createHash('sha256').update(content, 'utf8').digest('hex'),
+      categoryIds: cats,
+    });
+  }
+  const manifest = { schemaVersion: 1, target: { shId: String(shId) }, publication, articles };
+  const manifestPath = path.join(outputDir, 'articles.json');
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+  return { ok: true, count: articles.length, manifestPath, outputDir };
+}
+
+export function createWorkflowService({ http, ledger, fetcher = fetch, COS: injectedCOS }) {
+  async function memberStats({ chamber, shId, branchId, adminId, jobName = '', memberType = 0, includeAllLevels } = {}) {
+    const wantAll = includeAllLevels === true || !String(jobName || '').trim();
+    const jobsRes = await http.executeRead({ op: 'job.listV2', chamber, shId, branchId, adminId, params: {} });
+    const rawJobs = Array.isArray(jobsRes.data) ? jobsRes.data : (jobsRes.data?.list || []);
+    const jobs = rawJobs.map(j => ({ jobId: String(j.id ?? j.jobId ?? ''), jobName: String(j.name ?? j.jobName ?? '') })).filter(j => j.jobId);
+
+    const queryLevel = async j => {
+      const r = await http.executeRead({
+        op: 'user.memberList',
+        chamber,
+        shId,
+        branchId,
+        adminId,
+        params: { page: 1, size: 1, keyword: '', memberType, jobId: j.jobId, searchCondition: [] },
+      });
+      return { jobId: j.jobId, jobName: j.jobName, count: Number(r.data?.count ?? 0) };
+    };
+
+    if (!wantAll) {
+      const q = String(jobName).trim();
+      const exact = jobs.filter(j => j.jobName === q);
+      const targetJobs = exact.length ? exact : jobs.filter(j => j.jobName.includes(q));
+      const matched = await Promise.all(targetJobs.map(queryLevel));
+      return {
+        ok: true,
+        identity: jobsRes.identity,
+        matched,
+        availableLevels: jobs.map(j => j.jobName),
+      };
+    }
+
+    let branches = [];
+    try {
+      const brRes = await http.executeRead({ op: 'chamber_branch.listWithOutSettledChamber', chamber, shId, branchId, adminId, params: {} });
+      const rawBr = Array.isArray(brRes.data) ? brRes.data : (brRes.data?.list || []);
+      branches = rawBr.map(b => ({ branchId: String(b.id ?? b.branchId ?? ''), name: String(b.name ?? '') }));
+    } catch {}
+
+    const totalRes = await http.executeRead({
+      op: 'user.memberList',
+      chamber,
+      shId,
+      branchId,
+      adminId,
+      params: { page: 1, size: 1, keyword: '', memberType, searchCondition: [] },
+    });
+    const total = Number(totalRes.data?.count ?? 0);
+    const byLevel = await Promise.all(jobs.map(queryLevel));
+    const matched = jobName
+      ? byLevel.filter(x => x.jobName === jobName || x.jobName.includes(jobName))
+      : undefined;
+
+    return {
+      ok: true,
+      identity: jobsRes.identity,
+      total,
+      ...(matched ? { matched } : {}),
+      byLevel,
+      branches,
+    };
+  }
+
+  async function cosUpload({ chamber, shId, branchId, adminId, filePath, typeName = '', bucketType = '', requestApproval, signal }) {
+    if (!filePath || !fs.existsSync(filePath)) throw new Error('待上传的本地文件不存在。');
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) throw new Error('待上传路径必须是普通文件。');
+    const fileName = path.basename(filePath);
+    const bytes = fs.readFileSync(filePath);
+
+    // C8: require real host approval before uploading files to live COS.
+    if (typeof requestApproval !== 'function') {
+      return { ok: false, approvalRequired: true, message: '上传文件到线上 COS 需要技术支持确认。' };
+    }
+    const decision = await requestApproval({ reason: `上传本地文件到 COS：${fileName}（${stat.size} 字节）`, signal });
+    if (!isHostApproved(decision)) return { ok: false, cancelled: true, message: '技术支持已取消 COS 文件上传。' };
+
+    const ctx = http.resolveExecutionContext({ service: 'admin', chamber, shId, branchId, adminId });
+    // C6: request resource service directly with admin identity; consume STS credentials strictly in memory.
+    const authRes = await http.dispatchRaw({
+      service: 'resource',
+      authKind: 'admin',
+      method: 'POST',
+      encoding: 'form',
+      routePath: '/cos/authV2',
+      params: { typeName, fileName, ...(bucketType ? { bucketType } : {}) },
+      session: ctx.session,
+      consoleVersion: ctx.consoleVersion,
+      onExpired: ctx.onExpired,
+      internalUnredacted: true,
+    });
+    const d = authRes.data;
+    const c = d?.credentials;
+    if (!c?.tmpSecretId || !c?.tmpSecretKey || !c?.sessionToken || !d?.key) {
+      throw new Error('COS 临时上传授权返回不完整。');
+    }
+    const COS = injectedCOS || require('cos-nodejs-sdk-v5');
+    const cos = new COS({ SecretId: c.tmpSecretId, SecretKey: c.tmpSecretKey, SecurityToken: c.sessionToken, FileParallelLimit: 1, ChunkRetryTimes: 0, Timeout: 30000, AutoSwitchHost: false });
+    await new Promise((resolve, reject) => {
+      cos.putObject({ Bucket: 'shy-prod-1-1256800999', Region: 'ap-shanghai', Key: d.key, Body: Readable.from([bytes]), ContentLength: bytes.length }, (err, result) => {
+        if (err || result?.statusCode !== 200) reject(new Error('COS 上传失败。'));
+        else resolve();
+      });
+    });
+    const url = 'https://file.xiehuiyi.com/' + String(d.key).split('/').map(encodeURIComponent).join('/');
+    return { ok: true, url, key: d.key, size: bytes.length, identity: ctx.target };
+  }
+
+  // C6, C8: validate X.509 cert/private key match locally, require confirmation before irreversible deploy, never leak private key.
+  async function sslDeploy({ domain, siteId, yunType, certFile, keyFile, confirmSite = false, dryRun = true, requestApproval, signal }) {
+    if (!domain || !siteId || !yunType || !certFile || !keyFile) {
+      throw new Error('SSL 部署需要 domain、siteId、yunType、certFile、keyFile。');
+    }
+    const cleanDomain = String(domain).toLowerCase().trim();
+    const cleanSiteId = String(siteId).trim();
+    const certBytes = fs.readFileSync(certFile);
+    const keyBytes = fs.readFileSync(keyFile);
+    const cert = new crypto.X509Certificate(certBytes);
+    const key = crypto.createPrivateKey(keyBytes);
+    if (!cert.checkHost(cleanDomain) || !cert.checkPrivateKey(key)) {
+      throw new Error('本地证书与域名或私钥不匹配，已拦截。');
+    }
+    if (Date.parse(cert.validFrom) > Date.now() || Date.parse(cert.validTo) <= Date.now()) {
+      throw new Error('证书尚未生效或已过期，已拦截。');
+    }
+
+    const listRes = await http.executeRead({
+      op: 'super.website.list',
+      params: { domainName: cleanDomain, page: 1, limit: 100 },
+    });
+    const rows = listRes.data?.list || [];
+    const matchedSite = rows.find(r => String(r.id) === cleanSiteId);
+    if (!matchedSite && !confirmSite) {
+      throw new Error('超管官网列表未查到对应 siteId，如已人工核对请显式传 confirmSite=true。');
+    }
+    const summary = { domain: cleanDomain, siteId: cleanSiteId, yunType, fingerprint: cert.fingerprint256, validTo: cert.validTo };
+    if (dryRun) return { ok: true, preview: true, ...summary };
+
+    const deployPassword = process.env.XHY_DEPLOY_PASSWORD;
+    if (!deployPassword) throw new Error('缺少部署口令环境变量 XHY_DEPLOY_PASSWORD。');
+
+    if (typeof requestApproval !== 'function') {
+      return { ok: false, approvalRequired: true, message: '部署线上 HTTPS 证书为不可逆操作，需要技术支持确认。', ...summary };
+    }
+    const decision = await requestApproval({ reason: `部署官网 HTTPS 证书（不可逆）\n域名: ${cleanDomain}\nsiteId: ${cleanSiteId}\n来源: ${yunType}\n证书到期: ${cert.validTo}`, signal });
+    if (!isHostApproved(decision)) return { ok: false, cancelled: true, message: '技术支持已取消 HTTPS 证书部署。' };
+
+    const ctx = http.resolveExecutionContext({ service: 'super' });
+    const uploadAsset = async (isCert, bytes, filePath) => {
+      const auth = await http.dispatchRaw({
+        service: 'resource',
+        authKind: 'super',
+        method: 'POST',
+        encoding: 'form',
+        routePath: '/cos/authV2',
+        params: { shId: 0, typeName: '', fileName: path.basename(filePath), bucketType: 'cert', domainName: cleanDomain, type: isCert ? 'bundle' : '', fixCrt: isCert },
+        session: ctx.session,
+        consoleVersion: ctx.consoleVersion,
+        onExpired: ctx.onExpired,
+        internalUnredacted: true,
+      });
+      const d = auth.data;
+      const c = d?.credentials;
+      if (!c?.tmpSecretId || !c?.tmpSecretKey || !c?.sessionToken || !d?.key) throw new Error('证书 COS 授权不完整。');
+      const COS = injectedCOS || require('cos-nodejs-sdk-v5');
+      const cos = new COS({ SecretId: c.tmpSecretId, SecretKey: c.tmpSecretKey, SecurityToken: c.sessionToken, FileParallelLimit: 1, ChunkRetryTimes: 0, Timeout: 30000, AutoSwitchHost: false });
+      await new Promise((resolve, reject) => cos.putObject({ Bucket: 'shy-prod-1-1256800999', Region: 'ap-shanghai', Key: d.key, Body: Readable.from([bytes]), ContentLength: bytes.length }, (e, r) => (e || r?.statusCode !== 200 ? reject(new Error('证书 COS 上传失败')) : resolve())));
+      return 'https://file.xiehuiyi.com/' + String(d.key).split('/').map(encodeURIComponent).join('/');
+    };
+
+    const keyUrl = await uploadAsset(false, keyBytes, keyFile);
+    const crtUrl = await uploadAsset(true, certBytes, certFile);
+    let deployStatus = { known: false };
+    try {
+      const qs = new URLSearchParams({ password: deployPassword, domain: cleanDomain, siteId: cleanSiteId, crtUrl, keyUrl, yunType });
+      const res = await fetcher(`https://wd.xiehuiyi.com/webDeploy/addHttps?${qs}`, { redirect: 'error', signal: AbortSignal.timeout(60000) });
+      const body = await res.json();
+      deployStatus = { known: true, http: res.status, errno: body?.errno ?? null };
+    } catch {}
+    const tlsCheck = await verifyLiveTls(cleanDomain, cert.fingerprint256);
+    return redact({ ok: tlsCheck.verified === true, ...summary, deployStatus, tls: tlsCheck }, [deployPassword]);
+  }
+
+  async function wechatCrawl({ args = [] }) {
+    const script = path.join(ROOT_DIR, 'wechat-article', 'scripts', 'run_wechat_mp_article_crawl.py');
+    if (!fs.existsSync(script)) throw new Error('未找到本地 wechat-article 抓取脚本。');
+    return new Promise((resolve, reject) => {
+      execFile('python', [script, ...args.map(String)], { cwd: ROOT_DIR, encoding: 'utf8', windowsHide: true, timeout: 300000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+        if (err) reject(new Error(`微信文章抓取失败：${(stderr || err.message).slice(0, 400)}`));
+        else resolve({ ok: true, output: stdout.slice(-2000) });
+      });
+    });
+  }
+
+  // C7: capture real current state before restoring a previous snapshot so the restore itself is reversible and verifiable.
+  async function restoreSnapshot({ snapshotId, restorePath, restoreMethod, restoreEncoding, restoreParams, snapshot, beforeReadId, requestApproval, signal }) {
+    const snap = ledger.getSnapshot(snapshotId);
+    const targetPath = restorePath || snap.routePath;
+    const targetMethod = restoreMethod || snap.method;
+    const targetEncoding = restoreEncoding || snap.encoding;
+    const payload = restoreParams || snap.beforeData;
+    if (!payload || typeof payload !== 'object') {
+      throw new Error('快照中缺少可直接用于还原的对象参数，请显式传入 restoreParams。');
+    }
+    const liveSnapshotSpec = snapshot || snap.snapshotRequest || undefined;
+    return http.executeWrite({
+      op: !restorePath && snap.opId ? snap.opId : undefined,
+      path: targetPath,
+      method: targetMethod,
+      encoding: targetEncoding,
+      service: snap.target?.service || 'admin',
+      shId: snap.target?.shId,
+      branchId: snap.target?.branchId,
+      adminId: snap.target?.adminId,
+      params: payload,
+      snapshot: liveSnapshotSpec,
+      beforeReadId,
+      reason: `根据改前快照 ${snapshotId} 还原修改`,
+      requestApproval,
+      signal,
+    });
+  }
+
+  async function run({ name, params = {}, requestApproval, signal }) {
+    if (name === 'workflow.member.stats' || name === 'member.stats') return memberStats(params);
+    if (name === 'workflow.ssl.deploy' || name === 'ssl.deploy') return sslDeploy({ ...params, requestApproval, signal });
+    if (name === 'workflow.article.convert' || name === 'article.convert') return convertWechatArticlesLocal(params);
+    if (name === 'workflow.wechat.crawl' || name === 'wechat.crawl') return wechatCrawl(params);
+    if (name === 'workflow.cos.upload' || name === 'cos.upload') return cosUpload({ ...params, requestApproval, signal });
+    if (name === 'workflow.snapshot.list' || name === 'snapshot.list') return { ok: true, items: ledger.listSnapshots(params) };
+    if (name === 'workflow.snapshot.restore' || name === 'snapshot.restore') return restoreSnapshot({ ...params, requestApproval, signal });
+    throw new Error(`未知工作流：${name}`);
+  }
+
+  return { run, memberStats, sslDeploy, cosUpload, convertWechatArticlesLocal };
+}

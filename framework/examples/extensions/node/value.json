@@ -1,3 +1,0 @@
-{ "type": "object", "additionalProperties": false, "required": ["text", "sourceId"], "properties": {
-  "text": { "type": "string", "maxLength": 1000 }, "sourceId": { "type": "string", "pattern": "^[0-9]+$" }
-} }
