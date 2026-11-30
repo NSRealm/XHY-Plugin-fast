@@ -8,8 +8,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { ServiceBroker } from '../dist/packages/services/broker.js';
 import { invoiceApprovalContext, invoiceApprovalTarget, invoiceEffectId, invoiceWriteContract } from '../dist/packages/services/invoice-mark.js';
-import { issueWriteApproval, writeApprovalEnv } from '../dist/packages/services/write-approvals.js';
-import { executionServices, checkIdentity, checkProvider } from '../dist/packages/services/contracts.js';
+import { issueWriteApproval, operationWriteApprovalContext, writeApprovalEnv } from '../dist/packages/services/write-approvals.js';
+import { executionServices, checkIdentity, checkProvider, identityKey } from '../dist/packages/services/contracts.js';
 import {
   signAdminParams,
   genAdminSignStr,
@@ -28,8 +28,9 @@ import { unresolvedEffects, effectReceipts } from '../dist/packages/persistence/
 import { Journal, projectJournal } from '../dist/packages/persistence/journal.js';
 import { processIdentity } from '../dist/packages/windows-process/index.js';
 import { digest } from '../dist/packages/protocol/json.js';
-import { submitTask, submissionStatus, taskStatus } from '../dist/packages/supervisor/tasks.js';
+import { submitTask, submissionStatus, taskStatus, freezeWriteVerification } from '../dist/packages/supervisor/tasks.js';
 import { reconcileTask } from '../dist/packages/supervisor/reconcile.js';
+import { resolveWriteVerification, writeContractForOperation } from '../dist/packages/services/write-verification.js';
 
 const FAKE_SESSION = {
   schema: 1,
@@ -1019,4 +1020,412 @@ test('ServiceBroker xhy.admin.upload/v1 enforces provider.allowedUploadDirs + wo
   assert.equal(rExt.error, undefined);
   assert.equal(rExt.receipt.outcome, 'accepted');
   assert.equal(fetchCalls, 2);
+});
+
+test('operation write approvals bind the exact installed operation and are consumed once before the first admin write', async t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-op-approval-'));
+  t.after(() => { resetAdminTransport(); fs.rmSync(tmp, { recursive: true, force: true }); });
+  const provider = makeProvider();
+  const { shId, branchId, adminId } = FAKE_SESSION;
+  const identity = checkIdentity({ kind: 'association', shId, branchId, adminId });
+  const services = [{ provider, interface: 'xhy.admin.write/v1', operation: 'write', effect: 'externalWrite', serviceVersion: '1.0.0', source: 'platform', scope: 'identity' }];
+  const taskInput = { target: { shId, branchId }, identity: { adminId }, args: { activityId: '18774', registrationId: '55', expectedNote: 'old', note: 'new' } };
+  const moduleTarget = { module: 'activity', version: '2.0.1', packageDigest: 'b'.repeat(64), operation: 'registration.note.update' };
+  const submissionId = 'fixture-operation-write';
+  const binding = operationWriteApprovalContext(submissionId, moduleTarget, taskInput, identity);
+  const directory = path.join(tmp, 'approvals');
+  const approval = issueWriteApproval(directory, binding);
+  const request = { method: 'form', path: '/activity_user/updateNote', params: { shId, id: '55', note: 'new' } };
+  let writes = 0;
+  registerAdminTransport({
+    loadSession: () => FAKE_SESSION,
+    fetcher: async url => {
+      assert.equal(new URL(url).pathname, '/admin/activity_user/updateNote');
+      writes++;
+      return { ok: true, status: 200, text: async () => '{"errno":0,"data":{}}' };
+    },
+  });
+  const invoke = async ({ hostWriteApproval, requestId }) => {
+    const events = [];
+    const correlation = { runId: randomUUID(), invocationId: randomUUID(), attemptId: randomUUID() };
+    const broker = new ServiceBroker({ correlation, identity, services, ...(hostWriteApproval ? { hostWriteApproval } : {}),
+      record: (type, payload) => events.push({ type, payload }) });
+    try {
+      const result = await broker.invokeService(correlation, broker.grants()[0].serviceHandle, requestId, request, 'effect-' + requestId);
+      return { ...result, events };
+    } finally { broker.revoke(); }
+  };
+
+  const otherBinding = operationWriteApprovalContext(submissionId, moduleTarget,
+    { ...taskInput, args: { ...taskInput.args, note: 'changed after approval' } }, identity);
+  const mismatched = await invoke({ hostWriteApproval: { approval, binding: otherBinding }, requestId: 'mismatch' });
+  assert.equal(mismatched.receipt.outcome, 'not_sent');
+  assert.equal(mismatched.error.code, 'identityDenied');
+  assert.match(mismatched.error.message, /身份、目标、契约或参数不匹配/);
+  assert.equal(writes, 0);
+  assert.equal(mismatched.events.some(event => event.type === 'effect.prepared'), false);
+
+  const approved = await invoke({ hostWriteApproval: { approval, binding }, requestId: 'approved' });
+  assert.equal(approved.error, undefined);
+  assert.equal(approved.receipt.outcome, 'accepted');
+  assert.equal(writes, 1);
+  const authorized = approved.events.find(event => event.type === 'effect.authorized');
+  assert.equal(authorized.payload.hostWriteApproval, 'dsh-chat');
+  assert.equal(authorized.payload.approvalId, approval.approvalId);
+  const used = JSON.parse(fs.readFileSync(path.join(directory, approval.approvalId + '.used.json')));
+  assert.equal(used.approvalId, approval.approvalId);
+  assert.equal(used.recordDigest, approval.recordDigest);
+
+  const reused = await invoke({ hostWriteApproval: { approval, binding }, requestId: 'reused' });
+  assert.equal(reused.receipt.outcome, 'not_sent');
+  assert.equal(reused.error.code, 'identityDenied');
+  assert.equal(writes, 1);
+
+  // The trusted local CLI surface keeps working without a host approval.
+  const legacy = await invoke({ requestId: 'legacy' });
+  assert.equal(legacy.receipt.outcome, 'accepted');
+  assert.equal(writes, 2);
+  assert.equal(legacy.events.find(event => event.type === 'effect.authorized').payload.hostWriteApproval, undefined);
+
+  // One human approval covers one task; later writes inside the same task need no second approval.
+  const second = issueWriteApproval(directory, binding);
+  const events = [];
+  const correlation = { runId: randomUUID(), invocationId: randomUUID(), attemptId: randomUUID() };
+  const broker = new ServiceBroker({ correlation, identity, services, hostWriteApproval: { approval: second, binding },
+    record: (type, payload) => events.push({ type, payload }) });
+  try {
+    const handle = broker.grants()[0].serviceHandle;
+    const first = await broker.invokeService(correlation, handle, 'task-write-1', request, 'task-effect-1');
+    const again = await broker.invokeService(correlation, handle, 'task-write-2', request, 'task-effect-2');
+    assert.equal(first.receipt.outcome, 'accepted');
+    assert.equal(again.receipt.outcome, 'accepted');
+  } finally { broker.revoke(); }
+  assert.equal(writes, 4);
+  assert.equal(events.filter(event => event.type === 'effect.authorized').every(event => event.payload.hostWriteApproval === 'dsh-chat'), true);
+  assert.equal(fs.readdirSync(directory).filter(name => name.endsWith('.used.json')).length, 2);
+});
+
+test('framework prepare rejects a host write approval issued for different input before reserving the submission', async t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-op-prepare-'));
+  t.after(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
+  const source = makeNativeModule(path.join(tmp, 'module'), { effect: 'externalWrite',
+    requires: [{ interface: 'xhy.admin.write/v1', version: '^1.0.0', optional: false, scope: 'identity' }] });
+  const store = new ModuleStore(path.join(tmp, 'store'));
+  store.initialize();
+  const installation = store.install(source.root);
+  const installedPackage = inspect(path.join(store.root, 'packages', installation.recordDigest, 'package'));
+  assert.equal(installedPackage.digest, source.digest);
+  const profile = { schemaVersion: 1, id: 'operation-write', platformProviders: [makeProvider()],
+    modules: [{ id: 'native.test-mod', version: '1.0.0', config: {} }], bindings: {} };
+  store.prepareProfile(profile);
+  const identity = checkIdentity({ kind: 'association', shId: '225', branchId: '0', adminId: '12' });
+  const profileFile = path.join(tmp, 'profile.json'), inputFile = path.join(tmp, 'input.json'), identityFile = path.join(tmp, 'identity.json');
+  durableWrite(profileFile, profile); durableWrite(inputFile, {}); durableWrite(identityFile, identity);
+  const submissionId = 'mismatched-prepare';
+  const binding = operationWriteApprovalContext(submissionId,
+    { module: 'native.test-mod', version: '1.0.0', packageDigest: source.digest, operation: 'run' }, { approved: false }, identity);
+  const approval = issueWriteApproval(path.join(tmp, 'approvals'), binding);
+  const previousEnv = process.env[writeApprovalEnv];
+  process.env[writeApprovalEnv] = JSON.stringify(approval);
+  const options = { store: store.root, profile: profileFile, module: 'native.test-mod', operation: 'run', input: inputFile,
+    identity: identityFile, submissionId, runDir: path.join(tmp, 'run') };
+  try {
+    await assert.rejects(submitTask(options), { code: 'identityDenied' });
+    assert.equal(submissionStatus(store.root, submissionId, options.runDir).acceptance, 'unrecorded');
+    assert.equal(fs.existsSync(options.runDir), false);
+  } finally {
+    if (previousEnv === undefined) delete process.env[writeApprovalEnv];
+    else process.env[writeApprovalEnv] = previousEnv;
+  }
+});
+
+const NOTE_CONTRACT_ID = 'admin.activity.registrations.note.update.v1';
+
+function noteTaskInput(shId, adminId) {
+  return { target: { shId }, identity: { branchId: '0', adminId },
+    args: { activityId: '18774', registrationId: '55', expectedNote: 'old', note: 'new' } };
+}
+
+test('generic list-row verification freezes the target, checks every write request, and re-reads the business row', async t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-write-verification-'));
+  t.after(() => { resetAdminTransport(); fs.rmSync(tmp, { recursive: true, force: true }); });
+  const provider = makeProvider();
+  const { shId, branchId, adminId } = FAKE_SESSION;
+  const identity = checkIdentity({ kind: 'association', shId, branchId, adminId });
+  const services = ['write', 'read'].map(operation => ({ provider, interface: `xhy.admin.${operation}/v1`, operation,
+    effect: operation === 'write' ? 'externalWrite' : 'externalRead', serviceVersion: '1.0.0', source: 'platform', scope: 'identity' }));
+  const input = noteTaskInput(shId, adminId);
+  const plan = resolveWriteVerification(NOTE_CONTRACT_ID, input);
+  assert.deepEqual(plan.targets, [{ id: '55', expected: { adminNote: 'new' } }]);
+  assert.deepEqual(plan.readBase, { activityId: '18774', registrationStatus: 1, keyword: '', searchCondition: [] });
+  assert.equal(writeContractForOperation('activity', '2.0.2', 'registration.note.update'), NOTE_CONTRACT_ID);
+  assert.equal(writeContractForOperation('activity', '2.0.1', 'registration.note.update'), undefined);
+  assert.throws(() => resolveWriteVerification(NOTE_CONTRACT_ID, { ...input, args: { ...input.args, registrationId: 'x' } }), { code: 'inputInvalid' });
+  assert.throws(() => resolveWriteVerification(NOTE_CONTRACT_ID, { ...input, args: { ...input.args, note: undefined } }), { code: 'inputInvalid' });
+  const frozen = freezeWriteVerification({ id: 'activity', version: '2.0.2' }, { id: 'registration.note.update', effect: 'externalWrite' }, input, services);
+  assert.deepEqual(frozen, plan);
+  assert.equal(freezeWriteVerification({ id: 'activity', version: '2.0.1' }, { id: 'registration.note.update', effect: 'externalWrite' }, input, services), undefined);
+  assert.throws(() => freezeWriteVerification({ id: 'activity', version: '2.0.2' }, { id: 'registration.note.update', effect: 'externalWrite' },
+    input, []), { code: 'dependencyUnavailable' });
+
+  let row = { id: '55', shId, activityId: '18774', registrationStatus: 1, adminNote: 'old' };
+  let writeMode = 'accept', readMode = 'ok', writes = 0;
+  const trace = [];
+  registerAdminTransport({
+    loadSession: () => FAKE_SESSION,
+    fetcher: async (url, init) => {
+      const pathname = new URL(url).pathname;
+      if (pathname === '/admin/activity_user/updateNote') {
+        writes++; trace.push('write');
+        if (writeMode === 'drop') throw new Error('synthetic write response loss');
+        const params = Object.fromEntries(new URLSearchParams(init.body));
+        if (writeMode === 'accept') row.adminNote = params.note;
+        return { ok: true, status: 200, text: async () => '{"errno":0,"data":{}}' };
+      }
+      assert.equal(pathname, '/admin/activity_user/list');
+      trace.push('read');
+      if (readMode === 'drop') throw new Error('synthetic read response loss');
+      const body = JSON.parse(init.body);
+      assert.equal(body.shId, shId);
+      assert.equal(body.keyword, '');
+      const rows = [row].filter(item => item.activityId === String(body.activityId));
+      return { ok: true, status: 200, text: async () => JSON.stringify({ errno: 0, data: { list: rows, total: rows.length } }) };
+    },
+  });
+  const newBroker = (events = []) => {
+    const correlation = { runId: randomUUID(), invocationId: randomUUID(), attemptId: randomUUID() };
+    const broker = new ServiceBroker({ correlation, identity, services, writeVerification: plan,
+      record: (type, payload) => events.push({ type, payload }) });
+    return { broker, correlation, events, handle: broker.grants().find(grant => grant.interface === 'xhy.admin.write/v1').serviceHandle };
+  };
+  const request = { method: 'form', path: '/activity_user/updateNote', params: { shId, id: '55', note: 'new' } };
+
+  const events = [];
+  const { broker, correlation, handle } = newBroker(events);
+  const accepted = await broker.invokeService(correlation, handle, 'note-write-1', request, 'note-effect-1');
+  assert.equal(accepted.error, undefined);
+  assert.equal(accepted.receipt.outcome, 'accepted');
+  assert.equal(accepted.receipt.verification, 'passed');
+  assert.deepEqual(trace, ['write', 'read']);
+  assert.deepEqual(accepted.output.writeVerification, [{ id: '55', found: true,
+    observed: { adminNote: 'new', activityId: '18774', registrationStatus: 1 }, verified: true }]);
+  assert.equal(unresolvedEffects(events).length, 0);
+  const verified = events.find(event => event.type === 'effect.verified');
+  assert.equal(verified.payload.contractId, NOTE_CONTRACT_ID);
+  assert.equal(verified.payload.receipt.verification, 'passed');
+  assert.equal(verified.payload.evidence.readRequests, 1);
+  assert.equal(events.filter(event => event.type === 'effect.closed').length, 1);
+
+  // One verified write per task: a second write is blocked before dispatch without another read.
+  const second = await broker.invokeService(correlation, handle, 'note-write-2', request, 'note-effect-2');
+  assert.equal(second.receipt.outcome, 'not_sent');
+  assert.equal(second.error.code, 'identityDenied');
+  assert.match(second.error.message, /只允许一次写入/);
+  assert.equal(writes, 1);
+  broker.revoke();
+
+  const blocked = async (changed, message) => {
+    const before = trace.length;
+    const run = newBroker();
+    const result = await run.broker.invokeService(run.correlation, run.handle, 'blocked-' + message, changed, 'blocked-' + message);
+    assert.equal(result.receipt.outcome, 'not_sent', message);
+    assert.equal(result.error.code, 'identityDenied', message);
+    assert.equal(trace.length, before, message);
+    assert.equal(writes, 1, message);
+  };
+  await blocked({ ...request, path: '/activity_user/updateReminder' }, 'path');
+  await blocked({ ...request, params: { shId, id: '56', note: 'new' } }, 'target');
+  await blocked({ ...request, params: { shId, id: '55', note: 'other' } }, 'assertion');
+  await blocked({ ...request, params: { shId: '999', id: '55', note: 'new' } }, 'association');
+
+  // Accepted write whose read-back still shows the old value: keep the effect open for review/recovery.
+  writeMode = 'ignore'; trace.length = 0;
+  row = { id: '55', shId, activityId: '18774', registrationStatus: 1, adminNote: 'old' };
+  const failed = newBroker();
+  const failedResult = await failed.broker.invokeService(failed.correlation, failed.handle, 'note-write-3', request, 'note-effect-3');
+  assert.equal(failedResult.receipt.outcome, 'accepted');
+  assert.equal(failedResult.receipt.verification, 'failed');
+  assert.equal(failedResult.output.writeVerification[0].verified, false);
+  assert.equal(unresolvedEffects(failed.events).length, 1);
+  assert.equal(failed.events.some(event => event.type === 'effect.closed'), false);
+  failed.broker.revoke();
+
+  // A failed read-back stays inconclusive and unresolved; it never closes the write.
+  writeMode = 'accept'; readMode = 'drop';
+  row = { id: '55', shId, activityId: '18774', registrationStatus: 1, adminNote: 'old' };
+  const unread = newBroker();
+  const unreadResult = await unread.broker.invokeService(unread.correlation, unread.handle, 'note-write-4', request, 'note-effect-4');
+  assert.equal(unreadResult.receipt.verification, 'inconclusive');
+  assert.equal(unresolvedEffects(unread.events).length, 1);
+  unread.broker.revoke();
+  readMode = 'ok';
+
+  // Lost write response stays unknown and performs no read-back.
+  writeMode = 'drop'; trace.length = 0;
+  const lost = newBroker();
+  const lostResult = await lost.broker.invokeService(lost.correlation, lost.handle, 'note-write-5', request, 'note-effect-5');
+  assert.equal(lostResult.receipt.outcome, 'unknown');
+  assert.equal(lostResult.receipt.verification, 'not_run');
+  assert.deepEqual(trace, ['write']);
+  assert.equal(unresolvedEffects(lost.events).length, 1);
+  lost.broker.revoke();
+});
+
+test('generic write recovery re-reads only the frozen target and never dispatches a write', async t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-write-recovery-'));
+  t.after(() => { resetAdminTransport(); fs.rmSync(tmp, { recursive: true, force: true }); });
+  const provider = makeProvider();
+  const { shId, branchId, adminId } = FAKE_SESSION;
+  const identity = checkIdentity({ kind: 'association', shId, branchId, adminId });
+  const input = noteTaskInput(shId, adminId);
+  const writeVerification = resolveWriteVerification(NOTE_CONTRACT_ID, input);
+  const source = makeNativeModule(path.join(tmp, 'module'), { id: 'native.verified-writer', operation: 'run', effect: 'externalWrite',
+    requires: ['write', 'read'].map(operation => ({ interface: `xhy.admin.${operation}/v1`, version: '^1.0.0', optional: false, scope: 'identity' })) });
+  const store = new ModuleStore(path.join(tmp, 'store'));
+  store.initialize();
+  const installation = store.install(source.root);
+  const profile = { schemaVersion: 1, id: 'write-recovery', platformProviders: [provider],
+    modules: [{ id: 'native.verified-writer', version: '1.0.0', config: {} }], bindings: {} };
+  const prepared = store.prepareProfile(profile);
+  const services = executionServices(source.manifest, source.manifest.operations[0], prepared.plan.platformServices, identity, prepared.plan.services);
+  const requestDigest = digest({ method: 'form', path: '/activity_user/updateNote', params: { shId, id: '55', note: 'new' } });
+
+  let row = { id: '55', shId, activityId: '18774', registrationStatus: 1, adminNote: 'old' };
+  let readMode = 'ok', writes = 0;
+  registerAdminTransport({
+    loadSession: () => FAKE_SESSION,
+    fetcher: async (url, init) => {
+      const pathname = new URL(url).pathname;
+      if (pathname === '/admin/activity_user/list') {
+        if (readMode === 'drop') throw new Error('synthetic read response loss');
+        if (readMode === 'large') {
+          const { page } = JSON.parse(init.body);
+          const list = page === 51 ? [row] : Array.from({ length: 100 }, (_, i) => ({ ...row, id: String(page * 100 + i) }));
+          return { ok: true, status: 200, text: async () => JSON.stringify({ errno: 0, data: { list, total: 5001 } }) };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ errno: 0, data: { list: [row], total: 1 } }) };
+      }
+      writes++;
+      assert.fail('recovery must not send a write request: ' + pathname);
+    },
+  });
+  const makeTask = (name, { authorized, outcome, note = input.args.note, lock, supervisorPid = 99999999 }) => {
+    const directory = path.join(tmp, name);
+    fs.mkdirSync(directory);
+    fs.cpSync(source.root, path.join(directory, 'package'), { recursive: true });
+    const taskId = randomUUID();
+    const reference = prepared.pin(taskId, 'task');
+    const taskInput = { ...input, args: { ...input.args, note } };
+    const body = { schemaVersion: 2, kind: 'xhy-journal-task', taskId, store: store.root, referenceDigest: reference.referenceDigest,
+      module: 'native.verified-writer', version: '1.0.0', operation: 'run', executionBoundary: 'isolated', input: taskInput, config: {},
+      packageDigest: source.digest, runtime: installation.runtime, limits: source.manifest.limits, frameworkDigest: frameworkDigest(),
+      submissionId: taskId, requestDigest: digest(taskInput), identity, services,
+      writeVerification: resolveWriteVerification(NOTE_CONTRACT_ID, taskInput) };
+    const plan = { ...body, planDigest: digest(body) };
+    durableWrite(path.join(directory, 'plan.json'), plan);
+    fs.mkdirSync(path.join(directory, 'artifacts'));
+    const journal = new Journal(directory, plan), effectId = 'note-effect', effectKey = digest({ runId: taskId, effectId });
+    const attemptId = randomUUID();
+    journal.append('task.accepted', {});
+    if (lock) {
+      const supervisorTicks = supervisorPid === process.pid ? processIdentity(process.pid).ticks : '1';
+      journal.append('attempt.started', { attemptId, supervisorPid, supervisorTicks });
+      journal.append('ledger.acquiring', { attemptId, entryHash: path.basename(lock, '.lock') });
+      fs.mkdirSync(path.dirname(lock), { recursive: true });
+      fs.writeFileSync(lock, JSON.stringify({ runId: taskId, attemptId, pid: supervisorPid }));
+    }
+    const intent = { effectId, effectKey, taskId, attemptId, providerId: provider.id, path: '/activity_user/updateNote', method: 'form',
+      requestDigest, identityDigest: identityKey(identity), verificationContractDigest: digest(writeVerification.contract),
+      verificationTargets: ['55'] };
+    journal.append('effect.prepared', { intent });
+    if (authorized) {
+      journal.append('effect.authorized', { effectKey, attemptId, requestDigest });
+      const receiptBody = { effectId, effectKey, outcome, verification: 'not_run' };
+      journal.append('effect.receipt', { receipt: { ...receiptBody, receiptDigest: digest({ intent, ...receiptBody }) } });
+    }
+    journal.append('state.recorded', { state: { taskId, status: 'needsReview', cleanupStatus: 'verified', executionStatus: 'completed',
+      candidateOutput: { schemaVersion: 1, status: 'completed', verified: false } } });
+    journal.close();
+    return directory;
+  };
+
+  // Unknown transport outcome, then the read-back observes the target value. The business state is
+  // verified, but the transport outcome stays unknown: the effect closes and the task stays failed.
+  const unknown = makeTask('unknown-target', { authorized: true, outcome: 'unknown' });
+  row = { id: '55', shId, activityId: '18774', registrationStatus: 1, adminNote: 'new' };
+  let recovered = await reconcileTask(unknown);
+  assert.equal(recovered.status, 'failed');
+  assert.equal(recovered.recovery.sentRequests, 0);
+  assert.equal(recovered.recovery.readRequests, 1);
+  assert.equal(recovered.effects[0].outcome, 'unknown');
+  assert.equal(recovered.effects[0].verification, 'passed');
+  assert.equal(recovered.writeReadback.businessVerified, true);
+  assert.equal(recovered.writeReadback.contractId, NOTE_CONTRACT_ID);
+  assert.equal(taskStatus(unknown).unresolvedEffects, 0);
+  assert.equal(writes, 0);
+  assert.equal((await reconcileTask(unknown)).recovery.readRequests, 0);
+
+  for (const changed of [{ activityId: '9' }, { registrationStatus: 0 }, { activityId: null }, { registrationStatus: null }]) {
+    Object.assign(row, { activityId: '18774', registrationStatus: 1 }, changed);
+    const task = makeTask('scope-' + Object.keys(changed)[0] + '-' + Object.values(changed)[0], { authorized: true, outcome: 'unknown' });
+    assert.equal((await reconcileTask(task)).effects[0].verification, 'failed');
+    assert.equal(taskStatus(task).unresolvedEffects, 1);
+  }
+  Object.assign(row, { activityId: 18774, registrationStatus: '1', adminNote: null });
+  const text = makeTask('literal-null', { authorized: true, outcome: 'accepted', note: 'null' });
+  assert.equal((await reconcileTask(text)).effects[0].verification, 'failed');
+  row.adminNote = 'null';
+  readMode = 'large';
+  const lastPage = await reconcileTask(text);
+  assert.equal(lastPage.effects[0].verification, 'passed');
+  assert.equal(lastPage.recovery.readRequests, 51);
+  assert.equal(writes, 0);
+  readMode = 'ok';
+
+  // Accepted write but the value is still the old one: do not guess success; keep it in review.
+  const lock = path.join(store.root, 'state', 'ledger', digest({ key: '55' }) + '.lock');
+  const stale = makeTask('stale-target', { authorized: true, outcome: 'accepted', lock });
+  row = { id: '55', shId, activityId: '18774', registrationStatus: 1, adminNote: 'old' };
+  const staleResult = await reconcileTask(stale);
+  assert.equal(staleResult.status, 'needsReview');
+  assert.equal(staleResult.recovery.readRequests, 1);
+  assert.equal(staleResult.effects[0].verification, 'failed');
+  assert.equal(staleResult.writeReadback.businessVerified, false);
+  assert.equal(taskStatus(stale).unresolvedEffects, 1);
+  assert.equal(fs.existsSync(lock), true);
+  row.adminNote = 'new';
+  const staleRecovered = await reconcileTask(stale);
+  assert.equal(staleRecovered.status, 'completed');
+  assert.equal(staleRecovered.effects[0].verification, 'passed');
+  assert.equal(staleRecovered.recovery.sentRequests, 0);
+  assert.equal(fs.existsSync(lock), false);
+  const live = makeTask('live-lock', { authorized: true, outcome: 'accepted', lock, supervisorPid: process.pid });
+  await reconcileTask(live);
+  assert.equal(fs.existsSync(lock), true);
+  // Repeated recovery of the former owner cannot remove the replacement.
+  await reconcileTask(stale);
+  assert.equal(JSON.parse(fs.readFileSync(lock)).pid, process.pid);
+  assert.equal(writes, 0);
+
+  // A failed read stays inconclusive and unresolved.
+  const unreadable = makeTask('unreadable', { authorized: true, outcome: 'unknown' });
+  readMode = 'drop';
+  const unreadableResult = await reconcileTask(unreadable);
+  assert.equal(unreadableResult.status, 'needsReview');
+  assert.equal(unreadableResult.recovery.readRequests, 1);
+  assert.equal(unreadableResult.effects[0].verification, 'inconclusive');
+  assert.equal(taskStatus(unreadable).unresolvedEffects, 1);
+  readMode = 'ok';
+  row.adminNote = 'new';
+  assert.equal((await reconcileTask(unreadable)).effects[0].verification, 'passed');
+
+  // No durable dispatch authorization: close as not_sent without reading or writing.
+  const neverSent = makeTask('never-sent', { authorized: false, outcome: 'unknown' });
+  row.adminNote = 'old';
+  const neverSentResult = await reconcileTask(neverSent);
+  assert.equal(neverSentResult.effects[0].outcome, 'not_sent');
+  assert.equal(neverSentResult.effects[0].verification, 'not_run');
+  assert.equal(neverSentResult.recovery.readRequests, 0);
+  assert.equal(taskStatus(neverSent).unresolvedEffects, 0);
+  assert.equal(writes, 0);
 });

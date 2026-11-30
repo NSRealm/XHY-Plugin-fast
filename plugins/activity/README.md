@@ -1,8 +1,11 @@
-# 活动管理域插件（`activity@2.0.0`，原生 `isolated`）
+# 活动管理域插件（`activity@2.0.2`，原生 `isolated`）
 
 原生运行在 `@xhy/framework` 隔离协议上，共 **54 个操作**（只读 29 / 写入 25），零旧 CLI 依赖、Worker 侧零凭据。
 
-- **平台服务依赖**：`xhy.identity/v1`、`xhy.admin.read/v1`、`xhy.admin.write/v1`（由宿主 `xhy-admin` Provider 提供，29 项只读操作按最小权限自动剔除写服务）。
+- **平台服务依赖**：`xhy.identity/v1`、`xhy.admin.read/v1`、`xhy.admin.write/v1`、`xhy.admin.ledger/v1`（由宿主 `xhy-admin` Provider 提供，29 项只读操作按最小权限自动剔除写与账本服务）。
+- **单条报名备注**：`registration.note.update` 在写入前通过宿主账本对同一报名 ID 加锁，写入后回查同一行 `adminNote`；写入结果未知时返回 `needsReview` 逐条回执并保留未决效果，须按原任务只读核验，不能直接重试。该操作同时绑定宿主的 `list-row` 写后回查契约（`admin.activity.registrations.note.update.v1`），由框架在首次派发前核对目标与备注值。
+
+单条备注核验会逐页查找报名 ID，并核对返回行的活动 ID、报名状态及备注原文。备注按字符串精确比较。宿主已受理写入后，若 worker 回读或提交报告失败，逐条报告会保留宿主的 `writeOutcome`、`verification` 和失败步骤。监护进程意外退出时，可用原任务的 `reconcile` 复核。确认该进程已退出、清理完成且写入效果均已结案后，框架会释放属于该次执行的遗留备注锁。
 
 ## 快速发现（两级渐进）
 

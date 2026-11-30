@@ -9,7 +9,7 @@
       "const": "activity.registrations.note.update"
     },
     "status": {
-      "const": "completed"
+      "enum": ["completed", "needsReview", "blocked"]
     },
     "effect": {
       "const": "write"
@@ -36,11 +36,7 @@
           "pattern": "^(0|[1-9][0-9]{0,19})$"
         }
       },
-      "required": [
-        "shId",
-        "branchId",
-        "adminId"
-      ],
+      "required": ["shId", "branchId", "adminId"],
       "additionalProperties": false
     },
     "data": {
@@ -55,7 +51,20 @@
           "pattern": "^[1-9][0-9]{0,19}$"
         },
         "verified": {
-          "const": true
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "observedAdminNote": {
+          "type": ["string", "null"]
+        },
+        "writeOutcome": {
+          "enum": ["not_sent", "rejected", "accepted", "unknown"]
+        },
+        "verification": {
+          "enum": ["not_run", "passed", "failed", "inconclusive"]
         },
         "reportFile": {
           "type": "string",
@@ -66,13 +75,7 @@
           "pattern": "^[a-f0-9]{64}$"
         }
       },
-      "required": [
-        "activityId",
-        "registrationId",
-        "verified",
-        "reportFile",
-        "reportSha256"
-      ],
+      "required": ["activityId", "registrationId", "verified", "reportFile", "reportSha256"],
       "additionalProperties": false
     }
   },

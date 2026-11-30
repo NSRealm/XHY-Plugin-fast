@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "bindings": [
+    {
+      "module": "activity",
+      "version": "2.0.2",
+      "operation": "registration.note.update",
+      "contractId": "admin.activity.registrations.note.update.v1"
+    }
+  ]
+}

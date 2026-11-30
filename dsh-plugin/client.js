@@ -578,7 +578,7 @@ window.__ModuleLoader__.load({
             ),
             h('label', { style: { fontSize: '13px', cursor: 'pointer', color: subConfirmWrite ? '#dc2626' : 'inherit' } },
               h('input', { type: 'checkbox', checked: subConfirmWrite, onChange: e => setSubConfirmWrite(e.target.checked), style: { marginRight: '6px' } }),
-              '显式确认真实写入（--submit）'
+              '显式确认真实写入（--submit；写任务还须先在对话中取得宿主授权，此控制台会被拒绝）'
             ),
             h('button', {
               type: 'button',

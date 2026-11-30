@@ -20,6 +20,12 @@ import {
   runFrameworkCliAsync,
 } from './runtime.mjs';
 import { XhyLocalExtensions } from './local-extensions.mjs';
+import {
+  approvalRequiredError,
+  buildOperationApprovalBinding,
+  issueOperationApproval,
+  writeApprovalReason,
+} from './write-approval.mjs';
 
 const MAX_RECORDS = 200;
 const terminalStatuses = new Set(['completed', 'failed', 'cancelled', 'needsReview']);
@@ -402,6 +408,35 @@ export class XhyTaskStore {
     return { writeApproval: issueWriteApproval(path.join(this.dataDir, 'approvals'), binding) };
   }
 
+  async #approveWrite({ domain, operation, input, identity, installed, submissionId, requestWriteApproval, signal }) {
+    if (!requestWriteApproval) throw approvalRequiredError(domain, operation);
+    const binding = await buildOperationApprovalBinding({
+      repoRoot: this.repoRoot,
+      submissionId,
+      moduleId: installed.moduleId,
+      version: installed.version,
+      packageDigest: installed.packageDigest,
+      operation,
+      input,
+      identity,
+    });
+    const reason = writeApprovalReason({ domain, operation, version: installed.version, identity, input, taskInputDigest: binding.taskInputDigest });
+    const timeout = AbortSignal.timeout(60000);
+    const approvalSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    let decision;
+    try { decision = await requestWriteApproval({ reason, signal: approvalSignal }); }
+    catch { decision = 'unavailable'; }
+    if (decision !== 'allowed-once' || approvalSignal.aborted) {
+      return { stop: {
+        preview: false, executed: false, approvalRequired: true, domain, operation,
+        message: '本批写操作未取得 DeepSeek Harness 对话授权，未提交写任务。',
+      } };
+    }
+    signal?.throwIfAborted();
+    const approval = await issueOperationApproval({ repoRoot: this.repoRoot, directory: path.join(this.dataDir, 'approvals'), binding });
+    return { writeApproval: approval };
+  }
+
   async submitTask({
     domain,
     operation,
@@ -414,7 +449,8 @@ export class XhyTaskStore {
     waitMs = 0,
     signal,
     preparedInstallation,
-  }, { requestInvoiceApproval } = {}) {
+  }, { requestInvoiceApproval, requestWriteApproval } = {}) {
+    const requestApproval = requestWriteApproval ?? requestInvoiceApproval;
     const schemaInfo = await this.getOperationSchema(domain, operation);
     const isLocalExtension = domain.startsWith('local.');
     if (isLocalExtension && (identity !== undefined || allowedUploadDirs !== undefined)) {
@@ -501,7 +537,16 @@ export class XhyTaskStore {
       input = structuredClone(input);
       const previous = explicitSubmission ? await this.#submissionStatus(runDir, submissionId, storeDir, signal) : null;
       if (!previous?.taskId) {
-        const approval = await this.#approveInvoice({ input, identity: resolvedIdentity, installed, submissionId, requestInvoiceApproval, signal });
+        const approval = await this.#approveInvoice({ input, identity: resolvedIdentity, installed, submissionId, requestInvoiceApproval: requestApproval, signal });
+        if (approval.stop) return approval.stop;
+        writeApproval = approval.writeApproval;
+      }
+    } else if (isWrite) {
+      // Every model-facing write entry is gated by one host-issued human approval bound to this exact submission.
+      input = structuredClone(input);
+      const previous = explicitSubmission ? await this.#submissionStatus(runDir, submissionId, storeDir, signal) : null;
+      if (!previous?.taskId) {
+        const approval = await this.#approveWrite({ domain, operation, input, identity: resolvedIdentity, installed, submissionId, requestWriteApproval: requestApproval, signal });
         if (approval.stop) return approval.stop;
         writeApproval = approval.writeApproval;
       }

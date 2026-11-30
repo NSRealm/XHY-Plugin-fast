@@ -1,4 +1,4 @@
-// Shared native ServiceBroker client and pure domain helpers for activity@2.0.0 (zero legacy CLIs, zero credentials).
+// Shared native ServiceBroker client and pure domain helpers for activity@2.0.2 (zero legacy CLIs, zero credentials).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -127,11 +127,9 @@ function findGrant(context, iface) {
   return grant.serviceHandle;
 }
 
-async function callService(context, iface, payload, effectId) {
+async function callService(context, iface, payload) {
   const handle = findGrant(context, iface);
-  const reply = effectId !== undefined
-    ? await context.service(handle, payload, effectId)
-    : await context.service(handle, payload);
+  const reply = await context.service(handle, payload);
   return reply && typeof reply === 'object' && 'output' in reply ? reply.output : reply;
 }
 
@@ -156,6 +154,14 @@ export async function adminReadRaw(context, method, apiPath, params = {}, timeou
   return callService(context, 'xhy.admin.read/v1', { method, path: apiPath, params, timeoutMs });
 }
 
+/**
+ * Host-persisted ledger used by writes that need cross-task mutual exclusion.
+ * Errors (for example dependencyConflict while another task holds the lock) propagate unchanged.
+ */
+export async function adminLedger(context, payload) {
+  return callService(context, 'xhy.admin.ledger/v1', payload);
+}
+
 function isErrnoZero(res) {
   return Boolean(res && (res.errno === 0 || res.errno === '0'));
 }
@@ -173,13 +179,18 @@ export async function adminReadData(context, method, apiPath, params = {}, timeo
   return res.data;
 }
 
-export async function adminWrite(context, method, apiPath, params = {}, timeoutMs = 60000) {
+export async function adminWriteWithReceipt(context, method, apiPath, params = {}, timeoutMs = 60000) {
   const effectId = nextEffectId('activity-write', apiPath);
-  const res = await callService(context, 'xhy.admin.write/v1', { method, path: apiPath, params, timeoutMs }, effectId);
+  const reply = await context.service(findGrant(context, 'xhy.admin.write/v1'), { method, path: apiPath, params, timeoutMs }, effectId);
+  const res = reply?.output ?? reply;
   if (!isErrnoZero(res)) {
-    fail(`写入接口 ${apiPath} 失败：` + String(res?.errmsg ?? 'errno=' + res?.errno), 'RESPONSE_INVALID');
+    throw Object.assign(invalid(`写入接口 ${apiPath} 失败：` + String(res?.errmsg ?? 'errno=' + res?.errno), 'RESPONSE_INVALID'), { receipt: reply?.receipt });
   }
-  return res;
+  return { output: res, receipt: reply?.receipt };
+}
+
+export async function adminWrite(context, method, apiPath, params = {}, timeoutMs = 60000) {
+  return (await adminWriteWithReceipt(context, method, apiPath, params, timeoutMs)).output;
 }
 
 export async function commitJsonReport(context, filename, payload) {

@@ -226,6 +226,8 @@ node framework/dist/apps/cli/main.js simulation stop --directory outputs/f3-fake
 
 reconcile 修改原任务日志和可重建缓存，先确认原监护进程已退出，按 PID、创建时间和主机恢复写锁；存活、未知或缺所有者的锁不接管。它复核原版本、产物、原生清理回执和假服务记录，创建新的 verification-only attempt，保留原执行失败；不会重跑模块。任务返回 needsReview 时必须继续检查 effects，命令退出码 0 不表示任务成功。
 
+对于宿主在 `contracts/write-bindings.json` 登记的写操作，`plan.json` 还会冻结 `writeVerification`：已核验写/读端点摘要、从任务输入解析的目标 ID、断言值、只读分页规则和只读基础参数。broker 在首次派发前核对实际写请求的协会、目标与断言值，受理后按同一读契约回查业务行，并在 `effect.verified` 中记录逐目标观察；`reconcile` 只执行该回查，不启动 worker、不发送写入，结果投影到 `writeReadback`。传输结果未知时仍保留 `unknown`，任务不会仅凭业务回读被判定为成功。生成与校验入口为 `node scripts/sync-admin-endpoint-catalog.cjs check`，随 `npm run catalog:check` 一起运行。
+
 `simulation start` 固定精确 Node 与框架摘要，服务通过独立 Windows named pipe 接收本地请求，实例 UUID、PID/创建时间与私有认证值共同绑定连接。status 为只读，不输出认证值。服务停机后需显式 start，再 reconcile 原任务；无回查结果时保留 unknown。start/stop 超时返回不确定状态，不自动启动替代实例。这里没有 HTTP 或生产接口。
 
 假服务配置文件示例：`directory` 使用 init 输出的绝对路径，`serviceId` 使用其实际 UUID；scope 是测试资源名，不能填生产对象。

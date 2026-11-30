@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { loadPlan, frameworkDigest } from './tasks.js';
@@ -15,7 +16,44 @@ import { fail } from '../protocol/errors.js';
 import { digest, type Json } from '../protocol/json.js';
 import { executionServices } from '../services/contracts.js';
 import { reconcileInvoiceWrite } from './invoice-recovery.js';
+import { reconcileWriteVerification } from './write-recovery.js';
 import { verifyTaskLocalExtension } from './local-extension-task.js';
+import type { TaskPlan } from './types.js';
+
+// Called under the original task's journal writer lease, after cleanup and effect reconciliation.
+// Other tasks can only create a new owner after this exact owner's lock is removed.
+function releaseAbandonedLedgerLocks(plan: TaskPlan, journal: Journal) {
+  const attempt = journal.events.find(event => event.type === 'attempt.started')?.payload;
+  if (!attempt || typeof attempt.attemptId !== 'string' || !/^[a-f0-9-]{36}$/.test(attempt.attemptId) ||
+      typeof attempt.supervisorPid !== 'number' || typeof attempt.supervisorTicks !== 'string') return;
+  const keys = new Set(journal.events.filter(event => event.type === 'ledger.acquiring' &&
+    event.payload.attemptId === attempt.attemptId).map(event => event.payload.entryHash));
+  // Pre-intent single-note locks already contain the run/attempt IDs and PID.
+  if (!keys.size && plan.module === 'activity' && plan.operation === 'registration.note.update' && plan.writeVerification &&
+      plan.identity?.kind === 'association') {
+    const provider = plan.services?.find(service => service.interface === 'xhy.admin.ledger/v1')?.provider;
+    const input = plan.input as { identity?: { branchId?: string } };
+    if (provider?.kind === 'xhy-admin') keys.add(digest({ origin: provider.origin, shId: plan.identity.shId,
+      branchId: plan.identity.branchId ?? input.identity?.branchId ?? '0', namespace: 'activity-registration-note',
+      key: plan.writeVerification.targets[0]!.id }));
+  }
+  if (!keys.size || processIdentity(attempt.supervisorPid, attempt.supervisorTicks).state !== 'exited') return;
+  for (const key of keys) {
+    if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) fail('journalCorrupt', '账本锁摘要无效', 'recovery');
+    const lock = regularPath(path.join(plan.store, 'state', 'ledger', key + '.lock'));
+    fs.rmSync(regularPath(lock + '.' + attempt.attemptId + '.tmp'), { force: true });
+    try {
+      const owner = JSON.parse(fs.readFileSync(lock, 'utf8'));
+      if (owner?.runId === plan.taskId && owner.attemptId === attempt.attemptId && owner.pid === attempt.supervisorPid &&
+          (owner.host === undefined || owner.host === os.hostname())) {
+        fs.unlinkSync(lock);
+      }
+    } catch (error) {
+      // A competing owner can release its lock while we inspect it. Incomplete legacy locks stay untouched.
+      if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+}
 
 /** Explicit local repair/reconciliation, never a worker restart or send retry. */
 export async function reconcileTask(runDir: string) {
@@ -27,9 +65,9 @@ export async function reconcileTask(runDir: string) {
   const module = inspect(path.join(directory, 'package'));
   if (module.digest !== plan.packageDigest) fail('versionMismatch', '任务模块包摘要变化');
   verifyTaskLocalExtension(directory, plan, module, 'reconcile');
-  if (plan.invoiceWrite) {
+  if (plan.invoiceWrite || plan.writeVerification) {
     const operation = module.manifest.operations.find(item => item.id === plan.operation);
-    if (!operation) fail('versionMismatch', '原开票操作不可用。');
+    if (!operation) fail('versionMismatch', '原写入操作不可用。');
     const services = executionServices(module.manifest, operation, retained.reference.plan.platformServices ?? {}, plan.identity, retained.reference.plan.services);
     if (digest(services) !== digest(plan.services ?? [])) fail('versionMismatch', '回查服务与原任务引用不一致。');
   }
@@ -50,7 +88,9 @@ export async function reconcileTask(runDir: string) {
     const confirmed = cleanup === 'verified' || cleanup === 'not-started';
     const coordinator = plan.simulation ? new EffectCoordinator(journal, store, plan.simulation, plan.frameworkDigest, plan.referenceDigest) : null;
     await coordinator?.reconcile(confirmed);
-    const readRequests = confirmed ? await reconcileInvoiceWrite(plan, journal) : 0;
+    const invoiceReads = confirmed ? await reconcileInvoiceWrite(plan, journal) : 0;
+    const writeReads = confirmed ? await reconcileWriteVerification(plan, journal) : 0;
+    const readRequests = invoiceReads + writeReads;
     const pending = unresolvedEffects(journal.events), effects = effectReceipts(journal.events);
     const previousStatus = state.status;
     if (state.status === 'prepared') { state.executionStatus = 'failed'; state.status = 'failed'; }
@@ -65,10 +105,11 @@ export async function reconcileTask(runDir: string) {
     state.reconciledAt = new Date().toISOString();
     state.recovery = { attemptId: randomUUID(), mode: 'verification-only', previousStatus: previousStatus ?? null, sentRequests: 0,
       ...(plan.localExtension ? { localExtensionVerified: true } : {}),
-      ...(plan.invoiceWrite ? { readRequests } : {}) };
+      ...(plan.invoiceWrite || plan.writeVerification ? { readRequests } : {}) };
     delete state.journal;
     journal.append('task.reconciled', state.recovery as Record<string, Json>);
     journal.append('state.recorded', { state });
+    if (confirmed && !pending.length) releaseAbandonedLedgerLocks(plan, journal);
     await coordinator?.retireResolved(true);
     try { atomicWrite(path.join(directory, 'state.json'), state); } catch { }
     return projectJournal(journal.events);

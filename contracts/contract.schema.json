@@ -65,17 +65,14 @@
       "minLength": 1
     },
     "verification": {
-      "type": "object",
-      "properties": {
-        "readContractId": { "type": "string", "pattern": "^[a-z][a-z0-9.-]+$" },
-        "targetParam": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$" },
-        "lookupParam": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$" },
-        "rowIdField": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$" },
-        "statusField": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$" },
-        "equals": { "type": "integer" }
-      },
-      "required": ["readContractId", "targetParam", "lookupParam", "rowIdField", "statusField", "equals"],
-      "additionalProperties": false
+      "oneOf": [
+        {
+          "$ref": "#/$defs/invoiceVerification"
+        },
+        {
+          "$ref": "#/$defs/listRowVerification"
+        }
+      ]
     }
   },
   "if": { "properties": { "effect": { "const": "read" } } },
@@ -93,5 +90,111 @@
     "requestSchemaRef",
     "responseEnvelope"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "inputPath": {
+      "type": "string",
+      "pattern": "^(?:args|target|identity)(?:\\.[A-Za-z][A-Za-z0-9_]*)+$"
+    },
+    "fieldName": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "dataPath": {
+      "type": "string",
+      "pattern": "^data(?:\\.[A-Za-z][A-Za-z0-9_]*)+$"
+    },
+    "invoiceVerification": {
+      "type": "object",
+      "properties": {
+        "readContractId": { "type": "string", "pattern": "^[a-z][a-z0-9.-]+$" },
+        "targetParam": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$" },
+        "lookupParam": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$" },
+        "rowIdField": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$" },
+        "statusField": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$" },
+        "equals": { "type": "integer" }
+      },
+      "required": ["readContractId", "targetParam", "lookupParam", "rowIdField", "statusField", "equals"],
+      "additionalProperties": false
+    },
+    "listRowVerification": {
+      "type": "object",
+      "required": ["kind", "readContractId", "readParams", "paging", "target", "assertions"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "list-row" },
+        "readContractId": { "type": "string", "pattern": "^[a-z][a-z0-9.-]+$" },
+        "readParams": {
+          "type": "object",
+          "maxProperties": 16,
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["inputPath"],
+                "additionalProperties": false,
+                "properties": { "inputPath": { "$ref": "#/$defs/inputPath" } }
+              },
+              {
+                "type": "object",
+                "required": ["const"],
+                "additionalProperties": false,
+                "properties": { "const": {} }
+              },
+              {
+                "type": "object",
+                "required": ["inputPath", "default"],
+                "additionalProperties": false,
+                "properties": { "inputPath": { "$ref": "#/$defs/inputPath" }, "default": {} }
+              }
+            ]
+          }
+        },
+        "paging": {
+          "type": "object",
+          "required": ["pageParam", "sizeParam", "size", "itemsPath", "totalPath"],
+          "additionalProperties": false,
+          "properties": {
+            "pageParam": { "$ref": "#/$defs/fieldName" },
+            "sizeParam": { "$ref": "#/$defs/fieldName" },
+            "size": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "itemsPath": { "$ref": "#/$defs/dataPath" },
+            "totalPath": { "$ref": "#/$defs/dataPath" },
+            "maxPages": { "type": "integer", "minimum": 1, "maximum": 50 }
+          }
+        },
+        "rowScope": {
+          "type": "array",
+          "description": "Decimal ID and status fields whose row values must match the frozen read parameters of the same name.",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/fieldName" }
+        },
+        "target": {
+          "type": "object",
+          "required": ["inputPath", "writeParam", "rowField"],
+          "additionalProperties": false,
+          "properties": {
+            "inputPath": { "$ref": "#/$defs/inputPath" },
+            "writeParam": { "$ref": "#/$defs/fieldName" },
+            "rowField": { "$ref": "#/$defs/fieldName" }
+          }
+        },
+        "assertions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "required": ["rowField", "inputPath"],
+            "additionalProperties": false,
+            "properties": {
+              "rowField": { "$ref": "#/$defs/fieldName" },
+              "writeField": { "$ref": "#/$defs/fieldName" },
+              "inputPath": { "$ref": "#/$defs/inputPath" }
+            }
+          }
+        }
+      }
+    }
+  }
 }

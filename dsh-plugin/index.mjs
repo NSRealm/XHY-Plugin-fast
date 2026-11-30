@@ -18,9 +18,9 @@ const SYSTEM_PROMPT_NOTE = [
   '缺少操作时先用 `xhy_api_search` 查离线接口证据。对已有只读操作做批量查询，使用 `xhy_task_batch_read` 与 `xhy_batch_status`；',
   '接口搜索结果提供 `verifiedReadPilot` 时，可以使用 `xhy_verified_read`。调用前查 `verified-read.query` 的 Schema 并核对目标协会；',
   '宿主配置的 local.* 扩展通过相同发现和提交入口运行，只允许已评审、预安装的无身份、无平台服务本地单任务；评审路径和模块配置由宿主持有；',
-  '写操作默认受保护，仅在用户明确授权并核对目标后才传 `submit: true`；',
+  '写操作默认受保护。实际提交需传 `submit: true`，并在当前对话取得宿主一次性授权；拒绝或审批通道不可用时不会派发写任务；',
   '`invoice.orders.mark-invoiced` 默认逐单预检。实际提交需同时传 `submit: true` 和 `args.dryRun: false`，并核对输出中的 `businessVerified`；',
-  '发票预检返回 `approvalRequired` 时，提交会在当前对话请求一次性授权。请让用户核对并回应授权卡片；',
+  '授权卡片会列出协会、操作和输入摘要，请让用户核对后回应；HTTP 控制台没有审批通道，写任务只能从工具入口提交；',
   '若 `xhy_task_status` 返回 `businessWriteAccepted: true` 或 `needsReview`，先核查 `acceptedWrites` / `reconcile`，严禁盲目重试写入。',
 ].join(' ');
 

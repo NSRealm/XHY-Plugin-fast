@@ -48,7 +48,7 @@ test('legacy root CLIs are frozen as a compatibility layer (no new root business
   const domains = ['activity', 'album', 'article', 'cert', 'invoice', 'journal', 'member', 'person', 'questionnaire', 'site'];
   for (const dom of domains) {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'plugins', dom, 'module', 'module.json'), 'utf8'));
-    const expectedVersion = dom === 'invoice' ? '2.1.7' : '2.0.1';
+    const expectedVersion = dom === 'invoice' ? '2.1.7' : dom === 'activity' ? '2.0.2' : '2.0.1';
     assert.equal(manifest.version, expectedVersion, `domain ${dom} version`);
     for (const op of manifest.operations) {
       assert.equal(op.executor, 'isolated', `domain ${dom}.${op.id} must be native isolated`);

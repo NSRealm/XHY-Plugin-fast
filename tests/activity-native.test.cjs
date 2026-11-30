@@ -24,13 +24,13 @@ function walkFiles(dir) {
   return out;
 }
 
-test('activity@2.0.1 manifest is pure native isolated with zero child_process imports, installs cleanly, and enforces least-privilege', async () => {
+test('activity@2.0.2 manifest is pure native isolated with zero child_process imports, installs cleanly, and enforces least-privilege', async () => {
   assert.equal(manifest.id, 'activity');
-  assert.equal(manifest.version, '2.0.1');
+  assert.equal(manifest.version, '2.0.2');
   assert.equal(manifest.operations.length, 54);
   assert.deepEqual(
     manifest.requires.map(r => r.interface),
-    ['xhy.identity/v1', 'xhy.admin.read/v1', 'xhy.admin.write/v1']
+    ['xhy.identity/v1', 'xhy.admin.read/v1', 'xhy.admin.write/v1', 'xhy.admin.ledger/v1']
   );
 
   let readCount = 0;
@@ -62,6 +62,7 @@ test('activity@2.0.1 manifest is pure native isolated with zero child_process im
   const { compileProfile, assertOperationAllowed } = await import(pathToFileURL(path.join(root, 'framework/dist/packages/composition/profile.js')).href);
   const { executionServices, checkIdentity, checkProvider } = await import(pathToFileURL(path.join(root, 'framework/dist/packages/services/contracts.js')).href);
   const { frameworkDigest } = await import(pathToFileURL(path.join(root, 'framework/dist/packages/runtime/framework.js')).href);
+  const { freezeWriteVerification } = await import(pathToFileURL(path.join(root, 'framework/dist/packages/supervisor/tasks.js')).href);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'activity-native-store-'));
   try {
@@ -69,7 +70,7 @@ test('activity@2.0.1 manifest is pure native isolated with zero child_process im
     store.initialize();
     const installed = store.install(moduleDir);
     assert.equal(installed.id, 'activity');
-    assert.equal(installed.version, '2.0.1');
+    assert.equal(installed.version, '2.0.2');
     const resolved = store.resolve({ id: installed.id, version: installed.version, recordDigest: installed.recordDigest });
     const modInfo = inspect(path.join(tmp, 'store', 'packages', resolved.recordDigest, 'package'));
 
@@ -85,14 +86,14 @@ test('activity@2.0.1 manifest is pure native isolated with zero child_process im
       schemaVersion: 1,
       id: 'activity-full',
       platformProviders: [provider],
-      modules: [{ id: 'activity', version: '2.0.1', allowEffects: ['externalRead', 'externalWrite'], config: { schemaVersion: 1 } }],
+      modules: [{ id: 'activity', version: '2.0.2', allowEffects: ['externalRead', 'externalWrite'], config: { schemaVersion: 1 } }],
       bindings: {},
     }, [modInfo]);
     const roProfile = compileProfile({
       schemaVersion: 1,
       id: 'activity-ro',
       platformProviders: [provider],
-      modules: [{ id: 'activity', version: '2.0.1', allowEffects: ['externalRead'], config: { schemaVersion: 1 } }],
+      modules: [{ id: 'activity', version: '2.0.2', allowEffects: ['externalRead'], config: { schemaVersion: 1 } }],
       bindings: {},
     }, [modInfo]);
 
@@ -104,16 +105,30 @@ test('activity@2.0.1 manifest is pure native isolated with zero child_process im
         assert.deepEqual(granted, ['xhy.admin.read/v1', 'xhy.identity/v1'], `${op.id} read op must not get write`);
         assertOperationAllowed(roProfile.modules[0].operationPolicy, op);
       } else {
-        assert.deepEqual(granted, ['xhy.admin.read/v1', 'xhy.admin.write/v1', 'xhy.identity/v1'], `${op.id} write op services`);
+        assert.deepEqual(granted, ['xhy.admin.ledger/v1', 'xhy.admin.read/v1', 'xhy.admin.write/v1', 'xhy.identity/v1'], `${op.id} write op services`);
         assert.throws(() => assertOperationAllowed(roProfile.modules[0].operationPolicy, op), { code: 'identityDenied' });
       }
     }
+
+    // The single registration-note operation is the first non-invoice operation bound to the
+    // host-selected list-row read-back contract. The module cannot opt in by itself.
+    const noteOp = modInfo.manifest.operations.find(op => op.id === 'registration.note.update');
+    const noteInput = { target: { shId: '225' }, identity: { branchId: '0', adminId: '6730324780572664537' },
+      args: { activityId: '18774', registrationId: '55', expectedNote: '旧备注', note: '新备注' } };
+    const noteServices = executionServices(modInfo.manifest, noteOp, fullProfile.platformServices, identity, fullProfile.services);
+    const noteVerification = freezeWriteVerification({ id: 'activity', version: '2.0.2' }, noteOp, noteInput, noteServices);
+    assert.deepEqual(noteVerification.targets, [{ id: '55', expected: { adminNote: '新备注' } }]);
+    assert.deepEqual(noteVerification.readBase, { activityId: '18774', registrationStatus: 1, keyword: '', searchCondition: [] });
+    assert.equal(noteVerification.contract.read.path, '/activity_user/list');
+    assert.equal(freezeWriteVerification({ id: 'activity', version: '2.0.1' }, noteOp, noteInput, noteServices), undefined);
+    assert.throws(() => freezeWriteVerification({ id: 'activity', version: '2.0.2' }, noteOp,
+      { ...noteInput, args: { ...noteInput.args, activityId: undefined } }, noteServices), { code: 'inputInvalid' });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test('activity@2.0.1 all 9 core ops + single note update run end-to-end through installed ModuleStore and real ServiceBroker', async t => {
+test('activity@2.0.2 all 9 core ops + single note update run end-to-end through installed ModuleStore and real ServiceBroker', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'activity-core-native-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const runner = await createInstalledActivityRunner(dir);
@@ -299,4 +314,97 @@ test('activity@2.0.1 all 9 core ops + single note update run end-to-end through 
   );
 
   assert.equal(seenWrites.length, 6);
+});
+
+test('activity registration.note.update holds a host ledger lock and reports unknown writes with a per-record receipt', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'activity-note-pilot-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const runner = await createInstalledActivityRunner(dir);
+  const { digest } = await import(pathToFileURL(path.join(root, 'framework/dist/packages/protocol/json.js')).href);
+  const shId = '225';
+  const branchId = '0';
+  const adminId = '6730324780572664537';
+  const session = { schema: 1, shId, branchId, adminId, token: 'mock-activity-token-123', zToken: 'mock-activity-z-123', version: '5.10.0' };
+  const row = {
+    id: '9223372036854775901', shId, activityId: '9223372036854775801',
+    registrationStatus: 1, adminNote: '旧备注',
+  };
+  const input = {
+    target: { shId }, identity: { branchId, adminId },
+    args: { activityId: '9223372036854775801', registrationId: row.id, expectedNote: '旧备注', note: '新备注' },
+  };
+  let writes = 0;
+  let mode = 'accept';
+  const transport = {
+    loadSession: () => session,
+    async fetcher(url, init) {
+      const apiPath = new URL(url).pathname;
+      if (apiPath === '/admin/activity_user/list') {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ errno: 0, data: { total: 1, list: [row] } }) };
+      }
+      if (apiPath === '/admin/activity_user/updateNote') {
+        writes += 1;
+        if (mode === 'drop') throw new Error('synthetic write response loss');
+        const body = Object.fromEntries(new URLSearchParams(init.body));
+        row.adminNote = body.note;
+        return { ok: true, status: 200, text: async () => '{"errno":0,"data":{}}' };
+      }
+      assert.fail('unexpected path: ' + apiPath);
+    },
+  };
+  const ledgerFile = seq => {
+    const entryHash = digest({ origin: 'https://www.shanghuiyi.com', shId, branchId, namespace: 'activity-registration-note', key: row.id });
+    return { directory: path.join(dir, 'broker-state', String(seq), 'ledger'), file: path.join(dir, 'broker-state', String(seq), 'ledger', entryHash + '.json'), lock: path.join(dir, 'broker-state', String(seq), 'ledger', entryHash + '.lock') };
+  };
+
+  // Another task holds the per-registration ledger lock: blocked with no request and no effect.
+  const first = ledgerFile(1);
+  fs.mkdirSync(first.directory, { recursive: true });
+  fs.writeFileSync(first.lock, JSON.stringify({ pid: process.pid, runId: 'other-task', attemptId: 'other-attempt', at: new Date().toISOString() }) + '\n');
+  const blocked = await runner.runOperation('registration.note.update', input, transport);
+  assert.equal(blocked.output.status, 'blocked');
+  assert.equal(blocked.output.data.verified, false);
+  assert.equal(blocked.output.data.writeOutcome, 'not_sent');
+  assert.equal(writes, 0);
+  assert.equal(blocked.events.some(event => event.type === 'effect.prepared'), false);
+  fs.unlinkSync(first.lock);
+
+  // Lost write response: a per-record needsReview receipt is committed and the effect stays open.
+  mode = 'drop';
+  const unknown = await runner.runOperation('registration.note.update', input, { ...transport, expectUnresolved: 1 });
+  assert.equal(unknown.output.status, 'needsReview');
+  assert.equal(unknown.output.data.verified, false);
+  assert.equal(unknown.output.data.writeOutcome, 'unknown');
+  assert.equal(unknown.output.data.observedAdminNote, '旧备注');
+  assert.equal(writes, 1);
+  const second = ledgerFile(2);
+  assert.equal(JSON.parse(fs.readFileSync(second.file, 'utf8')).status, 'needsReview');
+
+  // After a read-only review the same target can be written again; the lock is not a permanent tombstone.
+  mode = 'accept';
+  const recovered = await runner.runOperation('registration.note.update', input, transport);
+  assert.equal(recovered.output.status, 'completed');
+  assert.equal(recovered.output.data.verified, true);
+  assert.equal(row.adminNote, '新备注');
+  assert.equal(writes, 2);
+  assert.equal(JSON.parse(fs.readFileSync(ledgerFile(3).file, 'utf8')).status, 'verified');
+
+  // The host accepts and verifies the write, then the worker's separate read fails.
+  let reads = 0;
+  row.adminNote = input.args.expectedNote;
+  const postReadFailure = await runner.runOperation('registration.note.update', input, {
+    ...transport,
+    async fetcher(url, init) {
+      if (new URL(url).pathname.endsWith('/list') && ++reads === 3) throw Error('mock read failure');
+      return transport.fetcher(url, init);
+    },
+  });
+  assert.equal(postReadFailure.output.status, 'needsReview');
+  assert.equal(postReadFailure.output.data.writeOutcome, 'accepted');
+  assert.equal(postReadFailure.output.data.verification, 'passed');
+  assert.match(postReadFailure.output.data.reason, /写后回读/);
+  assert.equal(writes, 3);
+  const ledger = JSON.parse(fs.readFileSync(ledgerFile(4).file, 'utf8'));
+  assert.equal(ledger.writeOutcome, 'accepted');
+  assert.equal(ledger.verification, 'passed');
 });

@@ -45,7 +45,7 @@ export function invoiceReadProvider(plan: InvoiceWritePlan, services: BoundServi
 
 export function invoiceApprovalContext(submissionId: string, scope: InvoiceScope, input: Json): WriteApprovalContext {
   const { contractId, contractVersion, contractDigest, method, path } = invoiceWriteContract.write;
-  return { submissionId, identityDigest: identityKey({ kind: 'association', ...scope }), taskInputDigest: digest(input),
+  return { bindingKind: 'contract', submissionId, identityDigest: identityKey({ kind: 'association', ...scope }), taskInputDigest: digest(input),
     contractId, contractVersion, contractDigest, method, path };
 }
 

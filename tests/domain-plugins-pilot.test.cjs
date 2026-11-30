@@ -30,7 +30,7 @@ test('Node domains are native isolated and enforce read-only policy and progress
   let totalOps = 0;
   for (const domain of domains) {
     const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'plugins', domain, 'module', 'module.json'), 'utf8'));
-    assert.equal(manifest.version, { invoice: '2.1.7', 'verified-read': '1.0.0' }[domain] ?? '2.0.1', domain + ' version');
+    assert.equal(manifest.version, { invoice: '2.1.7', activity: '2.0.2', 'verified-read': '1.0.0' }[domain] ?? '2.0.1', domain + ' version');
     for (const op of manifest.operations) {
       assert.equal(op.executor, 'isolated', `${domain}.${op.id} must be native isolated`);
     }

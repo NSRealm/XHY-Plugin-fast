@@ -5,6 +5,8 @@ import type { Manifest } from '../registry/types.js';
 import type { Simulation } from '../runtime/simulation-contract.js';
 import type { ExecutionIdentity, BoundService } from '../services/contracts.js';
 import type { InvoiceWritePlan } from '../services/invoice-mark.js';
+import type { HostWriteApprovalPlan } from '../services/write-approvals.js';
+import type { WriteVerificationPlan } from '../services/write-verification.js';
 import type { LocalExtensionReview } from '../registry/local-extensions.js';
 export interface Bootstrap {
   correlation: Correlation; pin: WorkerPin; runtime: RuntimePin; packageRoot: string; entry: string; files: Record<string, string>;
@@ -17,6 +19,8 @@ export interface TaskPlan {
   executionBoundary?: 'isolated' | 'legacy-isolated' | 'legacy-write-isolated';
   identity?: ExecutionIdentity; services?: BoundService[];
   invoiceWrite?: InvoiceWritePlan;
+  writeVerification?: WriteVerificationPlan;
+  hostWriteApproval?: HostWriteApprovalPlan;
   localExtension?: LocalExtensionReview;
   parentWorkflow?: { directory: string; taskId: string; planDigest: string; nodeId: string; referenceOwner: string; referenceDigest: string };
 }

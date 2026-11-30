@@ -21,7 +21,14 @@ export function simulationScopeKey(simulation: Simulation) {
 export function hasPendingResource(store: string, simulation: Simulation, binding: { taskId: string; planDigest: string }) {
   const file = regularPath(path.join(store, 'effect-resources', simulationScopeKey(simulation), 'pending.json'));
   if (!fs.existsSync(file)) return false;
-  const record = readJson(file) as Record<string, Json>, { recordDigest, ...body } = record;
+  let record: Record<string, Json>;
+  try { record = readJson(file) as Record<string, Json>; }
+  catch (error) {
+    // A concurrent recovery may resolve and remove the marker between the check and the read.
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return false;
+    throw error;
+  }
+  const { recordDigest, ...body } = record;
   if (recordDigest !== digest(body)) fail('effectUnknown', '资源占用记录损坏', 'recovery');
   return record.taskId === binding.taskId && record.planDigest === binding.planDigest;
 }

@@ -122,7 +122,7 @@ export function createXhyTools({ taskStore, repoRoot = REPO_ROOT, batchStore = n
     },
     {
       name: 'xhy_task_submit',
-      description: '通过 @xhy/framework 原生隔离执行器提交一个协会易业务任务。只读操作直接执行；写操作默认返回预检提示，必须显式传入 submit=true 才实际提交执行。',
+      description: '通过 @xhy/framework 原生隔离执行器提交一个协会易业务任务。只读操作直接执行；写操作默认返回预检提示，必须显式传入 submit=true，并在当前对话取得宿主一次性授权后才实际提交执行。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -145,10 +145,12 @@ export function createXhyTools({ taskStore, repoRoot = REPO_ROOT, batchStore = n
           kind: 'xhy-task-submit',
           executed: Boolean(value?.executed),
           preview: Boolean(value?.preview),
+          approvalRequired: Boolean(value?.approvalRequired),
           domain: value?.domain ?? value?.task?.domain ?? null,
           operation: value?.operation ?? value?.task?.operation ?? null,
           taskId: value?.task?.taskId ?? value?.accepted?.taskId ?? null,
-          status: value?.task?.status ?? value?.accepted?.status ?? (value?.preview ? 'preview' : null),
+          status: value?.approvalRequired ? 'approval-required'
+            : value?.task?.status ?? value?.accepted?.status ?? (value?.preview ? 'preview' : null),
           businessWriteAccepted: Boolean(value?.task?.businessWriteAccepted),
           invoiceNeedsReview: value?.task?.operation === 'orders.mark-invoiced' && value?.task?.output?.status === 'needsReview',
           invoiceApprovalRequired: value?.task?.output?.status === 'approvalRequired',
@@ -160,7 +162,7 @@ export function createXhyTools({ taskStore, repoRoot = REPO_ROOT, batchStore = n
       timeoutMs: 420000,
       async execute(args, exec) {
         exec?.signal?.throwIfAborted?.();
-        const requestInvoiceApproval = requestApproval && exec?.agent
+        const requestWriteApproval = requestApproval && exec?.agent
           ? ({ reason, signal }) => requestApproval({ agent: exec.agent, toolName: 'xhy_task_submit', callId: exec.callId, reason, signal })
           : undefined;
         return taskStore.submitTask({
@@ -173,7 +175,7 @@ export function createXhyTools({ taskStore, repoRoot = REPO_ROOT, batchStore = n
           submissionId: args.submissionId,
           waitMs: args.waitMs === undefined ? 5000 : Number(args.waitMs),
           signal: exec?.signal,
-        }, { requestInvoiceApproval });
+        }, { requestWriteApproval });
       },
     },
     {

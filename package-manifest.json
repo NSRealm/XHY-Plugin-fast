@@ -15,8 +15,8 @@
     },
     {
       "path": "AGENTS.md",
-      "bytes": 7803,
-      "sha256": "e578693f4da94be8d27dee1202901e1c178ec2a56c607dc94fe66fef465eb998"
+      "bytes": 8318,
+      "sha256": "5f4b525c3203c8777aa453a2995d6da393ae2c3d42e48ad4ca9b7460e39ca283"
     },
     {
       "path": "CHANGELOG.md",
@@ -465,8 +465,8 @@
     },
     {
       "path": "contracts/contract.schema.json",
-      "bytes": 2189,
-      "sha256": "f3cd253dae6a04af2efb483591ff58723ebaaa30a8c0989cce024401421e9dab"
+      "bytes": 5679,
+      "sha256": "869914e6a58433665b7c799fee5d7f5293a73d451637b9e0e866432bd950edc4"
     },
     {
       "path": "contracts/dependency-domains.json",
@@ -475,8 +475,8 @@
     },
     {
       "path": "contracts/dependency-inventory.json",
-      "bytes": 387778,
-      "sha256": "99cc396466974bf4f0c293b8cd6c567b4023ad303e05c9c61674c1e20d765646"
+      "bytes": 388613,
+      "sha256": "ff57f3998afb1c457076121ad4819ecfaa1a261c353e9af5b8fad896c5b9dd42"
     },
     {
       "path": "contracts/endpoints/admin.activity.agendas.list.v1.json",
@@ -585,8 +585,8 @@
     },
     {
       "path": "contracts/endpoints/admin.activity.registrations.note.update.v1.json",
-      "bytes": 396,
-      "sha256": "ab96f7355f8cf0d4a2a83355fcb5676b824ad9cd2565eb370efd512b172684d2"
+      "bytes": 1216,
+      "sha256": "6ca41542312e044d773b2d262e9bf6180859a61a2743e22d98db510ac813e424"
     },
     {
       "path": "contracts/endpoints/admin.activity.registrations.order.details.v1.json",
@@ -2469,6 +2469,11 @@
       "sha256": "4bc68449345efe94012b95df07617e311ac7afe88e9e4fe4ca33cbd5eeabaab8"
     },
     {
+      "path": "contracts/write-bindings.json",
+      "bytes": 225,
+      "sha256": "e02e21e824ca25855577b0ec89159d7555fc07671294e3f03c64813877ad24ba"
+    },
+    {
       "path": "create-member.cjs",
       "bytes": 2432,
       "sha256": "4f9187762009d8b0ffad3f4a5c566933db4f12a95b29a720b592b98e8881d438"
@@ -3660,8 +3665,8 @@
     },
     {
       "path": "docs/活动报名备注-实测.md",
-      "bytes": 3154,
-      "sha256": "f8bc74f0ffe5c8b528a38a95b1dadfaf3f840f35b731c4637dccad8a0c1dfb35"
+      "bytes": 4140,
+      "sha256": "aca28414f4f03c31484346f0071057ebe840ea10af79848efbba8a5be470e164"
     },
     {
       "path": "docs/活动报名审核查询-实测.md",
@@ -4000,8 +4005,8 @@
     },
     {
       "path": "framework/README.md",
-      "bytes": 47113,
-      "sha256": "e32cf3bf6e9ad275cad256f2286df9db32c56bc73e987436b7738f6024688c52"
+      "bytes": 47849,
+      "sha256": "7a02ad6d8c0fe910d97aa02d627ddafdab34a1f285af765c8d6e168039bd4300"
     },
     {
       "path": "framework/apps/cli/main.ts",
@@ -4410,13 +4415,13 @@
     },
     {
       "path": "framework/packages/persistence/effects.ts",
-      "bytes": 16502,
-      "sha256": "910cfe9fe5c8203baf34f683f203c71ba65d44959b0c6fabf1299de8f41458bc"
+      "bytes": 16757,
+      "sha256": "45282c97893d3269e0cb04d40c2e08a8e6d9e3fa56f3dbb86a2080d0100c7708"
     },
     {
       "path": "framework/packages/persistence/journal.ts",
-      "bytes": 10024,
-      "sha256": "346fc0922b6e8034a4b0762b47d1a13c6c7fa87e521efcbe934d1a90fccea5dd"
+      "bytes": 10939,
+      "sha256": "152b26243661a0a18c02054aaacb663afcbf96f228eba38488b1e4ee855a9dd2"
     },
     {
       "path": "framework/packages/persistence/lease.ts",
@@ -4525,23 +4530,23 @@
     },
     {
       "path": "framework/packages/services/admin-endpoint-catalog.ts",
-      "bytes": 10140,
-      "sha256": "5f19fbce166bf48acda1bb9ed6baf34db5f9420bb0a1bf7c8b9540e9d120e78f"
+      "bytes": 12883,
+      "sha256": "9d80294f3f1890eb3132de35109552542260c97bc862322ce833e660a91a58b7"
     },
     {
       "path": "framework/packages/services/broker.ts",
-      "bytes": 27176,
-      "sha256": "efa0a6bdaa3bea0b0eb874b6b3abc42ae3078080c466083e02f067a5cd46f9de"
+      "bytes": 31041,
+      "sha256": "5711914eb7072c60a3532a8bd12a764b470644d3295b458b187f7e5374d8f66e"
     },
     {
       "path": "framework/packages/services/contracts.ts",
-      "bytes": 22081,
-      "sha256": "9217c9c3fb69d9f7dd14d7b3006326e09c08fbc79819da338de437473880cba8"
+      "bytes": 22299,
+      "sha256": "5c061e5ee78e5fd430d558945ad9a90a1b682f09418483486d62f68dd70a5d35"
     },
     {
       "path": "framework/packages/services/invoice-mark.ts",
-      "bytes": 9523,
-      "sha256": "9ba90363d96a800de12d5c0ff5c48109aa453e6cd6de3576ce4b3e60f897ebff"
+      "bytes": 9548,
+      "sha256": "34a888fef671d7a5814a8643e8182889ef9e0277245dedb1bc9e337a405940a2"
     },
     {
       "path": "framework/packages/services/provider.ts",
@@ -4550,8 +4555,13 @@
     },
     {
       "path": "framework/packages/services/write-approvals.ts",
-      "bytes": 4052,
-      "sha256": "0779c6b4613328d6dc63bd18d4f7a5fbbeb201a6f24be224a714850506d6ed4e"
+      "bytes": 5876,
+      "sha256": "1a0ea5044fbba6b8910bde10298016a4db969661cfdbc91be965cc0a45023a3b"
+    },
+    {
+      "path": "framework/packages/services/write-verification.ts",
+      "bytes": 13661,
+      "sha256": "65336bc8678efc17a6d71d2ef46f080207585fcfc306b2e159600fa5555a5789"
     },
     {
       "path": "framework/packages/services/xhy-admin.ts",
@@ -4590,23 +4600,28 @@
     },
     {
       "path": "framework/packages/supervisor/reconcile.ts",
-      "bytes": 5579,
-      "sha256": "10d83ef3ed9f2ba8dbb328931badc13a978576626e556e7f73b16e454705950b"
+      "bytes": 8436,
+      "sha256": "cef223e50fe047f0961a1f6cb275be7e398e76482ce3ce7d58b54440c6046097"
     },
     {
       "path": "framework/packages/supervisor/run.ts",
-      "bytes": 17189,
-      "sha256": "f3e78c85d08b8a090103fb687f5f8a05ca12693aa048d5a31b5cd582697a6376"
+      "bytes": 17365,
+      "sha256": "234779885ec71d4bea19e862643f987f75195ffab90437ce462b5303e1e5dbe2"
     },
     {
       "path": "framework/packages/supervisor/tasks.ts",
-      "bytes": 19772,
-      "sha256": "57bde4d211d782213f75497b4a6a2c2a748432d7c43a75f1e19c470ad23f7260"
+      "bytes": 21860,
+      "sha256": "3ec708aec4a953191aab62e6dd3274a6e344669300eee913da543b23544a4e91"
     },
     {
       "path": "framework/packages/supervisor/types.ts",
-      "bytes": 1468,
-      "sha256": "e8b0adf7bce569af2bf7505af6ff3176bbf5613a1b08473e02f50f1fae5c97bb"
+      "bytes": 1715,
+      "sha256": "681dddf46ee0b23ad0aacab2fb72ba7f573f4c8e2b45787dce0369e8d59b48b1"
+    },
+    {
+      "path": "framework/packages/supervisor/write-recovery.ts",
+      "bytes": 4356,
+      "sha256": "d7172d5b7e554068d141cc26a78b3b8b2b367e335eea03174bfbb48432cb7a3e"
     },
     {
       "path": "framework/packages/testkit/consumer.ts",
@@ -4835,8 +4850,8 @@
     },
     {
       "path": "framework/tests/production-services.test.mjs",
-      "bytes": 56315,
-      "sha256": "b0eef7768c88482eb293b34c03f4de24d63acfad609df939265faf4de84cc951"
+      "bytes": 82141,
+      "sha256": "aeaa9678cd6ee0192946f9802b1a30cb3d4955c7861ac7ed7c17a1080fd94141"
     },
     {
       "path": "framework/tests/profile.test.mjs",
@@ -5750,8 +5765,8 @@
     },
     {
       "path": "packaging/skill-files.json",
-      "bytes": 111064,
-      "sha256": "fbc54e8096e3c1e22a1c01f9a99f9cb756fe0846c673917d4240afb39cf00fc1"
+      "bytes": 111213,
+      "sha256": "2461dc4c1e38f0ea9fde55c6bba4e10c6c572f9c0bc44d43b825fa4304b975fa"
     },
     {
       "path": "patchright-login.test.cjs",
@@ -5780,8 +5795,8 @@
     },
     {
       "path": "plugins/activity/README.md",
-      "bytes": 6660,
-      "sha256": "01f5051827709e074fb609cce604ca69eb48bd1520832e317eda044ad863525a"
+      "bytes": 7630,
+      "sha256": "e85c1eef41009db00b222e1fb8dc2b31180ef023b524b114dbdf5dfd70887c19"
     },
     {
       "path": "plugins/activity/cli.cjs",
@@ -5895,8 +5910,8 @@
     },
     {
       "path": "plugins/activity/module/handlers/activity-registration-note/worker.mjs",
-      "bytes": 4023,
-      "sha256": "6dea8431fb3e019c827182af56aa7b98737822b201a512a78a50be6fb5e397ca"
+      "bytes": 10113,
+      "sha256": "3c81b3bbc174b5328737cd55745e75e4fd9809191c25e2746e73992576081bbd"
     },
     {
       "path": "plugins/activity/module/handlers/activity-registration-reminder/worker.mjs",
@@ -5935,8 +5950,8 @@
     },
     {
       "path": "plugins/activity/module/lib/admin-client.mjs",
-      "bytes": 12265,
-      "sha256": "17c3b9d121a554c58a0fb89fba749cd43733c3cd83c3047917537b8f5d6e641a"
+      "bytes": 12820,
+      "sha256": "123c36c3636ddff1cc69b3ff39405f7280f9222733a3e0dbca3b2f513e12ae95"
     },
     {
       "path": "plugins/activity/module/lib/registration-inspect.mjs",
@@ -5950,8 +5965,8 @@
     },
     {
       "path": "plugins/activity/module/module.json",
-      "bytes": 36409,
-      "sha256": "643add871028e32e5bf0bba3709c4d33ff29c1e315676eeab677fb2aede148ed"
+      "bytes": 36542,
+      "sha256": "98c7a2043225ffac824fa7881daf1bf0c0a66fe1a903ac4c36f773a5c8955a3c"
     },
     {
       "path": "plugins/activity/module/schemas/checkin.batch-checkin.input.json",
@@ -6175,8 +6190,8 @@
     },
     {
       "path": "plugins/activity/module/schemas/registration.note.update.output.json",
-      "bytes": 1879,
-      "sha256": "748d658f159d202772ab8baea358c6e07b4673b865d9ab00f537b9da8dd3c6a1"
+      "bytes": 2202,
+      "sha256": "fb28b18ebb147410473cf441edbdd2e612972f431bbfffdd466306da32f99ac0"
     },
     {
       "path": "plugins/activity/module/schemas/registration.pass-card-update.input.json",
@@ -6506,17 +6521,17 @@
     {
       "path": "plugins/activity/module/worker.mjs",
       "bytes": 9101,
-      "sha256": "6bff19321b6bf3d015628a728b8251ac354e0ffde37c43f179a9501df7615555"
+      "sha256": "ac0bee02083c00f0706e052983c6da7ef3fe346f141023291ad78b28acfb6737"
     },
     {
       "path": "plugins/activity/profile.example.json",
       "bytes": 632,
-      "sha256": "21e2cdcd5d02ef3deebaba4d849101a5b57ac4170f6d419297747cc86932bb3b"
+      "sha256": "ccf2a97c0f429d2ec2df5fd9352d7aa9d9633f7ba6267e15de1fda7b6a546d0d"
     },
     {
       "path": "plugins/activity/profile.readonly.example.json",
       "bytes": 617,
-      "sha256": "1e36bf562cfd853f36fafafc8aab90f424e40fc4246035d4fce50040da9468ee"
+      "sha256": "1a1a4d82906b9fe3fee6d153bbbe40482d257e9e4d33631598a2d36d3cb91770"
     },
     {
       "path": "plugins/album/README.md",
@@ -9335,8 +9350,8 @@
     },
     {
       "path": "scripts/sync-admin-endpoint-catalog.cjs",
-      "bytes": 7249,
-      "sha256": "7ab17f61da8c9c15b7aee188ffd6d4d0571e823aeecb4e4fdb02385907ff5208"
+      "bytes": 15340,
+      "sha256": "3651983c82f74e98f40a6e0809b8468b3cb424a7dab3b2d3c93c09bb1d93dc53"
     },
     {
       "path": "scripts/sync-verified-read.cjs",
@@ -9850,8 +9865,8 @@
     },
     {
       "path": "tests/domain-plugins-pilot.test.cjs",
-      "bytes": 4902,
-      "sha256": "2ce677e80a16b0f2c04096eeaaff79093c219bd3ce11b2022a66066e16dc1703"
+      "bytes": 4921,
+      "sha256": "22b1d9605f386cfb0c8897cc0cf4e9c3e3abb387a254469dd1f842297ee173f7"
     },
     {
       "path": "tests/expert-form.test.cjs",
@@ -10360,8 +10375,8 @@
     },
     {
       "path": "功能清单.md",
-      "bytes": 11571,
-      "sha256": "40c9fd21311402aa44a86d27be5a5c1ee7b29820eb1333cd925a401105184e2f"
+      "bytes": 11874,
+      "sha256": "58365c652e9bca56f73c58363e145eb489528ac7080bbdbf05313c2b4dcc135c"
     },
     {
       "path": "参会者列表-接口说明.md",

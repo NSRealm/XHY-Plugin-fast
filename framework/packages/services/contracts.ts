@@ -86,6 +86,10 @@ const adminWriteOutput = {
       items: object({ notifyId: positiveDigitsField, outTradeNo: { type: 'string', minLength: 1, maxLength: 100 },
         invoiceStatus: { type: ['integer', 'null'] }, verified: { type: 'boolean' } }),
     },
+    writeVerification: {
+      type: 'array', minItems: 1, maxItems: 1,
+      items: object({ id: positiveDigitsField, found: { type: 'boolean' }, observed: { type: 'object' }, verified: { type: 'boolean' } }),
+    },
   }, ['errno', 'data', 'identity']), object({ status: { const: 'blocked' }, reason: { type: 'string' } })],
 };
 const adminReadOutput = object(

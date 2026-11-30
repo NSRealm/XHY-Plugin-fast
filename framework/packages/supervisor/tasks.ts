@@ -18,9 +18,13 @@ import { effectReceipts, unresolvedEffects, hasPendingResource } from '../persis
 import { verifyArtifacts } from '../persistence/artifacts.js';
 import { requireSimulationDriver, type Simulation } from '../runtime/simulation-contract.js';
 import { assertFrameworkNode, frameworkRoot, frameworkDigest } from '../runtime/framework.js';
-import { checkIdentity, executionServices, type ExecutionIdentity } from '../services/contracts.js';
+import { checkIdentity, executionServices, type BoundService, type ExecutionIdentity } from '../services/contracts.js';
 import { invoiceApprovalContext, invoiceReadProvider, invoiceScope, invoiceWriteContract, isInvoiceMark, type InvoiceWritePlan } from '../services/invoice-mark.js';
-import { parseWriteApprovalRef, verifyWriteApproval, writeApprovalEnv } from '../services/write-approvals.js';
+import { operationWriteApprovalContext, parseWriteApprovalRef, verifyWriteApproval, writeApprovalEnv,
+  type HostWriteApprovalPlan } from '../services/write-approvals.js';
+import { resolveWriteVerification, writeContractForOperation, writeVerificationReadProvider,
+  type WriteVerificationPlan } from '../services/write-verification.js';
+import type { Operation } from '../registry/types.js';
 import { prepareTaskLocalExtension, verifyTaskLocalExtension } from './local-extension-task.js';
 export { frameworkRoot, frameworkDigest } from '../runtime/framework.js';
 function storageFailureHint(directory: string) {
@@ -42,6 +46,17 @@ export function loadPlan(directory: string): TaskPlan {
   const plan = readJson(path.join(regularPath(directory), 'plan.json')) as unknown as TaskPlan;
   const { planDigest, ...body } = plan;
   if (plan.schemaVersion !== 2 || plan.kind !== 'xhy-journal-task' || digest(body) !== planDigest) fail('versionMismatch', '需要当前日志协议的完整计划；旧任务使用原执行器');
+  return plan;
+}
+/** Freezes the host-selected read-back contract for one exact installed write operation. */
+export function freezeWriteVerification(module: { id: string; version: string }, operation: Operation, input: Json,
+  services: BoundService[]): WriteVerificationPlan | undefined {
+  if (operation.effect !== 'externalWrite') return undefined;
+  const contractId = writeContractForOperation(module.id, module.version, operation.id);
+  if (!contractId) return undefined;
+  const plan = resolveWriteVerification(contractId, input);
+  // The read-back must use the same controlled provider that is already granted for the write.
+  writeVerificationReadProvider(plan, services);
   return plan;
 }
 export interface SubmitOptions { store: string; profile?: string; module: string; operation: string; input: string; runDir: string; submissionId?: string; simulation?: string; extensionReview?: string;
@@ -126,6 +141,8 @@ export async function submitTask(options: SubmitOptions) {
   const lease = acquireLease(path.join(submissions, '.lock-' + submissionKey));
   const receipt = { submissionId, taskId, runDir: directory };
   let invoiceWrite: InvoiceWritePlan | undefined;
+  let writeVerification: WriteVerificationPlan | undefined;
+  let hostWriteApproval: HostWriteApprovalPlan | undefined;
   let reserved = false;
   try {
     try {
@@ -140,6 +157,18 @@ export async function submitTask(options: SubmitOptions) {
           const approval = parseWriteApprovalRef(rawApproval);
           verifyWriteApproval(approval, invoiceApprovalContext(submissionId, scope, input));
           invoiceWrite.approval = approval;
+        }
+      } else if (operation.effect === 'externalWrite') {
+        // Only a host-registered operation gets a frozen business read-back; the worker cannot opt in.
+        writeVerification = freezeWriteVerification(selected, operation, input, services);
+        // A host authorization can only narrow the already frozen write; the framework recomputes every binding field.
+        const rawApproval = process.env[writeApprovalEnv];
+        if (rawApproval !== undefined) {
+          const approval = parseWriteApprovalRef(rawApproval);
+          const binding = operationWriteApprovalContext(submissionId,
+            { module: selected.id, version: selected.version, packageDigest: selected.digest, operation: operation.id }, input, identity ?? null);
+          verifyWriteApproval(approval, binding);
+          hostWriteApproval = { approval, binding };
         }
       }
       durableWrite(submissionFile, { ...receipt, requestDigest });
@@ -163,7 +192,9 @@ export async function submitTask(options: SubmitOptions) {
       module: selected.id, version: selected.version, operation: options.operation, executionBoundary: operation.executor ?? 'isolated', input, config: selected.config,
       packageDigest: selected.digest, runtime: installation.runtime, limits: resolvedLimits, frameworkDigest: framework,
       submissionId, requestDigest, ...(identity ? { identity, services } : {}), ...(simulation ? { simulation } : {}),
-      ...(invoiceWrite ? { invoiceWrite } : {}), ...(localExtension ? { localExtension: localExtension.review } : {}),
+      ...(invoiceWrite ? { invoiceWrite } : {}), ...(writeVerification ? { writeVerification } : {}),
+      ...(hostWriteApproval ? { hostWriteApproval } : {}),
+      ...(localExtension ? { localExtension: localExtension.review } : {}),
       ...(options.retained ? { parentWorkflow: options.retained } : {}) };
     const plan: TaskPlan = { ...body, planDigest: digest(body) };
     if (localExtension) verifyTaskLocalExtension(directory, plan, frozenPackage, 'start');

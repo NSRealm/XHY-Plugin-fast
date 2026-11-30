@@ -1,17 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { digest, parseJson } from '../protocol/json.js';
+import { digest, parseJson, type Json } from '../protocol/json.js';
 import { fail } from '../protocol/errors.js';
 import { durableWrite, readSealed, regularPath } from '../registry/storage.js';
 import { secureDirectory } from '../windows-process/index.js';
+import { identityKey, type ExecutionIdentity } from './contracts.js';
 
 export const writeApprovalEnv = 'XHY_DSH_WRITE_APPROVAL';
 const ttlMs = 300_000;
 const sha256 = /^[a-f0-9]{64}$/;
 const approvalIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
+export type WriteApprovalBindingKind = 'contract' | 'operation';
+
 export interface WriteApprovalContext {
+  bindingKind: WriteApprovalBindingKind;
   submissionId: string;
   taskInputDigest: string;
   identityDigest: string;
@@ -27,7 +31,35 @@ export interface WriteApprovalTarget {
   targetDigest: string;
 }
 
+export interface OperationWriteTarget { module: string; version: string; packageDigest: string; operation: string }
+
+/**
+ * Binds one human approval to the exact installed module operation and task input.
+ * The framework recomputes the same context from the frozen plan before dispatch.
+ */
+export function operationWriteApprovalContext(submissionId: string, target: OperationWriteTarget, input: Json,
+  identity: ExecutionIdentity | null): WriteApprovalContext & WriteApprovalTarget {
+  const operationRef = target.module + '.' + target.operation;
+  const targetScope = input && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, Json>).target ?? null : null;
+  return {
+    bindingKind: 'operation',
+    submissionId,
+    taskInputDigest: digest(input),
+    identityDigest: identity ? identityKey(identity) : digest({ identity: null }),
+    contractId: 'operation:' + operationRef,
+    contractVersion: target.version,
+    contractDigest: digest({ module: target.module, version: target.version, packageDigest: target.packageDigest, operation: target.operation }),
+    method: 'operation',
+    path: operationRef,
+    canonicalParamsDigest: digest({ identity, input }),
+    targetDigest: digest({ operation: operationRef, target: targetScope }),
+  };
+}
+
 export interface WriteApprovalRef { directory: string; approvalId: string; recordDigest: string }
+
+/** Frozen host approval for one write task. The binding is recomputed by the framework and never trusted from input. */
+export interface HostWriteApprovalPlan { approval: WriteApprovalRef; binding: WriteApprovalContext & WriteApprovalTarget }
 
 /** The trusted host calls this after receiving a human decision. The reference stays in host metadata. */
 export function issueWriteApproval(directory: string, binding: WriteApprovalContext & WriteApprovalTarget, now = Date.now()): WriteApprovalRef {
@@ -57,7 +89,8 @@ export function verifyWriteApproval(ref: WriteApprovalRef, expected: WriteApprov
   const record = readSealed(file);
   const { approvedAt, expiresAt } = record;
   if (digest(record) !== ref.recordDigest || record.schemaVersion !== 1 || record.approvalId !== ref.approvalId ||
-      record.approvedBy !== 'dsh-approval' || typeof approvedAt !== 'number' || typeof expiresAt !== 'number' ||
+      record.approvedBy !== 'dsh-approval' || typeof record.bindingKind !== 'string' || !['contract', 'operation'].includes(record.bindingKind) ||
+      typeof approvedAt !== 'number' || typeof expiresAt !== 'number' ||
       !Number.isSafeInteger(approvedAt) || !Number.isSafeInteger(expiresAt) ||
       expiresAt - approvedAt !== ttlMs || approvedAt > now || expiresAt <= now ||
       typeof record.canonicalParamsDigest !== 'string' || !sha256.test(record.canonicalParamsDigest) ||

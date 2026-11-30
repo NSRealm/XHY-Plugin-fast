@@ -114,6 +114,8 @@ export async function runTask(directory: string, serviceFactory: { create(option
     if (plan.identity) broker = serviceFactory.create({ correlation: boot.correlation, identity: plan.identity, services: boundServices, stateDir: path.join(plan.store, 'state'), workDir: path.join(directory, 'work'),
       invocationSignal: invocationLifetime.signal,
       ...(plan.invoiceWrite ? { invoiceWrite: { ...plan.invoiceWrite, submissionId: plan.submissionId, input: plan.input } } : {}),
+      ...(plan.writeVerification ? { writeVerification: plan.writeVerification } : {}),
+      ...(plan.hostWriteApproval ? { hostWriteApproval: plan.hostWriteApproval } : {}),
       record(type, value) { journal.append(type, value); state.serviceRequests = journal.events.filter(e => e.type === 'service.requested').length;
         state.serviceErrors = journal.events.filter(e => e.type === 'service.responded' && e.payload.status === 'error').length; } });
     coordinator = plan.simulation ? new EffectCoordinator(journal, store, plan.simulation, plan.frameworkDigest, plan.referenceDigest) : null;

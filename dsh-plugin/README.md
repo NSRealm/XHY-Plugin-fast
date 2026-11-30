@@ -77,7 +77,7 @@ Pop-Location
 | `xhy_ops` | ✅ | 第 1 级：按域、读/写、分组或关键词筛选操作摘要 |
 | `xhy_op_schema` | ✅ | 第 2 级：展开单操作的输入/输出 JSON Schema 与限额 |
 | `xhy_sessions` | ✅ | 只读查看本机 DPAPI 会话元数据与超管/SSL 凭据存在性（绝不输出令牌） |
-| `xhy_task_submit` | ❌ | 向框架提交任务。实际写入须显式设置 `submit: true` |
+| `xhy_task_submit` | ❌ | 向框架提交任务。实际写入须显式设置 `submit: true`，并在当前对话取得宿主一次性授权 |
 | `xhy_task_status` | 视动作 | 查询 `status`、协作取消 `cancel`、或只读核验恢复 `reconcile`（绝不重发写入） |
 | `xhy_api_search` | ✅ | 离线搜索 1,897 条前端接口记录，查看证据状态和对应域操作 |
 | `xhy_verified_read` | ✅ | 以普通协会身份执行已纳入试点的精确只读契约 |
@@ -86,7 +86,11 @@ Pop-Location
 
 `xhy_domains.framework.distReady` 表示 CLI 文件可读。`executionReady` 汇总系统 Node、运行依赖、JobHost 和框架文件的核验。缺件和错配见 `issues`。发票标记默认提交只读逐单预检，需要框架就绪和普通协会会话。实际标记同时要求 `submit: true` 和 `input.args.dryRun: false`。含无需开票订单的批次还需用户在当前对话的 Harness 授权卡片核对并选择「允许一次」。详情见 [发票域使用说明](../plugins/invoice/README.md)。
 
-开票授权由宿主保存到插件数据目录，有效期 5 分钟，和原提交、协会身份、已核对的目标及参数绑定。对话与 HTTP 提交都使用同一预检和派发保护。开票任务的写入受理与业务核验各有回执。通过原任务 ID 执行 `reconcile` 时，`invoiceReadback` 展示只读核验结果，`recovery.sentRequests` 记录复核期间的写请求数。
+开票授权由宿主保存到插件数据目录，有效期 5 分钟，和原提交、协会身份、已核对的目标及参数绑定。对话与 HTTP 提交都使用同一预检和派发保护。开票任务的写入受理与业务核验各有回执。通过原任务 ID 执行 `reconcile` 时，`invoiceReadback` 展示只读核验结果，`recovery.sentRequests` 记录复核期间的写请求数。已登记通用回查的操作使用同样的读取方式，结果显示在 `writeReadback`。
+
+所有 `externalWrite` 操作共用同一道宿主授权闸门。工具入口在 `submit: true` 时向当前对话请求一次性授权；授权卡片列出协会/分支/管理员、域与操作、模块版本和输入摘要。宿主随后写入 `dataDir/approvals/` 授权记录，绑定提交 ID、任务输入摘要、身份摘要、模块与操作摘要、规范化参数摘要和目标摘要。框架在 `task prepare` 阶段按冻结的模块包和输入重新计算并核对每个字段，broker 在本任务第一次写入派发前再次核对并一次性消费。拒绝、取消、授权服务不可用或绑定不匹配都不会派发写入。授权不进入模型输出，模型无法自签。HTTP 任务控制台没有人类审批通道，因此真实写入会返回 `XHY_APPROVAL_REQUIRED`；写任务须从对话工具入口提交。
+
+这道闸门不改变框架本地 CLI 的既有运维入口，也不替代各业务 worker 自己的写后回读。宿主可选择把已核验写操作登记到 `contracts/write-bindings.json`：框架在提交时冻结只读回查契约（写与读端点摘要、目标 ID、断言值和分页规则），在首次派发前核对实际写请求，受理后独立回查同一业务行；写入结果未知时任务保持 `needsReview`，`reconcile` 只按冻结契约回读并记录 `writeReadback`，不会猜测业务状态或重发写入。未登记的操作仍只有传输回执，通用只读恢复尚未覆盖。当前登记的单条活动报名备注（`activity@2.0.2`）同时使用宿主账本对报名 ID 加锁；批量备注不在该范围内。准入复核见 [跨机交接](../docs/未收录能力扩展与逃生舱-交接.md#p3-a-准入复核)。
 
 接口搜索支持关键词、路径前缀、服务、编码、路径类型和契约状态筛选，最多每页 50 条。服务、HTTP 方法、编码和路径共同匹配契约。历史在线证据记录决定 `verified-read` 与 `verified-write`，静态发现用 `static-candidate-only` 表示。返回的 `domainOpRefs` 可以直接用于查操作 Schema。
 
@@ -97,6 +101,8 @@ Pop-Location
 通过 `xhy_batch_status` 的 `action: "cancel"` 停止继续派发，并按原任务记录向已受理、受理待核对和运行中的子任务请求取消。遇到受理未确认或控制通道暂时不可用时，调度器继续回查原任务并重试取消，确认终止前显示 `cancelling`。宿主重启后可用原批次 ID 查询已派发任务，尚未派发的任务记为 `interrupted`。关键词查询返回的记录需要结合业务明细核对归属。
 
 离线验收可用 [合成文章输入](../test-fixtures/dsh-article-convert.json) 调 `xhy_task_submit`，设置 `domain=article-convert`、`operation=convert`、`waitMs=0`。用回执的任务 ID 调 `xhy_task_status`，等待 `completed`，按对应回执核对 `articles.json` 与正文 HTML 的 SHA-256。
+
+写授权闸门可用 `node --test tests/dsh-write-approval.test.cjs` 离线验收，覆盖拒绝/取消/不可用不派发、绑定字段、HTTP 入口拒绝和只读任务不受影响。框架侧的绑定核对与一次性消费另由 `framework/tests/production-services.test.mjs` 的同名用例覆盖。
 
 已安装域运行前只核对对应 ID 和精确版本。模块仓库按所选系统解释器区分，升级解释器后新任务会安装到对应仓库。已有任务沿用其原仓库与解释器绑定。任务受理未知或已有写入回执时，用原任务 ID 和运行目录查询或核验。框架也支持 `task submission-status --store <仓库> --submission-id <原键> --run-dir <原目录>`。
 
@@ -137,7 +143,7 @@ Pop-Location
 - `settings.section`（id：`xhy-admin`，导航名：**协会易工作台**）：
   1. **总览与会话**展示框架就绪状态、操作统计及本机会话；
   2. **域与操作浏览器**：按读/写与关键词筛选，查看完整 Schema 并一键生成任务输入模板；
-  3. **提交任务**：内置只读锁（`allowEffects: ["externalRead"]`）与写操作二次勾选确认（`--submit`）；
+  3. **提交任务**：内置只读锁（`allowEffects: ["externalRead"]`）；真实写入须先从对话工具入口取得宿主授权，此控制台会以 `XHY_APPROVAL_REQUIRED` 拒绝未授权的写提交；
   4. **任务监控与回执**：经 SSE（`/api/xhy-admin/events`）实时刷新任务状态、醒目展示 `businessWriteAccepted: true`（写后失败防重发警告）与 `acceptedWrites` 回执，支持一键取消与只读 `reconcile`。
   5. **接口搜索**支持查询接口快照和对应域操作。
   6. **只读批次**按批次 ID 查询进度、分页查看子项或请求取消。

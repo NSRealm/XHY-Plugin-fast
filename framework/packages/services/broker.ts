@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { durableWrite } from '../registry/storage.js';
 import { digest, freezeJson, type Json } from '../protocol/json.js';
 import { FrameworkError, fail, publicError } from '../protocol/errors.js';
 import type { Correlation } from '../protocol/session.js';
@@ -31,7 +32,9 @@ import {
 } from './xhy-admin.js';
 import { checkInvoiceMark, invoiceApprovalContext, invoiceApprovalTarget, invoiceEffectId, invoiceMarkPath, invoiceReadProvider, invoiceScope,
   recordInvoiceVerification, verifyInvoiceTargets, type InvoiceWriteContext, type InvoiceTarget } from './invoice-mark.js';
-import { consumeWriteApproval } from './write-approvals.js';
+import { checkVerificationWriteRequest, recordWriteVerification, verifyWriteTargets, writeVerificationReadProvider,
+  type WriteVerificationPlan, type WriteVerificationResult } from './write-verification.js';
+import { consumeWriteApproval, type HostWriteApprovalPlan } from './write-approvals.js';
 import {
   buildSuperRequest,
   executeSuperRequest,
@@ -56,6 +59,8 @@ export interface BrokerOptions {
   workDir?: string;
   invocationSignal?: AbortSignal;
   invoiceWrite?: InvoiceWriteContext;
+  writeVerification?: WriteVerificationPlan;
+  hostWriteApproval?: HostWriteApprovalPlan;
   record(type: string, value: State): void;
 }
 
@@ -71,12 +76,20 @@ export class ServiceBroker {
   #sessionCache = new Map<string, AssociationSession>();
   #superSessionCache = new Map<string, SuperSession>();
   #ledgerLocks = new Map<string, HeldLedgerLock>();
+  #hostWriteApprovalConsumed = false;
+  #verifiedWriteDispatched = false;
   #active = 0;
   #closed = false;
 
   constructor(private readonly options: BrokerOptions) {
     this.correlation = freezeJson(structuredClone(options.correlation));
     this.identity = checkIdentity(options.identity);
+    if (options.invoiceWrite && options.hostWriteApproval) fail('inputInvalid', '同一任务不能同时绑定两种写入授权');
+    if (options.invoiceWrite && options.writeVerification) fail('inputInvalid', '同一任务不能同时绑定两种业务回查');
+    if (options.writeVerification) {
+      // Fail closed if the frozen plan no longer matches the compiled contract or provider grants.
+      writeVerificationReadProvider(options.writeVerification, options.services);
+    }
     if (options.services.length > 16) fail('resourceExceeded', '每次调用最多授予 16 个服务');
     const seen = new Set<string>();
     for (const input of options.services) {
@@ -88,6 +101,17 @@ export class ServiceBroker {
       this.#grants.set(randomUUID(), { binding, revoked: false, controller: new AbortController() });
     }
     this.options.record('service.bound', { ...this.correlation, identityDigest: identityKey(this.identity), bindings: options.services as unknown as Json });
+  }
+
+  /** Consume the host authorization exactly once, immediately before this task's first write dispatch. */
+  #consumeHostWriteApproval(): string | undefined {
+    const plan = this.options.hostWriteApproval;
+    if (!plan) return undefined;
+    if (!this.#hostWriteApprovalConsumed) {
+      consumeWriteApproval(plan.approval, plan.binding, this.correlation.runId);
+      this.#hostWriteApprovalConsumed = true;
+    }
+    return plan.approval.approvalId;
   }
 
   grants() {
@@ -232,12 +256,14 @@ export class ServiceBroker {
           requestDigest: digest(input),
           identityDigest: identityKey(this.identity),
         };
+        let hostApprovalId: string | undefined;
         try {
           if (isSslDeploy) {
             prevalidateSuperSslDeploy(provider, superIdentity, superWriteInput as SuperSslDeployInput, this.options.workDir);
           } else {
             buildSuperRequest(provider, superSession, superIdentity, superWriteInput as SuperRequestInput, 'write');
           }
+          hostApprovalId = this.#consumeHostWriteApproval();
         } catch (preError) {
           const receiptBody = { effectId: effectId!, effectKey, outcome: 'not_sent' as const, verification: 'not_run' as const };
           const receiptDigest = digest({ intent, ...receiptBody });
@@ -247,7 +273,8 @@ export class ServiceBroker {
         }
 
         this.options.record('effect.prepared', { intent });
-        this.options.record('effect.authorized', { effectKey, attemptId: this.correlation.attemptId, requestDigest: intent.requestDigest! });
+        this.options.record('effect.authorized', { effectKey, attemptId: this.correlation.attemptId, requestDigest: intent.requestDigest!,
+          ...(hostApprovalId ? { hostWriteApproval: 'dsh-chat', approvalId: hostApprovalId } : {}) });
 
         const res = isSslDeploy
           ? await executeSuperSslDeploy(provider, superSession, superIdentity, superWriteInput as SuperSslDeployInput, grant.controller.signal, this.options.workDir)
@@ -301,18 +328,19 @@ export class ServiceBroker {
           const entryHash = digest({ origin: provider.origin, shId: session.shId, branchId: session.branchId, namespace, key });
           const filePath = path.join(ledgerRoot, `${entryHash}.json`);
           const lockPath = path.join(ledgerRoot, `${entryHash}.lock`);
+          const { runId, attemptId } = this.correlation;
+          const staging = lockPath + '.' + attemptId + '.tmp';
+          this.options.record('ledger.acquiring', { attemptId, entryHash });
+          durableWrite(staging, { host: os.hostname(), pid: process.pid, runId, attemptId, at: new Date().toISOString() });
           try {
-            const fd = fs.openSync(lockPath, 'wx', 0o600);
-            try {
-              fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, runId: this.correlation.runId, attemptId: this.correlation.attemptId, at: new Date().toISOString() }) + '\n', 'utf8');
-              fs.fsyncSync(fd);
-            } finally { fs.closeSync(fd); }
+            // Publish the complete owner atomically. A crash cannot leave an anonymous lock.
+            fs.linkSync(staging, lockPath);
           } catch (err) {
             if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') {
               fail('dependencyConflict', `相同来源的宿主持久化账本正被另一任务占用：${namespace}/${key}`, 'service');
             }
             throw err;
-          }
+          } finally { fs.unlinkSync(staging); }
           let existing: Record<string, Json> | null = null;
           if (fs.existsSync(filePath)) {
             try {
@@ -403,12 +431,15 @@ export class ServiceBroker {
         return { effectId: effectId!, outcome: receiptBody.outcome, verification: receiptBody.verification, receiptDigest };
       };
       let invoiceRead: { provider: XhyAdminProvider; targets: InvoiceTarget[]; signal: AbortSignal } | undefined;
+      const verifiedWrite = this.options.writeVerification;
       let approvedByUser = false;
+      let hostApprovalId: string | undefined;
       try {
         const write = this.options.invoiceWrite;
         if (write && (isUpload || reqInput.path !== invoiceMarkPath || effectId !== invoiceEffectId)) {
           fail('identityDenied', '当前开票操作只授权一次精确的开票写入。', 'service');
         }
+        if (verifiedWrite && isUpload) fail('identityDenied', '受核验写操作不接受文件上传服务。', 'service');
         if (isUpload) {
           prevalidateAdminUpload(provider, session, uploadInput!, this.options.workDir);
         } else {
@@ -440,10 +471,18 @@ export class ServiceBroker {
               this.options.record('service.responded', { ...requestMeta, status: 'ok', outputDigest: digest(output), receiptDigest: receipt.receiptDigest });
               return { output, receipt };
             }
+          } else if (verifiedWrite) {
+            if (this.#verifiedWriteDispatched) fail('identityDenied', '受核验写操作每个任务只允许一次写入，未发送第二次请求。', 'service');
+            if (reqInput.invoiceSelection !== undefined) fail('inputInvalid', '受核验写操作不接受开票预检范围', 'service');
+            checkVerificationWriteRequest(verifiedWrite, reqInput, this.identity);
+            writeVerificationReadProvider(verifiedWrite, this.options.services);
+            intent.verificationContractDigest = digest(verifiedWrite.contract);
+            intent.verificationTargets = verifiedWrite.targets.map(target => target.id);
           } else if (reqInput.invoiceSelection !== undefined) {
             fail('inputInvalid', '只有标记已开票接口接受开票预检范围', 'service');
           }
         }
+        hostApprovalId = this.#consumeHostWriteApproval();
       } catch (preError) {
         const receipt = notSentReceipt();
         const err = preError instanceof FrameworkError ? preError : new FrameworkError('inputInvalid', '写请求预检失败，未发送', 'service');
@@ -451,9 +490,11 @@ export class ServiceBroker {
         return { receipt, error: err };
       }
 
+      if (verifiedWrite) this.#verifiedWriteDispatched = true;
       this.options.record('effect.prepared', { intent });
       this.options.record('effect.authorized', { effectKey, attemptId: this.correlation.attemptId, requestDigest: intent.requestDigest!,
         ...(approvedByUser ? { invoiceApproval: 'dsh-chat', approvalId: this.options.invoiceWrite!.approval!.approvalId } : {}),
+        ...(hostApprovalId ? { hostWriteApproval: 'dsh-chat', approvalId: hostApprovalId } : {}),
       });
 
       const res = isUpload
@@ -467,7 +508,7 @@ export class ServiceBroker {
       const wireReceipt: ServiceReceipt = { effectId: effectId!, outcome, verification, receiptDigest };
 
       this.options.record('effect.receipt', { receipt: fullReceipt as unknown as Json });
-      if (outcome === 'rejected' || (outcome === 'accepted' && !invoiceRead)) {
+      if (outcome === 'rejected' || (outcome === 'accepted' && !invoiceRead && !verifiedWrite)) {
         this.options.record('effect.closed', { effectKey, receiptDigest });
       }
 
@@ -478,6 +519,20 @@ export class ServiceBroker {
           wireReceipt.verification = result.verification;
           wireReceipt.receiptDigest = recordInvoiceVerification(this.options.record, fullReceipt, result);
           output = { ...output, invoiceVerification: result.orders };
+        } else if (verifiedWrite) {
+          let result: WriteVerificationResult;
+          try {
+            const signals = [grant.controller.signal, AbortSignal.timeout(180_000)];
+            if (this.options.invocationSignal) signals.push(this.options.invocationSignal);
+            result = await verifyWriteTargets(verifiedWrite, provider, session, AbortSignal.any(signals));
+          } catch {
+            // The write was already accepted. Fail closed: keep the effect open and let recovery re-read.
+            result = { targets: [], verification: 'inconclusive', readRequests: 0 };
+          }
+          wireReceipt.verification = result.verification;
+          wireReceipt.receiptDigest = recordWriteVerification(this.options.record, fullReceipt, result,
+            verifiedWrite.contract.write.contractId);
+          output = { ...output, ...(result.targets.length ? { writeVerification: result.targets as unknown as Json } : {}) };
         }
         validateServiceValue(grant.binding.interface, 'output', output);
         this.options.record('service.responded', { ...requestMeta, status: 'ok', outputDigest: digest(output), receiptDigest: wireReceipt.receiptDigest });

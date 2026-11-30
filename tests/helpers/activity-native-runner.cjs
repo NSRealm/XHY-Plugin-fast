@@ -22,6 +22,7 @@ async function loadFramework() {
     { registerAdminTransport, resetAdminTransport },
     { frameworkDigest },
     { unresolvedEffects },
+    { freezeWriteVerification },
   ] = await Promise.all([
     import(pathToFileURL(path.join(ROOT, 'framework/dist/packages/registry/store.js')).href),
     import(pathToFileURL(path.join(ROOT, 'framework/dist/packages/registry/index.js')).href),
@@ -31,11 +32,12 @@ async function loadFramework() {
     import(pathToFileURL(path.join(ROOT, 'framework/dist/packages/services/xhy-admin.js')).href),
     import(pathToFileURL(path.join(ROOT, 'framework/dist/packages/runtime/framework.js')).href),
     import(pathToFileURL(path.join(ROOT, 'framework/dist/packages/persistence/effects.js')).href),
+    import(pathToFileURL(path.join(ROOT, 'framework/dist/packages/supervisor/tasks.js')).href),
   ]);
   fwCache = {
     ModuleStore, inspect, compileProfile, ServiceBroker,
     executionServices, checkIdentity, checkProvider,
-    registerAdminTransport, resetAdminTransport, frameworkDigest, unresolvedEffects,
+    registerAdminTransport, resetAdminTransport, frameworkDigest, unresolvedEffects, freezeWriteVerification,
   };
   return fwCache;
 }
@@ -51,7 +53,7 @@ async function createInstalledActivityRunner(baseDir) {
   store.initialize();
   const installed = store.install(MODULE_DIR);
   assert.equal(installed.id, 'activity');
-  assert.equal(installed.version, '2.0.1');
+  assert.equal(installed.version, '2.0.2');
 
   const resolved = store.resolve({ id: installed.id, version: installed.version, recordDigest: installed.recordDigest });
   const modDir = path.join(storePath, 'packages', resolved.recordDigest, 'package');
@@ -67,10 +69,10 @@ async function createInstalledActivityRunner(baseDir) {
 
   let seq = 0;
 
-  async function runOperation(operation, input, { loadSession, fetcher }) {
+  async function runOperation(operation, input, { loadSession, fetcher, expectUnresolved = 0 }) {
     seq += 1;
     const op = modInfo.manifest.operations.find(o => o.id === operation);
-    assert.ok(op, 'missing operation in activity@2.0.1: ' + operation);
+    assert.ok(op, 'missing operation in activity@2.0.2: ' + operation);
 
     const validateIn = ajv.compile(JSON.parse(fs.readFileSync(path.join(modDir, op.inputSchema), 'utf8')));
     assert.equal(validateIn(input), true, `${operation} input schema error: ${JSON.stringify(validateIn.errors)}`);
@@ -88,6 +90,8 @@ async function createInstalledActivityRunner(baseDir) {
       correlation,
       identity,
       services,
+      writeVerification: fw.freezeWriteVerification(modInfo.manifest, op, input, services),
+      stateDir: path.join(baseDir, 'broker-state', String(seq)),
       record: (type, payload) => events.push({ type, payload, eventHash: '0'.repeat(64) }),
     });
 
@@ -107,7 +111,11 @@ async function createInstalledActivityRunner(baseDir) {
           const reqId = `req-${seq}-${reqCounter}`;
           if (effectId !== undefined) {
             const reply = await broker.invokeService(correlation, handle, reqId, payload, effectId);
-            if (reply.error) throw reply.error;
+            if (reply.error) {
+              // Mirror the production worker SDK: the durable receipt travels with the error.
+              if (reply.receipt) Object.assign(reply.error, { receipt: reply.receipt });
+              throw reply.error;
+            }
             return reply;
           }
           const out = await broker.invoke(correlation, handle, reqId, payload);
@@ -124,7 +132,8 @@ async function createInstalledActivityRunner(baseDir) {
       const output = await fn(input, { schemaVersion: 1 }, context);
       const validateOut = ajv.compile(JSON.parse(fs.readFileSync(path.join(modDir, op.outputSchema), 'utf8')));
       assert.equal(validateOut(output), true, `${operation} output schema error: ${JSON.stringify(validateOut.errors)}`);
-      assert.equal(fw.unresolvedEffects(events).length, 0, `${operation} left unresolved effects`);
+      const unresolved = fw.unresolvedEffects(events).length;
+      assert.equal(unresolved, expectUnresolved, `${operation} left unexpected unresolved effects`);
       assert.ok(artifacts.length >= 1, `${operation} must commit report artifact`);
       return { status: 'completed', cleanupStatus: 'verified', output, artifacts, events };
     } finally {

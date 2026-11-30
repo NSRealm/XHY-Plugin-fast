@@ -222,7 +222,7 @@ export function createApiHandler({ taskStore, sseHub, repoRoot = REPO_ROOT, batc
     } catch (err) {
       const status = Number.isInteger(err?.status) ? err.status
         : err?.code === 'XHY_UNKNOWN_DOMAIN' || err?.code === 'XHY_UNKNOWN_OPERATION' || err?.code === 'XHY_TASK_NOT_FOUND' ? 404
-          : err?.code === 'XHY_READONLY_BLOCKED' || err?.code === 'XHY_IDENTITY_REQUIRED' ? 400
+          : err?.code === 'XHY_READONLY_BLOCKED' || err?.code === 'XHY_IDENTITY_REQUIRED' || err?.code === 'XHY_APPROVAL_REQUIRED' ? 400
             : 500;
       return sendJson(res, status, {
         ok: false,

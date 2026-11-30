@@ -1,4 +1,4 @@
-// Native isolated domain plugin worker for "activity@2.0.0" (54 operations, zero legacy CLI dependencies).
+// Native isolated domain plugin worker for "activity@2.0.2" (54 operations, zero legacy CLI dependencies).
 import * as hCheckin from './handlers/activity-checkin/worker.mjs';
 import * as hCreate from './handlers/activity-create/worker.mjs';
 import * as hDetail from './handlers/activity-detail/worker.mjs';

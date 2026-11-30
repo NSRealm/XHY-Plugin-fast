@@ -14,7 +14,7 @@ const ZERO = '0'.repeat(64), MAX_BYTES = 64 * 1024 * 1024, MAX_FRAME = 1024 * 10
 const types = new Set(['task.accepted', 'attempt.started', 'state.recorded', 'artifact.committed', 'effect.prepared', 'effect.authorized',
   'effect.receipt', 'effect.verified', 'effect.closed', 'task.reconciled', 'tail.quarantined', 'simulation.paused', 'reference.release.prepared', 'reference.released',
   'workflow.accepted', 'workflow.launch.requested', 'workflow.cancel.requested', 'extension.resolved', 'node.prepared', 'node.accepted', 'node.observed',
-  'service.bound', 'service.requested', 'service.responded', 'service.revoked']);
+  'service.bound', 'service.requested', 'service.responded', 'service.revoked', 'ledger.acquiring']);
 export function readJournal(directory: string, binding: Binding) {
   const file = regularPath(path.join(directory, 'journal/events.jsonl'));
   if (!fs.existsSync(file)) return { events: [] as JournalEvent[], validBytes: 0, tail: Buffer.alloc(0), bytes: 0 };
@@ -115,6 +115,20 @@ export function projectJournal(events: JournalEvent[]) {
     projected.invoiceReadback = { status: businessVerified ? 'verified' : 'needsReview',
       writeAccepted: receipt.outcome === 'accepted' ? true : null, businessVerified,
       orders: orders.map(order => ({ ...order, eligible: true })) };
+  }
+  // Generic list-row read-back for non-invoice writes. The evidence shape distinguishes it from
+  // the invoice and synthetic verifiers, so no contract import is needed here.
+  const generic = events.findLast(event => event.type === 'effect.verified' &&
+    typeof event.payload.contractId === 'string' &&
+    Array.isArray((event.payload.evidence as Record<string, Json> | undefined)?.targets));
+  if (generic) {
+    const receipt = generic.payload.receipt as Record<string, Json>;
+    const evidence = generic.payload.evidence as Record<string, Json>;
+    const businessVerified = receipt.verification === 'passed';
+    projected.writeReadback = { status: businessVerified ? 'verified' : 'needsReview',
+      contractId: generic.payload.contractId as string,
+      writeAccepted: receipt.outcome === 'accepted' ? true : null, businessVerified,
+      targets: evidence.targets as Json };
   }
 
   // Keep accepted effects visible during recovery as well as after a terminal failure.

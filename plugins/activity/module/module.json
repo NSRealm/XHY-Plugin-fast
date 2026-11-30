@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "id": "activity",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "hostApi": "^1.0.0",
   "kind": "business",
   "runtime": {
@@ -296,6 +296,12 @@
     },
     {
       "interface": "xhy.admin.write/v1",
+      "version": "^1.0.0",
+      "scope": "identity",
+      "optional": false
+    },
+    {
+      "interface": "xhy.admin.ledger/v1",
       "version": "^1.0.0",
       "scope": "identity",
       "optional": false
