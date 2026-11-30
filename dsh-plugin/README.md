@@ -8,7 +8,7 @@ DSH 通过 PATH 使用电脑已安装的 Windows x64 Node 24 或更新版本。�
 
 ### 在桌面版按包名或 GitHub 地址安装
 
-打开 **插件 → 添加插件**。对应版本发布后，可填写 npm 包名 `shanghuiyi-admin-tools@0.1.1`，也可填写 GitHub 地址 `https://github.com/remingtonuha54768-web/XHY-plugin-v1.git#dsh-v0.1.1`。安装完成后选择 **立即启用**，再用 `xhy_domains` 核对执行就绪状态。
+打开 **插件 → 添加插件**，填写 GitHub 地址 `https://github.com/remingtonuha54768-web/XHY-plugin-v1.git#dsh-v0.1.1`。该标签指向包含构建产物的完整发行快照。npm 尚未发布此包，因此请使用 GitHub 地址。安装完成后选择 **立即启用**，再用 `xhy_domains` 核对执行就绪状态。
 
 发布包已包含 Windows x64 框架、JobHost 和框架锁定依赖。Harness 安装包所声明的其余 npm 依赖。业务请求沿用电脑本地的协会会话，写操作默认预览。
 
@@ -60,7 +60,7 @@ npm pack --ignore-scripts --pack-destination $output
 Pop-Location
 ```
 
-可加 `--framework-evidence $frameworkEvidence` 使用同一次构建对应的验收产物。打包会收集发布范围内的 Git 跟踪文件和依赖快照已登记的新增文件，并校验新增文件摘要。归档检查涵盖框架、锁文件、JobHost 和依赖。维护者可将生成的 `.tgz` 发布到 npm，或将该目录完整写入 Git 发布快照，并将 `dsh-v0.1.1` 标签指向该快照。标签版本与 npm 版本一致。GitHub 地址需指向包含构建产物的发布标签。
+可加 `--framework-evidence $frameworkEvidence` 使用同一次构建对应的验收产物。打包会收集发布范围内的 Git 跟踪文件和依赖快照已登记的新增文件，并校验新增文件摘要。归档检查涵盖框架、锁文件、JobHost 和依赖。GitHub 安装标签必须指向包含构建产物的完整发行快照；同时可把 `.tgz` 附加到 GitHub Release。npm 发布需另行发布同版本包，当前安装说明不依赖 npm 包。
 
 > 也可以用独立预览服务器在浏览器直接体验同一套任务控制台（仅监听 `127.0.0.1:18910`）：
 > `npm run dsh:ui`
