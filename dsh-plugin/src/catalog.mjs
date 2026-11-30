@@ -137,8 +137,9 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
       }
 
       if (score <= 0) continue;
-      if (e.kind === 'workflow') score *= 1.35;
-      else if (e.verified) score *= 1.18;
+      if (e.kind === 'workflow') score *= 2.2;
+      else if (e.verified) score *= 1.8;
+      else if (e.sig === '(p?: Record<string, any>)') score *= 0.75;
       scored.push({ entry: e, score });
     }
 
@@ -175,7 +176,7 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
       const tag = e.effect === 'read' ? 'read' : e.effect === 'reversible' ? 'reversible(auto+snapshot)' : e.effect === 'irreversible' ? 'irreversible(confirm)' : 'unknown(confirm)';
       const head = e.kind === 'workflow'
         ? `[${i + 1}] ${e.id} | WORKFLOW | ${tag}`
-        : `[${i + 1}] ${e.id} | ${e.service} ${e.method}(${e.encoding}) ${e.path} | ${tag}${e.verified ? '' : ' [frontend]'}`;
+        : `[${i + 1}] ${e.id} | ${e.service} ${e.method}(${e.encoding}) ${e.path || '(dynamic)'} | ${tag}${e.verified ? '' : ' [unverified-frontend]'}`;
       lines.push(head);
       lines.push(`  ${e.summary}`);
       if (e.sig) lines.push(`  sig: ${e.sig}`);
