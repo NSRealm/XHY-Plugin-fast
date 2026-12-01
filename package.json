@@ -4,6 +4,10 @@
   "type": "module",
   "private": true,
   "description": "协会易 DeepSeek Harness 原生插件",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/remingtonuha54768-web/XHY-plugin-v1.git"
+  },
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -15,6 +19,16 @@
     "./client": "./dsh-plugin/client.js",
     "./package.json": "./package.json"
   },
+  "files": [
+    "data/catalog.json",
+    "dsh-plugin",
+    "protect.ps1",
+    "wechat-article/requirements*.txt",
+    "wechat-article/helpers/**/*.py",
+    "wechat-article/helpers/category-content-cos-uploader/scripts/cosConfig.config.example",
+    "wechat-article/scripts/*.py"
+  ],
+  "os": ["win32"],
   "dsh": {
     "bundle": {
       "patch": "./dsh-plugin/cordis.patch.yml"
