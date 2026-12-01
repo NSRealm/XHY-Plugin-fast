@@ -5,11 +5,19 @@ window.__ModuleLoader__.load({
     const module = { exports: {} };
     const exports = module.exports;
     const React = require('react');
-    const { createElement: h, useState, useEffect, useCallback } = React;
+    const { createElement: h, useState, useEffect, useCallback, useRef } = React;
     const API_BASE = '/api/xhy-admin';
     const WORKBENCH_ID = 'xhy-admin';
     const WORKBENCH_TITLE = '协会易工作台';
     const TAB_BODY_SLOT = 'sidebar.right.pane.tab';
+    const VIEWS = [['sessions', '已保存会话'], ['catalog', '接口搜索'], ['snapshots', '改前快照']];
+    const EMPTY_RESULTS = { items: null, pending: false, error: '' };
+    const OPERATION_EFFECTS = {
+      read: ['只读', 'success'],
+      reversible: ['可逆修改', 'accent'],
+      irreversible: ['不可逆操作', 'danger'],
+      unknown: ['影响待确认', 'warning'],
+    };
 
     async function api(route, options) {
       const res = await fetch(API_BASE + route, { credentials: 'same-origin', ...options });
@@ -18,110 +26,458 @@ window.__ModuleLoader__.load({
       return data;
     }
 
+    async function readResults(route, setResult, errorLabel) {
+      setResult(current => ({ ...current, pending: true, error: '' }));
+      try {
+        const result = await api(route);
+        setResult({ items: result.items || [], pending: false, error: '' });
+      } catch (e) {
+        setResult(current => ({ ...current, pending: false, error: `${errorLabel}：${e.message}` }));
+      }
+    }
+
+    function Badge({ tone, children }) {
+      return h('span', { className: 'xhy-workbench-badge', 'data-tone': tone }, children);
+    }
+
+    function Metric({ label, children, action }) {
+      return h('div', { className: `xhy-workbench-metric${action ? ' xhy-workbench-metric-with-action' : ''}` },
+        h('dt', null, label),
+        h('dd', null, children),
+        action && h('dd', { className: 'xhy-workbench-metric-action' }, action),
+      );
+    }
+
+    function Message({ tone, children }) {
+      return h('p', { className: 'xhy-workbench-message', 'data-tone': tone, role: 'status' }, children);
+    }
+
+    function SessionCard({ session, disabled, onRelogin }) {
+      const { chamberName, shId, branchId, adminId, adminName, expired } = session;
+      const name = chamberName || `协会 ${shId}`;
+      const identity = `协会 ${shId} · 分会 ${branchId} · 管理员 ${adminId}`;
+      return h('li', { className: 'xhy-workbench-card xhy-workbench-row xhy-workbench-session' },
+        h('span', { className: 'xhy-workbench-avatar', 'aria-hidden': true }, Array.from(name)[0]),
+        h('h3', null, name),
+        h('p', { className: 'xhy-workbench-muted xhy-workbench-session-details' }, adminName ? `${adminName} · ${identity}` : identity),
+        h('div', { className: 'xhy-workbench-session-actions' },
+          h(Badge, { tone: expired ? 'warning' : 'success' }, expired ? '已过期' : '有效'),
+          h('button', {
+            type: 'button', className: 'xhy-workbench-button', 'data-variant': expired ? 'accent' : undefined,
+            disabled, onClick: () => void onRelogin(session),
+          }, expired ? '重新登录' : '刷新登录'),
+        ),
+      );
+    }
+
+    function CatalogItem({ item }) {
+      const [label, tone] = OPERATION_EFFECTS[item.effect] || OPERATION_EFFECTS.unknown;
+      return h('li', { className: 'xhy-workbench-card xhy-workbench-row' },
+        h('div', { className: 'xhy-workbench-heading' }, h('h3', null, item.id), h(Badge, { tone }, label)),
+        item.summary && h('p', null, item.summary),
+        h('code', null, [item.service, item.method, item.path].filter(Boolean).join(' ')),
+      );
+    }
+
+    function SnapshotItem({ item }) {
+      const date = new Date(item.createdAt);
+      const time = Number.isNaN(date.valueOf()) ? item.createdAt : date.toLocaleString('zh-CN', { hour12: false });
+      return h('li', { className: 'xhy-workbench-card xhy-workbench-row' },
+        h('div', { className: 'xhy-workbench-heading' },
+          h('h3', null, item.chamberName || `协会 ${item.shId}`),
+          h('time', { dateTime: item.createdAt, className: 'xhy-workbench-muted' }, time),
+        ),
+        h('code', null, item.routePath),
+        h('span', { className: 'xhy-workbench-muted' }, item.snapshotId),
+      );
+    }
+
+    function ResultList({ result, itemView, itemKey, pendingText, emptyText }) {
+      if (result.pending) return h(Message, null, pendingText);
+      if (result.error) return h(Message, { tone: 'danger' }, result.error);
+      if (!result.items) return null;
+      if (!result.items.length) return h(Message, null, emptyText);
+      return h('ul', { className: 'xhy-workbench-list' }, result.items.map(item => h(itemView, { key: item[itemKey], item })));
+    }
+
     function XhyWorkbench() {
+      const [view, setView] = useState('sessions');
       const [overview, setOverview] = useState(null);
-      const [status, setStatus] = useState('加载中...');
+      const [refreshing, setRefreshing] = useState(true);
+      const [refreshError, setRefreshError] = useState('');
+      const [sessionQuery, setSessionQuery] = useState('');
+      const [sessionMatches, setSessionMatches] = useState(null);
       const [query, setQuery] = useState('');
-      const [searchItems, setSearchItems] = useState(null);
-      const [snapshots, setSnapshots] = useState(null);
+      const [search, setSearch] = useState(EMPTY_RESULTS);
+      const [snapshots, setSnapshots] = useState(EMPTY_RESULTS);
+      const [authStatus, setAuthStatus] = useState(null);
+      const authInFlight = useRef(false);
 
       const refresh = useCallback(async () => {
+        setRefreshing(true);
+        setRefreshError('');
         try {
-          const data = await api('/overview');
-          setOverview(data);
-          setSearchItems(null);
-          setSnapshots(null);
-          const sp = data.super?.present ? (data.super.expired ? '已过期' : '有效') : '未录入';
-          setStatus(`接口库 v${data.frontendVersion}（${data.catalogTotal} 项） | 超管：${sp} | 协会会话：${data.admin.total} | MMS：${data.mms.total}`);
+          setOverview(await api('/overview'));
         } catch (e) {
-          setStatus('加载失败：' + e.message);
+          setRefreshError(`读取会话失败：${e.message}`);
+        } finally {
+          setRefreshing(false);
         }
       }, []);
 
       useEffect(() => { void refresh(); }, [refresh]);
 
-      async function onSearch() {
-        try {
-          const res = await api('/find?q=' + encodeURIComponent(query.trim()) + '&limit=12');
-          setSnapshots(null);
-          setSearchItems(res.items || []);
-        } catch (e) { setStatus('搜索失败：' + e.message); }
+      const sessionKeyword = sessionQuery.trim();
+      useEffect(() => {
+        if (view !== 'sessions' || !sessionKeyword) return;
+        const controller = new AbortController();
+        const timer = setTimeout(async () => {
+          let result;
+          try {
+            const params = new URLSearchParams({ q: sessionKeyword });
+            result = await api(`/admin-sessions?${params}`, { signal: controller.signal });
+          } catch (e) {
+            result = { error: `搜索会话失败：${e.message}` };
+          }
+          if (!controller.signal.aborted) setSessionMatches({ keyword: sessionKeyword, overview, result });
+        }, 180);
+        return () => {
+          clearTimeout(timer);
+          controller.abort();
+        };
+      }, [view, sessionKeyword, overview]);
+
+      function showView(next) {
+        setView(next);
+        if (next === 'snapshots' && !snapshots.pending) {
+          void readResults('/snapshots', setSnapshots, '加载快照失败');
+        }
       }
 
-      async function onPromptSuper() {
-        setStatus('已弹出超管授权凭证输入窗口...');
+      function onSearch(event) {
+        event.preventDefault();
+        if (search.pending) return;
+        const params = new URLSearchParams({ q: query.trim(), limit: '12' });
+        void readResults(`/find?${params}`, setSearch, '搜索失败');
+      }
+
+      async function runAuth(route, options, { pending, success, failure }) {
+        if (authInFlight.current) return;
+        authInFlight.current = true;
+        setAuthStatus({ pending: true, tone: 'accent', text: pending });
         try {
-          await api('/auth/prompt-super', { method: 'POST' });
+          await api(route, { method: 'POST', ...options });
           await refresh();
-        } catch (e) { setStatus('超管更新未完成：' + e.message); }
+          setAuthStatus({ tone: 'success', text: success });
+        } catch (e) {
+          setAuthStatus({ tone: 'danger', text: `${failure}：${e.message}` });
+        } finally {
+          authInFlight.current = false;
+        }
       }
 
-      async function onShowSnapshots() {
-        try {
-          const res = await api('/snapshots');
-          setSearchItems(null);
-          setSnapshots(res.items || []);
-        } catch (e) { setStatus('加载快照失败：' + e.message); }
+      function onPromptSuper() {
+        return runAuth('/auth/prompt-super', undefined, {
+          pending: '请在系统弹窗中输入超管授权凭证。',
+          success: '超管凭证已更新。',
+          failure: '超管更新未完成',
+        });
       }
 
-      async function onRelogin(s) {
-        setStatus(`正在打开「${s.chamberName || s.shId}」可见登录页，请在弹窗手动完成滑块验证...`);
-        try {
-          await api('/auth/login-admin', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ chamber: s.chamberName, shId: s.shId }),
-          });
-          await refresh();
-        } catch (e) { setStatus('重登失败：' + e.message); }
+      function onRelogin({ chamberName, shId, branchId, adminId }) {
+        return runAuth('/auth/login-admin', {
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chamber: chamberName, shId, branchId, adminId }),
+        }, {
+          pending: `正在打开「${chamberName || shId}」登录页，请在可见页面手动完成滑块验证。`,
+          success: '协会会话已更新。',
+          failure: '重新登录失败',
+        });
       }
 
-      const rowStyle = { padding: '6px 8px', borderBottom: '1px solid rgba(128,128,128,0.2)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' };
-      const rowTextStyle = { flex: '1 1 10rem', minWidth: 0 };
-      const btnStyle = { padding: '5px 10px', cursor: 'pointer', flexShrink: 0, whiteSpace: 'nowrap' };
+      const matchesCurrentQuery = sessionMatches?.keyword === sessionKeyword && sessionMatches.overview === overview;
+      const savedSessions = sessionKeyword ? (matchesCurrentQuery ? sessionMatches.result : null) : overview?.admin;
+      const sessions = savedSessions?.items?.slice(0, 30) || [];
+      const sessionTotal = overview?.admin?.total;
+      const superStatus = overview?.super;
+      const superLabel = superStatus?.present ? (superStatus.expired ? '已过期' : '有效') : '未录入';
+      const superTone = superStatus?.present ? (superStatus.expired ? 'warning' : 'success') : undefined;
+      const authenticating = Boolean(authStatus?.pending);
 
-      return h('div', { style: { height: '100%', boxSizing: 'border-box', overflow: 'auto', overflowWrap: 'anywhere', padding: '12px' } },
-        h('div', { role: 'status', style: { marginBottom: '10px', fontSize: '13px', opacity: 0.85 } }, status),
-        h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' } },
-          h('button', { style: btnStyle, onClick: refresh }, '刷新会话'),
-          h('button', { style: btnStyle, onClick: onPromptSuper }, '更新超管凭证'),
-          h('button', { style: btnStyle, onClick: onShowSnapshots }, '改前快照'),
+      return h('div', { className: 'xhy-workbench' }, h('div', { className: 'xhy-workbench-content' },
+        h('section', { className: 'xhy-workbench-card xhy-workbench-overview', 'aria-label': '会话概览' },
+          h('dl', { className: 'xhy-workbench-metrics' },
+            h(Metric, {
+              label: '协会会话',
+              action: h('button', {
+                type: 'button', className: 'xhy-workbench-button', disabled: refreshing, onClick: refresh,
+              }, refreshing ? '刷新中…' : '刷新会话'),
+            }, h('strong', null, sessionTotal ?? '—')),
+            h(Metric, { label: 'MMS 会话' }, h('strong', null, overview?.mms?.total ?? '—')),
+            h(Metric, {
+              label: '超管凭证',
+              action: h('button', {
+                type: 'button', className: 'xhy-workbench-button', 'data-variant': 'accent',
+                disabled: authenticating, onClick: onPromptSuper,
+              }, '更新超管凭证'),
+            }, overview ? h(Badge, { tone: superTone }, superLabel) : '—'),
+          ),
         ),
-        h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' } },
-          h('input', {
-            type: 'search',
-            'aria-label': '搜索协会易接口',
-            value: query,
-            onChange: e => setQuery(e.target.value),
-            onKeyDown: e => { if (e.key === 'Enter') void onSearch(); },
-            placeholder: '如：高级会员、开票',
-            style: { flex: '1 1 9rem', minWidth: 0, padding: '6px 8px' },
-          }),
-          h('button', { style: btnStyle, onClick: onSearch }, '搜索接口'),
+        refreshError && h(Message, { tone: 'danger' }, refreshError),
+        authStatus && h(Message, { tone: authStatus.tone }, authStatus.text),
+        h('div', { className: 'xhy-workbench-card xhy-workbench-views', role: 'group', 'aria-label': '工作台视图' },
+          VIEWS.map(([id, label]) => h('button', {
+            key: id, type: 'button', 'aria-pressed': id === view, onClick: () => showView(id),
+          }, label)),
         ),
-        searchItems && h('div', null, searchItems.map(item =>
-          h('div', { key: item.id, style: { padding: '6px 8px', borderBottom: '1px solid rgba(128,128,128,0.2)' } },
-            h('div', { style: { fontWeight: 600 } }, `${item.id} [${item.service} ${item.method} ${item.path || ''}] (${item.effect})`),
-            h('div', { style: { fontSize: '12px', opacity: 0.85 } }, item.summary || ''),
-          )
-        )),
-        snapshots && h('div', null, snapshots.length ? snapshots.map(s =>
-          h('div', { key: s.snapshotId, style: rowStyle },
-            h('span', { style: rowTextStyle }, `${s.snapshotId} | ${s.chamberName || s.shId} | ${s.routePath} | ${s.createdAt}`)
-          )
-        ) : h('div', { style: { opacity: 0.7 } }, '暂无改前快照记录。')),
-        !searchItems && !snapshots && overview && h('div', null, (overview.admin?.items || []).slice(0, 30).map(s =>
-          h('div', { key: `${s.shId}_${s.branchId}_${s.adminId}`, style: rowStyle },
-            h('span', { style: rowTextStyle }, `${s.chamberName || s.shId} (shId=${s.shId}, branch=${s.branchId}, ${s.adminName}) ${s.expired ? '[已过期]' : '[有效]'}`),
-            h('button', { style: btnStyle, onClick: () => void onRelogin(s) }, s.expired ? '重新登录' : '刷新登录'),
-          )
-        ))
-      );
+        view === 'sessions' && h('section', { 'aria-label': '已保存会话', className: 'xhy-workbench-view' },
+          h('div', { className: 'xhy-workbench-search', role: 'search', 'aria-label': '搜索已保存会话' },
+            h('input', {
+              type: 'search', 'aria-label': '按协会名称搜索', placeholder: '搜索协会名称',
+              value: sessionQuery, onChange: e => setSessionQuery(e.target.value),
+            }),
+          ),
+          !savedSessions && (sessionKeyword || refreshing) && h(Message, null, sessionKeyword ? '正在搜索会话…' : '正在读取会话…'),
+          savedSessions?.error && h(Message, { tone: 'danger' }, savedSessions.error),
+          savedSessions && !savedSessions.error && !sessions.length && h(Message, null,
+            sessionKeyword ? '未找到匹配的协会会话。' : '暂无已保存的协会会话。',
+          ),
+          sessions.length > 0 && h('ul', { className: 'xhy-workbench-list' }, sessions.map(session =>
+            h(SessionCard, { key: `${session.shId}_${session.branchId}_${session.adminId}`, session, disabled: authenticating, onRelogin }),
+          )),
+          savedSessions?.total > sessions.length && h('p', { className: 'xhy-workbench-muted' }, `显示 ${sessions.length} 条，共 ${savedSessions.total} 条`),
+        ),
+        view === 'catalog' && h('section', { 'aria-label': '接口搜索', className: 'xhy-workbench-view' },
+          h('form', { className: 'xhy-workbench-card xhy-workbench-overview', role: 'search', onSubmit: onSearch },
+            overview && h('span', { className: 'xhy-workbench-muted' }, `接口库 v${overview.frontendVersion} · ${overview.catalogTotal} 项`),
+            h('div', { className: 'xhy-workbench-search' },
+              h('input', {
+                type: 'search', 'aria-label': '搜索协会易接口', placeholder: '如：高级会员、开票',
+                value: query, onChange: e => setQuery(e.target.value),
+              }),
+              h('button', {
+                type: 'submit', className: 'xhy-workbench-button', 'data-variant': 'primary', disabled: search.pending,
+              }, '搜索接口'),
+            ),
+          ),
+          h(ResultList, { result: search, itemView: CatalogItem, itemKey: 'id', pendingText: '正在搜索接口…', emptyText: '未找到匹配的接口。' }),
+        ),
+        view === 'snapshots' && h('section', { 'aria-label': '改前快照', className: 'xhy-workbench-view' },
+          h(ResultList, { result: snapshots, itemView: SnapshotItem, itemKey: 'snapshotId', pendingText: '正在读取快照…', emptyText: '暂无改前快照记录。' }),
+        ),
+      ));
     }
+
+    const WORKBENCH_CSS = `
+      .xhy-workbench {
+        --xhy-canvas: #f3f5f9;
+        --xhy-card: #ffffff;
+        --xhy-field: #f6f8fc;
+        --xhy-line: #e0e6ef;
+        --xhy-ink: #152138;
+        --xhy-muted: #526179;
+        --xhy-accent: #2157c4;
+        --xhy-accent-bg: #eaf1ff;
+        --xhy-success: #087258;
+        --xhy-success-bg: #e6f7ee;
+        --xhy-warning: #885008;
+        --xhy-warning-bg: #fff3dc;
+        --xhy-danger: #a42432;
+        --xhy-danger-bg: #ffeced;
+        height: 100%;
+        box-sizing: border-box;
+        overflow: auto;
+        overflow-wrap: anywhere;
+        padding: 14px;
+        background: var(--xhy-canvas);
+        color: var(--xhy-ink);
+        font: 13px/1.5 "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+        color-scheme: light;
+      }
+      body[data-ds-dark-theme] .xhy-workbench {
+        --xhy-canvas: #0b1220;
+        --xhy-card: #111c2e;
+        --xhy-field: #0d1728;
+        --xhy-line: #29384f;
+        --xhy-ink: #e9eff9;
+        --xhy-muted: #a7b6ce;
+        --xhy-accent: #a2c7ff;
+        --xhy-accent-bg: #192c4d;
+        --xhy-success: #75dfad;
+        --xhy-success-bg: #153429;
+        --xhy-warning: #facc7c;
+        --xhy-warning-bg: #392d1b;
+        --xhy-danger: #ffadb5;
+        --xhy-danger-bg: #421e28;
+        color-scheme: dark;
+      }
+      .xhy-workbench :where(h3, p, dl, dd) { margin: 0; }
+      .xhy-workbench h3 { font-size: 13px; font-weight: 650; }
+      .xhy-workbench-content { max-width: 680px; margin-inline: auto; }
+      .xhy-workbench-content, .xhy-workbench-view { display: grid; gap: 10px; min-width: 0; }
+      .xhy-workbench-card {
+        min-width: 0;
+        border: 1px solid var(--xhy-line);
+        border-radius: 12px;
+        background: var(--xhy-card);
+        box-shadow: 0 1px 2px rgb(15 23 42 / 5%);
+      }
+      .xhy-workbench-overview { display: grid; gap: 10px; padding: 12px; container-type: inline-size; }
+      .xhy-workbench-heading {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px 10px;
+      }
+      .xhy-workbench-metrics {
+        display: grid;
+        grid-template-columns: minmax(136px, 1fr) minmax(0, 1fr) minmax(184px, 1fr);
+        gap: 6px;
+      }
+      .xhy-workbench-metric {
+        display: grid;
+        align-content: start;
+        gap: 4px;
+        min-width: 0;
+        padding: 8px;
+        border-radius: 8px;
+        background: var(--xhy-field);
+      }
+      .xhy-workbench-metric dt, .xhy-workbench-muted { color: var(--xhy-muted); font-size: 11px; }
+      .xhy-workbench-metric dd { display: flex; min-height: 24px; align-items: center; }
+      .xhy-workbench-metric-with-action { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
+      .xhy-workbench-metric-action { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+      @container (max-width: 400px) {
+        .xhy-workbench-metrics { grid-template-columns: minmax(136px, 1fr) minmax(0, 1fr); }
+        .xhy-workbench-metrics > :last-child { grid-column: 1 / -1; }
+      }
+      .xhy-workbench-metric strong { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.2; }
+      .xhy-workbench [data-tone="accent"] { --xhy-tone: var(--xhy-accent); --xhy-tone-bg: var(--xhy-accent-bg); }
+      .xhy-workbench [data-tone="success"] { --xhy-tone: var(--xhy-success); --xhy-tone-bg: var(--xhy-success-bg); }
+      .xhy-workbench [data-tone="warning"] { --xhy-tone: var(--xhy-warning); --xhy-tone-bg: var(--xhy-warning-bg); }
+      .xhy-workbench [data-tone="danger"] { --xhy-tone: var(--xhy-danger); --xhy-tone-bg: var(--xhy-danger-bg); }
+      .xhy-workbench-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 7px;
+        border-radius: 20px;
+        corner-shape: round;
+        background: var(--xhy-tone-bg, var(--xhy-field));
+        color: var(--xhy-tone, var(--xhy-muted));
+        font-size: 11px;
+        font-weight: 650;
+        line-height: 1.25;
+        white-space: nowrap;
+      }
+      .xhy-workbench-badge::before {
+        content: '';
+        width: 5px;
+        height: 5px;
+        flex: none;
+        border-radius: 50%;
+        corner-shape: round;
+        background: currentColor;
+      }
+      .xhy-workbench-button, .xhy-workbench-views > button {
+        box-sizing: border-box;
+        min-height: 32px;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .xhy-workbench-button {
+        flex: none;
+        padding: 5px 9px;
+        border: 1px solid var(--xhy-line);
+        border-radius: 7px;
+        background: var(--xhy-card);
+        color: var(--xhy-ink);
+      }
+      .xhy-workbench-button:not(:disabled):hover { background: var(--xhy-field); border-color: var(--xhy-accent); }
+      .xhy-workbench-button[data-variant="accent"] { background: var(--xhy-accent-bg); border-color: transparent; color: var(--xhy-accent); }
+      .xhy-workbench-button[data-variant="primary"] {
+        border-color: transparent;
+        background: linear-gradient(115deg, #205bd7, #4644c7);
+        color: white;
+      }
+      .xhy-workbench-button[data-variant="primary"]:not(:disabled):hover { background: linear-gradient(115deg, #164bbd, #3834af); }
+      .xhy-workbench-button:disabled { cursor: default; opacity: .55; }
+      .xhy-workbench :where(button, input):focus-visible { outline: 2px solid var(--xhy-accent); outline-offset: 2px; }
+      .xhy-workbench-views { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 3px; }
+      .xhy-workbench-views > button {
+        min-width: 0;
+        padding: 6px 4px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--xhy-muted);
+      }
+      .xhy-workbench-views > button:hover { background: var(--xhy-field); color: var(--xhy-ink); }
+      .xhy-workbench-views > button[aria-pressed="true"] {
+        background: var(--xhy-accent-bg);
+        color: var(--xhy-accent);
+        box-shadow: inset 0 -2px var(--xhy-accent);
+      }
+      .xhy-workbench-list { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+      .xhy-workbench-row { display: grid; gap: 8px; padding: 10px 12px; }
+      .xhy-workbench-session {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-areas: "avatar name actions" "avatar details details";
+        align-items: center;
+        gap: 2px 8px;
+      }
+      .xhy-workbench-session h3 { grid-area: name; }
+      .xhy-workbench-session-details { grid-area: details; }
+      .xhy-workbench-session-actions { grid-area: actions; display: flex; align-items: center; gap: 6px; }
+      .xhy-workbench-avatar {
+        grid-area: avatar;
+        align-self: start;
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        border-radius: 8px;
+        background: var(--xhy-accent-bg);
+        color: var(--xhy-accent);
+        font-weight: 650;
+      }
+      .xhy-workbench-row code { color: var(--xhy-muted); font: 11px/1.5 Consolas, monospace; }
+      .xhy-workbench-search { display: flex; flex-wrap: wrap; gap: 8px; }
+      .xhy-workbench-search input {
+        min-width: 0;
+        min-height: 34px;
+        flex: 1 1 115px;
+        padding: 6px 9px;
+        border: 1px solid var(--xhy-line);
+        border-radius: 7px;
+        background: var(--xhy-field);
+        color: var(--xhy-ink);
+        font: inherit;
+      }
+      .xhy-workbench-search input::placeholder { color: var(--xhy-muted); opacity: 1; }
+      .xhy-workbench-message {
+        border: 1px solid var(--xhy-line);
+        border-radius: 9px;
+        padding: 9px 11px;
+        background: var(--xhy-tone-bg, var(--xhy-card));
+        color: var(--xhy-tone, var(--xhy-muted));
+        font-size: 12px;
+      }
+    `;
 
     exports.name = WORKBENCH_ID;
     exports.inject = ['slots', 'sidebarRightTabs'];
     exports.apply = function apply(ctx) {
+      ctx.effect(() => {
+        const style = document.createElement('style');
+        style.textContent = WORKBENCH_CSS;
+        document.head.appendChild(style);
+        return () => style.remove();
+      }, 'xhy-admin: workbench styles');
+
       ctx.effect(() => ctx.slots.inject(TAB_BODY_SLOT, () =>
         ctx.slots.register({
           name: TAB_BODY_SLOT,

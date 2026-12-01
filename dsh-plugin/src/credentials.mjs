@@ -145,12 +145,19 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     return [...dedup.values()].sort((a, b) => a.file.localeCompare(b.file));
   }
 
-  function listAdmin({ query = '', shId = '', includeExpired = false, limit = 10 } = {}) {
+  function listAdmin({ query = '', chamberQuery = '', shId = '', includeExpired = false, limit = 10 } = {}) {
     let rows = listAdminRaw().map(r => r.session);
     if (shId) rows = rows.filter(s => s.shId === String(shId));
     if (query) {
       const q = String(query).trim().toLowerCase();
       rows = rows.filter(s => s.shId === q || (s.chamberName || '').toLowerCase().includes(q) || (s.adminName || '').toLowerCase().includes(q));
+    }
+    const keywords = String(chamberQuery).normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
+    if (keywords.length) {
+      rows = rows.filter(session => {
+        const name = String(session.chamberName || '').normalize('NFKC').toLowerCase();
+        return keywords.every(keyword => name.includes(keyword));
+      });
     }
     if (!includeExpired) rows = rows.filter(s => !s.expired);
     rows.sort((a, b) => (a.expired === b.expired ? (b.savedAt || '').localeCompare(a.savedAt || '') : a.expired ? 1 : -1));

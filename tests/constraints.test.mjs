@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { apply, createRuntime, createXhyTools } from '../dsh-plugin/index.mjs';
+import { apply, createApiHandler, createRuntime, createXhyTools } from '../dsh-plugin/index.mjs';
 import { redact } from '../dsh-plugin/src/dpapi.mjs';
 import { createWriteLedger } from '../dsh-plugin/src/ledger.mjs';
 import { signParams } from '../dsh-plugin/src/sign.mjs';
@@ -159,6 +159,11 @@ test('C1: self-contained catalog, lossless tool contracts, multipart upload, sin
 
   let loadedClient = null;
   globalThis.window = { __ModuleLoader__: { load(def) { loadedClient = def; } } };
+  const mountedStyles = new Set();
+  globalThis.document = {
+    createElement: tag => ({ tag, remove() { mountedStyles.delete(this); } }),
+    head: { appendChild: style => mountedStyles.add(style) },
+  };
   try {
     const src = fs.readFileSync(path.join(ROOT, 'dsh-plugin/client.js'), 'utf8');
     new Function(src)();
@@ -167,9 +172,13 @@ test('C1: self-contained catalog, lossless tool contracts, multipart upload, sin
     const client = loadedClient.factory(() => ({}));
     const types = [];
     const bodies = [];
+    const cleanups = [];
     assert.deepEqual(client.inject, ['slots', 'sidebarRightTabs']);
     client.apply({
-      effect: register => register(),
+      effect(register) {
+        const dispose = register();
+        if (typeof dispose === 'function') cleanups.push(dispose);
+      },
       sidebarRightTabs: { register: type => types.push(type) },
       slots: {
         inject(name, register) {
@@ -185,8 +194,14 @@ test('C1: self-contained catalog, lossless tool contracts, multipart upload, sin
     assert.equal(bodies.length, 1);
     assert.deepEqual(bodies[0].slot, { name: 'sidebar.right.pane.tab', key: types[0].id });
     assert.equal(typeof bodies[0].Body, 'function');
+    const [style] = mountedStyles;
+    assert.equal(style?.tag, 'style');
+    assert.match(style.textContent, /\.xhy-workbench/);
+    for (const dispose of cleanups) dispose();
+    assert.equal(mountedStyles.size, 0);
   } finally {
     delete globalThis.window;
+    delete globalThis.document;
   }
 });
 
@@ -231,6 +246,44 @@ test('C3: repository contains zero slider CAPTCHA solving or bypass code', () =>
   assert.ok(!/attemptSlider|captcha-slider|autoSlider|dragAndDrop/i.test(authCode));
 });
 
+test('C2, C4, C6: saved-session search finds legacy and expired identities by association name before limiting results', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect });
+  const chamberDir = path.join(credRoot, 'chamber-sessions');
+  fs.mkdirSync(chamberDir);
+  const legacy = {
+    shId: '900', branchId: '0', adminId: '1001', chamberName: '海州 ＡＢＣ 数字产业协会',
+    adminName: '值班管理员', savedAt: '2026-01-01T00:00:00Z', expired: true,
+    token: 'search-fixture-token', zToken: 'search-fixture-ztoken', loginMobile: '19900000000',
+  };
+  const saveFixture = (filename, session) => {
+    fs.writeFileSync(path.join(chamberDir, filename), fakeProtect('protect', Buffer.from(JSON.stringify(session)).toString('base64')));
+  };
+  saveFixture('session.dpapi', legacy);
+  saveFixture('900_55_1002.dpapi', { ...legacy, branchId: '55', adminId: '1002' });
+  for (let index = 0; index < 51; index++) {
+    const shId = String(1000 + index);
+    saveFixture(`${shId}_0_1001.dpapi`, {
+      ...legacy, shId, chamberName: `示例协会 ${index}`, adminName: '海州 ABC 联络员', expired: false,
+    });
+  }
+  assert.equal(runtime.credStore.listAdmin({ includeExpired: true, limit: 50 }).items.some(session => session.shId === '900'), false);
+
+  const handler = createApiHandler(runtime);
+  const res = { setHeader() {}, end(body) { this.body = body; } };
+  const query = new URLSearchParams({ q: '  abc 海州  ' });
+  await handler({ method: 'GET', url: `/api/xhy-admin/admin-sessions?${query}` }, res);
+  assert.equal(res.statusCode, 200);
+  assert.doesNotMatch(res.body, /search-fixture-(?:token|ztoken)|19900000000/);
+  const { total, items } = JSON.parse(res.body);
+  assert.equal(total, 2);
+  const identities = items.map(({ shId, branchId, adminId, expired }) => [shId, branchId, adminId, expired]);
+  assert.deepEqual(identities.sort((a, b) => a[1].localeCompare(b[1])), [
+    ['900', '0', '1001', true],
+    ['900', '55', '1002', true],
+  ]);
+});
+
 test('C4: blocks wrong association, super-admin shId mismatch (0 approvals / 0 network), and ambiguous multi-identity', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   let approvals = 0;
@@ -257,6 +310,22 @@ test('C4: blocks wrong association, super-admin shId mismatch (0 approvals / 0 n
   }), /不一致/);
   assert.equal(approvals, 0);
   assert.equal(network, 0);
+
+  const selected = { chamber: '山东省卒中学会', shId: '806', branchId: '5054', adminId: '1002' };
+  let loginTarget;
+  const handler = createApiHandler({ authService: {
+    async loginAdmin(target) {
+      loginTarget = target;
+      return { status: 'logged_in' };
+    },
+  } });
+  const res = { setHeader() {}, end() {} };
+  await handler({
+    method: 'POST', url: '/api/xhy-admin/auth/login-admin',
+    async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(selected)); },
+  }, res);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(loginTarget, { ...selected, mobile: undefined });
 });
 
 test('C5: write ledger blocks duplicates and retains pending, unknown, and explicit idempotency keys past 500 entries across restart', async () => {

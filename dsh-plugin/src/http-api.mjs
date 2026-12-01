@@ -28,6 +28,10 @@ export function createApiHandler({ catalog, credStore, authService, ledger }) {
           mms: credStore.listMms({ includeExpired: true, limit: 50 }),
         });
       }
+      if (req.method === 'GET' && p === '/admin-sessions') {
+        const chamberQuery = url.searchParams.get('q') || '';
+        return sendJson(res, 200, credStore.listAdmin({ chamberQuery, includeExpired: true, limit: 30 }));
+      }
       if (req.method === 'GET' && p === '/find') {
         const query = url.searchParams.get('q') || '';
         const domain = url.searchParams.get('domain') || '';
@@ -46,8 +50,8 @@ export function createApiHandler({ catalog, credStore, authService, ledger }) {
         return sendJson(res, 200, { ok: true, ...saved });
       }
       if (req.method === 'POST' && p === '/auth/login-admin') {
-        const body = await readBody(req);
-        const result = await authService.loginAdmin({ chamber: body.chamber, shId: body.shId, mobile: body.mobile });
+        const { chamber, shId, branchId, adminId, mobile } = await readBody(req);
+        const result = await authService.loginAdmin({ chamber, shId, branchId, adminId, mobile });
         return sendJson(res, 200, result);
       }
       return sendJson(res, 404, { error: 'Not Found' });
