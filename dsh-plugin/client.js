@@ -142,7 +142,7 @@ window.__ModuleLoader__.load({
     function ConversationAssociation({ sessionId }) {
       const [result, setResult] = useState(null);
       useEffect(() => {
-        if (!sessionId?.startsWith('session-xhy-')) return;
+        if (!sessionId) return;
         const controller = new AbortController();
         const query = new URLSearchParams({ sessionId });
         api(`${WORKBENCH_SESSION_ROUTE}?${query}`, { signal: controller.signal }).then(({ association }) => {

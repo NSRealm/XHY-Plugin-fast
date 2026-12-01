@@ -78,8 +78,12 @@ export function apply(ctx, config = {}) {
   if (typeof ctx.inject === 'function') {
     ctx.inject(['sessions', 'sessionController', 'workspaceRegistry'], scoped => {
       scoped.effect(() => {
+        const restoreSessionCreation = runtime.workbenchSessions.protectOrdinaryDrafts(scoped);
         openWorkbenchSession = request => runtime.workbenchSessions.open(request, scoped);
-        return () => { openWorkbenchSession = undefined; };
+        return () => {
+          openWorkbenchSession = undefined;
+          restoreSessionCreation();
+        };
       }, 'xhy-admin: start association session');
     });
 

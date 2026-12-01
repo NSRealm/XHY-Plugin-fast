@@ -262,14 +262,25 @@ test('C1, C4, C6: an effective card starts an isolated session in its workspace 
 
   const cwd = path.join(dir, '当前工作目录');
   const sourceSessionId = 'session-source';
+  const sessionIdFromHarness = 'session-445ff7c8-8899-4199-9840-ae9284b6efc2';
+  const legacySessionId = 'session-xhy-97f7eb77-c232-457c-a655-1f87615cad08';
+  const ordinaryDraftId = 'session-a70f15ee-1a9a-4ac3-8236-d86928407ef5';
   const created = [];
+  const listed = [];
+  const workspace = { id: 'ws-current', path: cwd, sessionIds: [sourceSessionId] };
   const harness = {
     sessions: new Map([[sourceSessionId, { header: { cwd } }]]),
     workspaceRegistry: { list: () => [
-      { id: 'ws-current', path: cwd, sessionIds: [sourceSessionId] },
+      workspace,
       { id: 'ws-other', path: path.join(dir, '另一个目录'), sessionIds: [] },
-    ] },
-    sessionController: { async create(request) { created.push(request); } },
+    ], get: id => id === workspace.id ? workspace : undefined, archivedSessionIds: [] },
+    sessionController: {
+      async create(request) {
+        created.push(request);
+        return { sessionId: request.sessionId || sessionIdFromHarness };
+      },
+      async list() { return { items: listed }; },
+    },
   };
   const route = '/workbench-session';
   const handler = createApiHandler({ ...runtime, openWorkbenchSession: request => runtime.workbenchSessions.open(request, harness) });
@@ -281,8 +292,8 @@ test('C1, C4, C6: an effective card starts an isolated session in its workspace 
   const opened = await workbenchRequest(handler, route, card);
   assert.equal(opened.status, 200);
   const { sessionId } = opened.data;
-  assert.notEqual(sessionId, sourceSessionId);
-  assert.deepEqual(created, [{ sessionId, workspaceId: 'ws-current' }]);
+  assert.equal(sessionId, sessionIdFromHarness);
+  assert.deepEqual(created, [{ workspaceId: 'ws-current' }]);
   assert.equal(calls.length, 0);
 
   const reopened = createRuntime(config);
@@ -290,6 +301,28 @@ test('C1, C4, C6: an effective card starts an isolated session in its workspace 
     association: { shId, chamberName: '测试甲协会' },
   });
   assert.deepEqual((await workbenchRequest(createApiHandler(reopened), `${route}?sessionId=${sourceSessionId}`)).data, { association: null });
+
+  const bindings = path.join(stateDir, 'workbench-sessions');
+  fs.copyFileSync(path.join(bindings, `${sessionId}.json`), path.join(bindings, `${legacySessionId}.json`));
+  workspace.sessionIds.push(sessionId, legacySessionId, ordinaryDraftId);
+  listed.push(...[sessionId, legacySessionId, ordinaryDraftId].map(id => ({ sessionId: id, blank: true })));
+  const nativeCreate = harness.sessionController.create;
+  const restore = reopened.workbenchSessions.protectOrdinaryDrafts(harness);
+  const fromWorkspacePlus = id => harness.sessionController.create({ workspaceId: workspace.id, sessionId: id });
+  try {
+    assert.equal((await fromWorkspacePlus(sessionId)).sessionId, ordinaryDraftId);
+    assert.equal((await fromWorkspacePlus(legacySessionId)).sessionId, ordinaryDraftId);
+    assert.equal((await fromWorkspacePlus(ordinaryDraftId)).sessionId, ordinaryDraftId);
+    harness.workspaceRegistry.archivedSessionIds.push(ordinaryDraftId);
+    await fromWorkspacePlus(legacySessionId);
+    assert.deepEqual(created.at(-1), { workspaceId: workspace.id });
+    assert.equal(reopened.workbenchSessions.get(sessionId).shId, shId);
+    assert.equal(reopened.workbenchSessions.get(legacySessionId).shId, shId);
+    assert.equal(reopened.workbenchSessions.get(ordinaryDraftId), undefined);
+  } finally {
+    restore();
+  }
+  assert.equal(harness.sessionController.create, nativeCreate);
 
   let confirmations = 0;
   let approvalCalls = 0;
