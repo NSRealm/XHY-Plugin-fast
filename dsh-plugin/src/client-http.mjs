@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isHostApproved } from './approval.mjs';
 import { parseLosslessJson, redact } from './dpapi.mjs';
-import { buildSignedRequest } from './sign.mjs';
+import { buildSignedRequest, scopeAdminParams } from './sign.mjs';
 import { publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
+import { withDefaultAssociation } from './workbench-sessions.mjs';
 
 function getByPath(obj, dotPath) {
   if (!dotPath) return obj;
@@ -141,11 +142,28 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     };
   }
 
-  async function dispatchRaw({ service, authKind, method, encoding, routePath, params, files, session, consoleVersion, expectedShId, onExpired, timeoutMs = 45000, internalUnredacted = false }) {
+  async function resolveConfirmedContext(target, chooseAssociation, defaultAssociation) {
+    target = withDefaultAssociation(target, defaultAssociation);
+    try {
+      return resolveExecutionContext(target);
+    } catch (err) {
+      if (err.code !== 'ASSOCIATION_CONFIRMATION_REQUIRED' || typeof chooseAssociation !== 'function') throw err;
+      const shId = await chooseAssociation(err);
+      const selected = err.candidates.find(candidate => candidate.shId === shId);
+      if (!selected) throw Object.assign(new Error('未确认目标协会，本次操作已停止。'), { code: 'USER_CANCELLED' });
+      const context = resolveExecutionContext({ ...target, chamber: selected.chamberName, shId: selected.shId });
+      // C4: reject conflicting business parameters before snapshot reads, write approval or registration.
+      if (target.params) scopeAdminParams(target.params, context.session);
+      return context;
+    }
+  }
+
+  async function dispatchRaw({ service, authKind, method, encoding, routePath, params, files, session, consoleVersion, expectedShId, onExpired, timeoutMs = 45000, signal, internalUnredacted = false }) {
     const req = buildSignedRequest({ service, authKind, method, encoding, routePath, params, files, session, consoleVersion, expectedShId });
     let res;
     try {
-      res = await fetcher(req.url, { ...req.init, signal: AbortSignal.timeout(timeoutMs) });
+      const timeout = AbortSignal.timeout(timeoutMs);
+      res = await fetcher(req.url, { ...req.init, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
     } catch {
       const err = new Error('请求超时或网络异常，服务端状态未知，未自动重试。');
       err.code = 'TRANSPORT_UNKNOWN';
@@ -251,7 +269,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     };
   }
 
-  async function executeSingleRead({ op, path: routePath, service, method, encoding, params = {}, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, pickFields, maxItems, paginate, exportName }) {
+  async function executeSingleRead({ op, path: routePath, service, method, encoding, params = {}, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, pickFields, maxItems, paginate, exportName }, chooseAssociation, defaultAssociation) {
     const spec = resolveOperationSpec({ op, path: routePath, service, method, encoding });
     // C6: never allow SMS code or credential-issuing endpoints via xhy_read.
     assertNotInternalSecretPath(spec.routePath);
@@ -259,7 +277,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     if (spec.effect !== 'read') {
       throw Object.assign(new Error(`操作「${spec.opId || spec.routePath}」属性为 ${spec.effect}，不属于已确认只读接口，请通过 xhy_write 执行。`), { code: 'NOT_READ_OPERATION' });
     }
-    const ctx = resolveExecutionContext({ service: spec.service, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, params });
+    const ctx = await resolveConfirmedContext({ service: spec.service, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, params }, chooseAssociation, defaultAssociation);
 
     if (!paginate) {
       const res = await dispatchRaw({ ...spec, params, ...ctx });
@@ -345,7 +363,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     };
   }
 
-  async function executeRead(args) {
+  async function executeRead(args, chooseAssociation, defaultAssociation) {
     if (Array.isArray(args.steps) && args.steps.length) {
       const ctxBag = { steps: {}, prev: null };
       const summaries = [];
@@ -360,14 +378,14 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
           adminId: args.adminId,
           ...st,
           params: resolvedParams,
-        });
+        }, chooseAssociation, defaultAssociation);
         ctxBag.steps[id] = res.data;
         ctxBag.prev = res.data;
         summaries.push({ step: id, op: res.op, readReceiptId: res.readReceiptId, ...(st.returnData === false ? { saved: true } : { data: res.data }) });
       }
       return { ok: true, pipeline: summaries };
     }
-    return executeSingleRead(args);
+    return executeSingleRead(args, chooseAssociation, defaultAssociation);
   }
 
   // C4, C5, C6, C7, C8: unified write engine enforcing op binding, target consistency, idempotency, redaction, host-verified snapshot, and real DSH approval.
@@ -395,11 +413,13 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     reason,
     requestApproval,
     signal,
-  }) {
+  }, chooseAssociation, defaultAssociation) {
     const spec = resolveOperationSpec({ op, path: routePath, service, method, encoding });
     // C6: never allow SMS code or credential-issuing endpoints via xhy_write.
     assertNotInternalSecretPath(spec.routePath);
-    const ctx = resolveExecutionContext({ service: spec.service, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, params });
+    const ctx = await resolveConfirmedContext({ service: spec.service, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, params }, chooseAssociation, defaultAssociation);
+    // C4: a business parameter conflicting with the session selection must stop before snapshot reads or approval.
+    if (defaultAssociation && ctx.authKind === 'admin') scopeAdminParams(params, ctx.session);
 
     let isReversible = spec.effect === 'reversible';
     let capturedSnapshot = null;
@@ -559,5 +579,5 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     }
   }
 
-  return { executeRead, executeWrite, dispatchRaw, resolveExecutionContext };
+  return { executeRead, executeWrite, dispatchRaw, resolveExecutionContext, resolveConfirmedContext };
 }

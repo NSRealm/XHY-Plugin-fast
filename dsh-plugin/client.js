@@ -5,11 +5,14 @@ window.__ModuleLoader__.load({
     const module = { exports: {} };
     const exports = module.exports;
     const React = require('react');
-    const { createElement: h, useState, useEffect, useCallback, useRef } = React;
+    const { createElement: h, useState, useEffect, useCallback, useRef, useSyncExternalStore } = React;
     const API_BASE = '/api/xhy-admin';
     const WORKBENCH_ID = 'xhy-admin';
     const WORKBENCH_TITLE = '协会易工作台';
     const TAB_BODY_SLOT = 'sidebar.right.pane.tab';
+    const WORKBENCH_SETTINGS_ROUTE = '/workbench-settings';
+    const WORKBENCH_SESSION_ROUTE = '/workbench-session';
+    const SESSION_PAGE_SIZE = 30;
     const VIEWS = [['sessions', '已保存会话'], ['catalog', '接口搜索'], ['snapshots', '改前快照']];
     const EMPTY_RESULTS = { items: null, pending: false, error: '' };
     const OPERATION_EFFECTS = {
@@ -24,6 +27,90 @@ window.__ModuleLoader__.load({
       const data = await res.json().catch(() => ({ error: '非 JSON 响应' }));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       return data;
+    }
+
+    function createWorkbenchPreference() {
+      let snapshot = { keepOpen: false, pending: true, error: '' };
+      const listeners = new Set();
+      function update(changes) {
+        snapshot = { ...snapshot, ...changes };
+        for (const listener of listeners) listener();
+      }
+
+      return {
+        getSnapshot: () => snapshot,
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        async load(signal) {
+          try {
+            const { keepOpen } = await api(WORKBENCH_SETTINGS_ROUTE, { signal });
+            if (!signal.aborted) update({ keepOpen, pending: false, error: '' });
+          } catch {
+            if (!signal.aborted) update({ pending: false, error: '读取工作台设置失败。' });
+          }
+        },
+        async save(keepOpen) {
+          if (snapshot.pending) return;
+          update({ pending: true, error: '' });
+          try {
+            const saved = await api(WORKBENCH_SETTINGS_ROUTE, {
+              method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keepOpen }),
+            });
+            update({ keepOpen: saved.keepOpen, pending: false });
+          } catch {
+            update({ pending: false, error: '保存工作台设置失败，请重试。' });
+          }
+        },
+      };
+    }
+
+    function WorkbenchPreferenceRow({ preference }) {
+      const { keepOpen, pending, error } = useSyncExternalStore(preference.subscribe, preference.getSnapshot);
+      return h('div', { className: 'xhy-workbench-setting' },
+        h('label', null,
+          h('span', null, '切换会话时保持协会易工作台开启'),
+          h('input', {
+            type: 'checkbox', role: 'switch', checked: keepOpen, disabled: pending,
+            onChange: event => void preference.save(event.currentTarget.checked),
+          }),
+        ),
+        error && h('p', { role: 'alert' }, error),
+      );
+    }
+
+    function KeepWorkbenchOpen({ preference, sidebar }) {
+      const keepOpen = useSyncExternalStore(preference.subscribe, () => preference.getSnapshot().keepOpen);
+      const sessionId = useSyncExternalStore(sidebar.mounted.subscribe, sidebar.mounted.getSnapshot);
+      const lastSession = useRef();
+
+      useEffect(() => {
+        const controller = new AbortController();
+        void preference.load(controller.signal);
+        return () => controller.abort();
+      }, [preference]);
+
+      useEffect(() => {
+        if (!keepOpen) {
+          lastSession.current = undefined;
+          return;
+        }
+        if (!sessionId || lastSession.current === sessionId || sidebar.mounted.getSnapshot() !== sessionId) return;
+
+        const active = sidebar.active();
+        const existingId = active?.kind === WORKBENCH_ID ? active.id : sidebar.openTabs?.getSnapshot()
+          .find(tab => tab.sessionId === sessionId && tab.kind === WORKBENCH_ID)?.tabId;
+        if (existingId) {
+          if (!sidebar.isExpanded()) sidebar.toggleExpanded();
+          if (existingId !== active?.id) sidebar.focus(existingId);
+        } else {
+          sidebar.openTab(WORKBENCH_ID);
+        }
+        lastSession.current = sessionId;
+      }, [keepOpen, sessionId, sidebar]);
+
+      return null;
     }
 
     async function readResults(route, setResult, errorLabel) {
@@ -52,20 +139,51 @@ window.__ModuleLoader__.load({
       return h('p', { className: 'xhy-workbench-message', 'data-tone': tone, role: 'status' }, children);
     }
 
-    function SessionCard({ session, disabled, onRelogin }) {
-      const { chamberName, shId, branchId, adminId, adminName, expired } = session;
+    function ConversationAssociation({ sessionId }) {
+      const [result, setResult] = useState(null);
+      useEffect(() => {
+        if (!sessionId?.startsWith('session-xhy-')) return;
+        const controller = new AbortController();
+        const query = new URLSearchParams({ sessionId });
+        api(`${WORKBENCH_SESSION_ROUTE}?${query}`, { signal: controller.signal }).then(({ association }) => {
+          if (!controller.signal.aborted) setResult({ sessionId, association });
+        }).catch(() => {
+          if (!controller.signal.aborted) setResult({ sessionId, error: true });
+        });
+        return () => controller.abort();
+      }, [sessionId]);
+
+      if (!result || result.sessionId !== sessionId) return null;
+      if (result.error) return h('p', { className: 'xhy-conversation-association', role: 'alert' }, '无法读取本会话的默认协会。');
+      if (!result.association) return null;
+      const { chamberName, shId } = result.association;
+      return h('p', { className: 'xhy-conversation-association' },
+        chamberName ? `默认协会 ${chamberName}（${shId}）` : `默认协会 ${shId}`,
+      );
+    }
+
+    function SessionCard({ session, disabled, opening, onLogin, onOpenSession }) {
+      const { chamberName, shId, adminName, expired, unlogged } = session;
       const name = chamberName || `协会 ${shId}`;
-      const identity = `协会 ${shId} · 分会 ${branchId} · 管理员 ${adminId}`;
-      return h('li', { className: 'xhy-workbench-card xhy-workbench-row xhy-workbench-session' },
+      const details = [adminName, chamberName && `协会 ${shId}`].filter(Boolean).join(' · ');
+      const canOpen = !expired && !unlogged;
+      const status = unlogged ? '未登录' : expired ? '已过期' : '有效';
+      const action = unlogged ? '登录' : expired ? '重新登录' : '刷新登录';
+      const tone = unlogged ? undefined : expired ? 'warning' : 'success';
+      return h('li', { className: 'xhy-workbench-card xhy-workbench-row xhy-workbench-session', 'data-can-open': canOpen || undefined },
         h('span', { className: 'xhy-workbench-avatar', 'aria-hidden': true }, Array.from(name)[0]),
         h('h3', null, name),
-        h('p', { className: 'xhy-workbench-muted xhy-workbench-session-details' }, adminName ? `${adminName} · ${identity}` : identity),
+        details && h('p', { className: 'xhy-workbench-muted xhy-workbench-session-details' }, details),
         h('div', { className: 'xhy-workbench-session-actions' },
-          h(Badge, { tone: expired ? 'warning' : 'success' }, expired ? '已过期' : '有效'),
+          canOpen && h('button', {
+            type: 'button', className: 'xhy-workbench-button', 'data-variant': 'accent',
+            disabled, onClick: () => void onOpenSession(session),
+          }, opening ? '开启中…' : '开启会话'),
+          h(Badge, { tone }, status),
           h('button', {
-            type: 'button', className: 'xhy-workbench-button', 'data-variant': expired ? 'accent' : undefined,
-            disabled, onClick: () => void onRelogin(session),
-          }, expired ? '重新登录' : '刷新登录'),
+            type: 'button', className: 'xhy-workbench-button', 'data-variant': unlogged || expired ? 'accent' : undefined,
+            disabled, onClick: () => void onLogin(session),
+          }, action),
         ),
       );
     }
@@ -100,52 +218,101 @@ window.__ModuleLoader__.load({
       return h('ul', { className: 'xhy-workbench-list' }, result.items.map(item => h(itemView, { key: item[itemKey], item })));
     }
 
-    function XhyWorkbench() {
+    function XhyWorkbench({ sessionId, sidebar, uiWorkspace }) {
       const [view, setView] = useState('sessions');
       const [overview, setOverview] = useState(null);
       const [refreshing, setRefreshing] = useState(true);
       const [refreshError, setRefreshError] = useState('');
       const [sessionQuery, setSessionQuery] = useState('');
+      const [sessionOffset, setSessionOffset] = useState(0);
       const [sessionMatches, setSessionMatches] = useState(null);
+      const [directory, setDirectory] = useState(null);
       const [query, setQuery] = useState('');
       const [search, setSearch] = useState(EMPTY_RESULTS);
       const [snapshots, setSnapshots] = useState(EMPTY_RESULTS);
       const [authStatus, setAuthStatus] = useState(null);
+      const [openingSession, setOpeningSession] = useState(null);
+      const [openSessionError, setOpenSessionError] = useState('');
       const authInFlight = useRef(false);
+      const openSessionInFlight = useRef(false);
+      const refreshVersion = useRef(0);
 
       const refresh = useCallback(async () => {
+        const version = ++refreshVersion.current;
         setRefreshing(true);
         setRefreshError('');
         try {
-          setOverview(await api('/overview'));
+          const data = await api('/overview');
+          if (version === refreshVersion.current) {
+            setOverview(data);
+            setDirectory(data.directory);
+            setSessionOffset(0);
+          }
         } catch (e) {
-          setRefreshError(`读取会话失败：${e.message}`);
+          if (version === refreshVersion.current) setRefreshError(`读取会话失败：${e.message}`);
         } finally {
-          setRefreshing(false);
+          if (version === refreshVersion.current) setRefreshing(false);
         }
       }, []);
 
       useEffect(() => { void refresh(); }, [refresh]);
 
-      const sessionKeyword = sessionQuery.trim();
       useEffect(() => {
-        if (view !== 'sessions' || !sessionKeyword) return;
+        if (authStatus?.tone !== 'success') return;
+        const timer = setTimeout(() => {
+          setAuthStatus(current => current === authStatus ? null : current);
+        }, 2000);
+        return () => clearTimeout(timer);
+      }, [authStatus]);
+
+      const directoryState = directory?.state;
+      useEffect(() => {
+        if (directoryState !== 'syncing') return;
         const controller = new AbortController();
-        const timer = setTimeout(async () => {
-          let result;
+        let timer;
+        async function poll() {
           try {
-            const params = new URLSearchParams({ q: sessionKeyword });
-            result = await api(`/admin-sessions?${params}`, { signal: controller.signal });
-          } catch (e) {
-            result = { error: `搜索会话失败：${e.message}` };
+            const next = await api('/chamber-directory', { signal: controller.signal });
+            if (controller.signal.aborted) return;
+            if (next.state === 'syncing') {
+              timer = setTimeout(poll, 500);
+              return;
+            }
+            setDirectory(next);
+            await refresh();
+          } catch {
+            if (!controller.signal.aborted) {
+              setDirectory({ state: 'failed', error: '暂时无法读取协会名单同步状态。' });
+            }
           }
-          if (!controller.signal.aborted) setSessionMatches({ keyword: sessionKeyword, overview, result });
-        }, 180);
+        }
+        timer = setTimeout(poll, 500);
         return () => {
           clearTimeout(timer);
           controller.abort();
         };
-      }, [view, sessionKeyword, overview]);
+      }, [directoryState, refresh]);
+
+      const sessionKeyword = sessionQuery.trim();
+      const needsSessionPage = Boolean(sessionKeyword) || sessionOffset > 0;
+      useEffect(() => {
+        if (view !== 'sessions' || !needsSessionPage) return;
+        const controller = new AbortController();
+        const timer = setTimeout(async () => {
+          let result;
+          try {
+            const params = new URLSearchParams({ q: sessionKeyword, offset: String(sessionOffset) });
+            result = await api(`/admin-sessions?${params}`, { signal: controller.signal });
+          } catch (e) {
+            result = { error: `搜索会话失败：${e.message}` };
+          }
+          if (!controller.signal.aborted) setSessionMatches({ keyword: sessionKeyword, offset: sessionOffset, overview, result });
+        }, sessionKeyword ? 180 : 0);
+        return () => {
+          clearTimeout(timer);
+          controller.abort();
+        };
+      }, [view, needsSessionPage, sessionKeyword, sessionOffset, overview]);
 
       function showView(next) {
         setView(next);
@@ -184,21 +351,53 @@ window.__ModuleLoader__.load({
         });
       }
 
-      function onRelogin({ chamberName, shId, branchId, adminId }) {
-        return runAuth('/auth/login-admin', {
+      async function retryDirectorySync() {
+        try {
+          const next = await api('/chamber-directory', { method: 'POST' });
+          setDirectory(next);
+          if (next.state === 'ready') await refresh();
+        } catch {
+          setDirectory({ state: 'failed', error: '暂时无法启动协会名单同步。' });
+        }
+      }
+
+      function onLogin({ chamberName, shId, branchId, adminId, unlogged }) {
+        const route = unlogged ? '/auth/login-directory' : '/auth/login-admin';
+        return runAuth(route, {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ chamber: chamberName, shId, branchId, adminId }),
         }, {
-          pending: `正在打开「${chamberName || shId}」登录页，请在可见页面手动完成滑块验证。`,
+          pending: `正在准备「${chamberName || shId}」的登录，请按界面提示操作。`,
           success: '协会会话已更新。',
-          failure: '重新登录失败',
+          failure: '协会登录未完成',
         });
       }
 
-      const matchesCurrentQuery = sessionMatches?.keyword === sessionKeyword && sessionMatches.overview === overview;
-      const savedSessions = sessionKeyword ? (matchesCurrentQuery ? sessionMatches.result : null) : overview?.admin;
-      const sessions = savedSessions?.items?.slice(0, 30) || [];
-      const sessionTotal = overview?.admin?.total;
+      async function onOpenSession(session) {
+        if (openSessionInFlight.current || sidebar.mounted.getSnapshot() !== sessionId) return;
+        openSessionInFlight.current = true;
+        setOpeningSession(session);
+        setOpenSessionError('');
+        const { shId, branchId, adminId } = session;
+        try {
+          const result = await api(WORKBENCH_SESSION_ROUTE, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sourceSessionId: sessionId, shId, branchId, adminId }),
+          });
+          if (sidebar.mounted.getSnapshot() === sessionId) uiWorkspace.openSession(result.sessionId);
+        } catch (error) {
+          setOpenSessionError(error.message || '开启会话失败，请重试。');
+        } finally {
+          openSessionInFlight.current = false;
+          setOpeningSession(null);
+        }
+      }
+
+      const matchesCurrentQuery = sessionMatches?.keyword === sessionKeyword && sessionMatches.offset === sessionOffset && sessionMatches.overview === overview;
+      const savedSessions = needsSessionPage ? (matchesCurrentQuery ? sessionMatches.result : null) : overview?.admin;
+      const sessions = savedSessions?.items?.slice(0, SESSION_PAGE_SIZE) || [];
+      const sessionTotal = overview?.admin?.savedTotal ?? overview?.admin?.total;
+      const matchingTotal = savedSessions?.total ?? 0;
       const superStatus = overview?.super;
       const superLabel = superStatus?.present ? (superStatus.expired ? '已过期' : '有效') : '未录入';
       const superTone = superStatus?.present ? (superStatus.expired ? 'warning' : 'success') : undefined;
@@ -213,7 +412,6 @@ window.__ModuleLoader__.load({
                 type: 'button', className: 'xhy-workbench-button', disabled: refreshing, onClick: refresh,
               }, refreshing ? '刷新中…' : '刷新会话'),
             }, h('strong', null, sessionTotal ?? '—')),
-            h(Metric, { label: 'MMS 会话' }, h('strong', null, overview?.mms?.total ?? '—')),
             h(Metric, {
               label: '超管凭证',
               action: h('button', {
@@ -225,6 +423,13 @@ window.__ModuleLoader__.load({
         ),
         refreshError && h(Message, { tone: 'danger' }, refreshError),
         authStatus && h(Message, { tone: authStatus.tone }, authStatus.text),
+        openSessionError && h(Message, { tone: 'danger' }, openSessionError),
+        directoryState === 'syncing' && h(Message, { tone: 'accent' }, '正在同步协会名单…'),
+        directoryState === 'ready' && h('p', { className: 'xhy-workbench-muted' }, `已同步 ${directory.count} 家协会`),
+        directoryState === 'failed' && h('div', { className: 'xhy-workbench-heading' },
+          h(Message, { tone: 'warning' }, directory.error),
+          h('button', { type: 'button', className: 'xhy-workbench-button', onClick: retryDirectorySync }, '重试同步'),
+        ),
         h('div', { className: 'xhy-workbench-card xhy-workbench-views', role: 'group', 'aria-label': '工作台视图' },
           VIEWS.map(([id, label]) => h('button', {
             key: id, type: 'button', 'aria-pressed': id === view, onClick: () => showView(id),
@@ -234,18 +439,33 @@ window.__ModuleLoader__.load({
           h('div', { className: 'xhy-workbench-search', role: 'search', 'aria-label': '搜索已保存会话' },
             h('input', {
               type: 'search', 'aria-label': '按协会名称搜索', placeholder: '搜索协会名称',
-              value: sessionQuery, onChange: e => setSessionQuery(e.target.value),
+              value: sessionQuery, onChange: e => { setSessionQuery(e.target.value); setSessionOffset(0); },
             }),
           ),
-          !savedSessions && (sessionKeyword || refreshing) && h(Message, null, sessionKeyword ? '正在搜索会话…' : '正在读取会话…'),
+          !savedSessions && (needsSessionPage || refreshing) && h(Message, null, sessionKeyword ? '正在搜索会话…' : '正在读取会话…'),
           savedSessions?.error && h(Message, { tone: 'danger' }, savedSessions.error),
           savedSessions && !savedSessions.error && !sessions.length && h(Message, null,
             sessionKeyword ? '未找到匹配的协会会话。' : '暂无已保存的协会会话。',
           ),
+          savedSessions && !savedSessions.error && (matchingTotal > SESSION_PAGE_SIZE || sessionOffset > 0) && h('div', {
+            className: 'xhy-workbench-heading', role: 'group', 'aria-label': '会话列表分页',
+          },
+            h('button', {
+              type: 'button', className: 'xhy-workbench-button', disabled: sessionOffset === 0,
+              onClick: () => setSessionOffset(Math.max(0, sessionOffset - SESSION_PAGE_SIZE)),
+            }, '上一页'),
+            h('span', { className: 'xhy-workbench-muted' }, `第 ${Math.floor(sessionOffset / SESSION_PAGE_SIZE) + 1} 页，共 ${matchingTotal} 条`),
+            h('button', {
+              type: 'button', className: 'xhy-workbench-button', disabled: sessionOffset + SESSION_PAGE_SIZE >= matchingTotal,
+              onClick: () => setSessionOffset(sessionOffset + SESSION_PAGE_SIZE),
+            }, '下一页'),
+          ),
           sessions.length > 0 && h('ul', { className: 'xhy-workbench-list' }, sessions.map(session =>
-            h(SessionCard, { key: `${session.shId}_${session.branchId}_${session.adminId}`, session, disabled: authenticating, onRelogin }),
+            h(SessionCard, {
+              key: session.unlogged ? `directory-${session.shId}` : `${session.shId}_${session.branchId}_${session.adminId}`,
+              session, disabled: authenticating || Boolean(openingSession), opening: openingSession === session, onLogin, onOpenSession,
+            }),
           )),
-          savedSessions?.total > sessions.length && h('p', { className: 'xhy-workbench-muted' }, `显示 ${sessions.length} 条，共 ${savedSessions.total} 条`),
         ),
         view === 'catalog' && h('section', { 'aria-label': '接口搜索', className: 'xhy-workbench-view' },
           h('form', { className: 'xhy-workbench-card xhy-workbench-overview', role: 'search', onSubmit: onSearch },
@@ -269,6 +489,48 @@ window.__ModuleLoader__.load({
     }
 
     const WORKBENCH_CSS = `
+      .xhy-conversation-association {
+        margin: 0;
+        padding: 6px 10px;
+        border: 1px solid var(--dsw-alias-border-l2);
+        border-radius: 8px;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      .xhy-workbench-setting {
+        padding: 16px 0;
+        border-bottom: .5px solid var(--dsw-alias-border-l2);
+        color: var(--dsw-alias-label-primary);
+        font-size: 14px;
+        line-height: 20px;
+      }
+      .xhy-workbench-setting label { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+      .xhy-workbench-setting input {
+        appearance: none;
+        display: flex;
+        align-items: center;
+        box-sizing: border-box;
+        flex: 0 0 36px;
+        height: 20px;
+        margin: 0;
+        padding: 2px;
+        border-radius: 100px;
+        background: var(--dsw-alias-border-l2, #9ba8be);
+        cursor: pointer;
+      }
+      .xhy-workbench-setting input::before {
+        content: '';
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: white;
+        box-shadow: 0 1px 3px #0003;
+      }
+      .xhy-workbench-setting input:checked { justify-content: flex-end; background: var(--dsw-alias-brand-primary, #2157c4); }
+      .xhy-workbench-setting input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #2157c4); outline-offset: 2px; }
+      .xhy-workbench-setting input:disabled { opacity: .55; cursor: default; }
+      .xhy-workbench-setting p { margin: 4px 0 0; color: var(--dsw-alias-state-error-primary); font-size: 12px; }
       .xhy-workbench {
         --xhy-canvas: #f3f5f9;
         --xhy-card: #ffffff;
@@ -313,7 +575,7 @@ window.__ModuleLoader__.load({
       }
       .xhy-workbench :where(h3, p, dl, dd) { margin: 0; }
       .xhy-workbench h3 { font-size: 13px; font-weight: 650; }
-      .xhy-workbench-content { max-width: 680px; margin-inline: auto; }
+      .xhy-workbench-content { max-width: 680px; margin-inline: auto; container-type: inline-size; }
       .xhy-workbench-content, .xhy-workbench-view { display: grid; gap: 10px; min-width: 0; }
       .xhy-workbench-card {
         min-width: 0;
@@ -322,7 +584,7 @@ window.__ModuleLoader__.load({
         background: var(--xhy-card);
         box-shadow: 0 1px 2px rgb(15 23 42 / 5%);
       }
-      .xhy-workbench-overview { display: grid; gap: 10px; padding: 12px; container-type: inline-size; }
+      .xhy-workbench-overview { display: grid; gap: 10px; padding: 12px; }
       .xhy-workbench-heading {
         display: flex;
         flex-wrap: wrap;
@@ -332,7 +594,7 @@ window.__ModuleLoader__.load({
       }
       .xhy-workbench-metrics {
         display: grid;
-        grid-template-columns: minmax(136px, 1fr) minmax(0, 1fr) minmax(184px, 1fr);
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 184px), 1fr));
         gap: 6px;
       }
       .xhy-workbench-metric {
@@ -348,10 +610,6 @@ window.__ModuleLoader__.load({
       .xhy-workbench-metric dd { display: flex; min-height: 24px; align-items: center; }
       .xhy-workbench-metric-with-action { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
       .xhy-workbench-metric-action { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
-      @container (max-width: 400px) {
-        .xhy-workbench-metrics { grid-template-columns: minmax(136px, 1fr) minmax(0, 1fr); }
-        .xhy-workbench-metrics > :last-child { grid-column: 1 / -1; }
-      }
       .xhy-workbench-metric strong { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.2; }
       .xhy-workbench [data-tone="accent"] { --xhy-tone: var(--xhy-accent); --xhy-tone-bg: var(--xhy-accent-bg); }
       .xhy-workbench [data-tone="success"] { --xhy-tone: var(--xhy-success); --xhy-tone-bg: var(--xhy-success-bg); }
@@ -431,7 +689,13 @@ window.__ModuleLoader__.load({
       }
       .xhy-workbench-session h3 { grid-area: name; }
       .xhy-workbench-session-details { grid-area: details; }
-      .xhy-workbench-session-actions { grid-area: actions; display: flex; align-items: center; gap: 6px; }
+      .xhy-workbench-session-actions { grid-area: actions; display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+      @container (max-width: 330px) {
+        .xhy-workbench-session[data-can-open] {
+          grid-template-columns: auto minmax(0, 1fr);
+          grid-template-areas: "avatar name" "avatar details" "actions actions";
+        }
+      }
       .xhy-workbench-avatar {
         grid-area: avatar;
         align-self: start;
@@ -469,8 +733,9 @@ window.__ModuleLoader__.load({
     `;
 
     exports.name = WORKBENCH_ID;
-    exports.inject = ['slots', 'sidebarRightTabs'];
+    exports.inject = ['slots', 'sidebarRight', 'sidebarRightTabs', 'uiWorkspace'];
     exports.apply = function apply(ctx) {
+      const preference = createWorkbenchPreference();
       ctx.effect(() => {
         const style = document.createElement('style');
         style.textContent = WORKBENCH_CSS;
@@ -482,7 +747,7 @@ window.__ModuleLoader__.load({
         ctx.slots.register({
           name: TAB_BODY_SLOT,
           key: WORKBENCH_ID,
-        }, XhyWorkbench)
+        }, ({ sessionId }) => h(XhyWorkbench, { sessionId, sidebar: ctx.sidebarRight, uiWorkspace: ctx.uiWorkspace }))
       ), 'xhy-admin: workbench tab body');
 
       ctx.effect(() => ctx.sidebarRightTabs.register({
@@ -497,6 +762,20 @@ window.__ModuleLoader__.load({
           description: () => '查看会话、搜索接口和改前快照',
         }],
       }), 'xhy-admin: workbench tab type');
+
+      ctx.effect(() => ctx.slots.inject('settings.general.item', () =>
+        ctx.slots.register({ name: 'settings.general.item', id: 'xhy-workbench-keep-open', order: 36 },
+          () => h(WorkbenchPreferenceRow, { preference }))
+      ), 'xhy-admin: workbench preference');
+
+      ctx.effect(() => ctx.slots.inject('shell.overlay', () =>
+        ctx.slots.register({ name: 'shell.overlay', id: 'xhy-workbench-auto-open' },
+          () => h(KeepWorkbenchOpen, { sidebar: ctx.sidebarRight, preference }))
+      ), 'xhy-admin: workbench session listener');
+
+      ctx.effect(() => ctx.slots.inject('conversation.input.dock', () =>
+        ctx.slots.register({ name: 'conversation.input.dock', id: 'xhy-workbench-association', order: 20 }, ConversationAssociation)
+      ), 'xhy-admin: conversation association');
     };
     return module.exports;
   },

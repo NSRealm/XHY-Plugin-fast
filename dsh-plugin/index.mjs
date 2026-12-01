@@ -3,8 +3,11 @@ import { fileURLToPath } from 'node:url';
 import { createCatalogIndex } from './src/catalog.mjs';
 import { createCredentialStore } from './src/credentials.mjs';
 import { createWriteLedger } from './src/ledger.mjs';
+import { createWorkbenchSettings } from './src/workbench-settings.mjs';
+import { createWorkbenchSessions } from './src/workbench-sessions.mjs';
 import { createHttpExecutor } from './src/client-http.mjs';
 import { createAuthService } from './src/auth-login.mjs';
+import { createChamberDirectory } from './src/chamber-directory.mjs';
 import { createWorkflowService } from './src/workflows.mjs';
 import { createXhyTools } from './src/tools.mjs';
 import { createApiHandler } from './src/http-api.mjs';
@@ -25,12 +28,16 @@ export function createRuntime({ credRoot, stateDir, catalogFile, fetcher, protec
     protectFn,
   });
   const ledger = createWriteLedger({ stateDir });
+  const workbenchSettings = createWorkbenchSettings({ stateDir });
+  const workbenchSessions = createWorkbenchSessions({ credStore, stateDir: ledger.stateDir });
   const http = createHttpExecutor({ credStore, catalog, ledger, fetcher });
+  const chamberDirectory = createChamberDirectory({ credStore, http });
   const authService = createAuthService({
     credStore,
     fetcher,
     promptSuper,
     promptMobile,
+    onSuperUpdated: () => { void chamberDirectory.sync(); },
     launchBrowser,
     verifyAdminOnline: s => http.dispatchRaw({
       service: 'admin',
@@ -52,7 +59,7 @@ export function createRuntime({ credRoot, stateDir, catalogFile, fetcher, protec
     }),
   });
   const workflows = createWorkflowService({ http, ledger, fetcher, COS });
-  return { catalog, credStore, ledger, http, authService, workflows };
+  return { catalog, credStore, ledger, http, authService, workflows, chamberDirectory, workbenchSettings, workbenchSessions };
 }
 
 export function apply(ctx, config = {}) {
@@ -62,10 +69,28 @@ export function apply(ctx, config = {}) {
     stateDir: config?.stateDir,
     catalogFile: config?.catalogFile,
   });
-  const apiHandler = createApiHandler(runtime);
+  let openWorkbenchSession;
+  const apiHandler = createApiHandler({ ...runtime, openWorkbenchSession: request => {
+    if (!openWorkbenchSession) throw new Error('当前 Harness 无法开启协会易会话。');
+    return openWorkbenchSession(request);
+  } });
 
   if (typeof ctx.inject === 'function') {
+    ctx.inject(['sessions', 'sessionController', 'workspaceRegistry'], scoped => {
+      scoped.effect(() => {
+        openWorkbenchSession = request => runtime.workbenchSessions.open(request, scoped);
+        return () => { openWorkbenchSession = undefined; };
+      }, 'xhy-admin: start association session');
+    });
+
     let requestApproval;
+    let askUser;
+    ctx.inject(['userQuestions'], scoped => {
+      scoped.effect(() => {
+        askUser = req => scoped.userQuestions.ask(req);
+        return () => { askUser = undefined; };
+      }, 'xhy-admin: association selection');
+    });
     ctx.inject(['approval'], scoped => {
       scoped.effect(() => {
         requestApproval = req => scoped.approval.request(req);
@@ -77,6 +102,7 @@ export function apply(ctx, config = {}) {
       const tools = createXhyTools({
         ...runtime,
         requestApproval: req => requestApproval?.(req) ?? 'unavailable',
+        askUser: req => askUser?.(req),
       });
       for (const tool of tools) scoped.tools.register(tool);
       logger.info?.(`xhy-admin: registered ${tools.length} tools (${runtime.catalog.total} catalog operations)`);
@@ -92,9 +118,14 @@ export function apply(ctx, config = {}) {
     });
 
     ctx.inject(['systemPrompt'], scoped => {
-      if (typeof scoped.systemPrompt?.section === 'function') {
-        scoped.systemPrompt.section('xhy-admin', () => SYSTEM_NOTE, { order: 60 });
-      }
+      scoped.systemPrompt.section({
+        name: 'xhy-admin', order: 60, interpolate: false,
+        text({ agent }) {
+          const association = runtime.workbenchSessions.get(agent?.id);
+          if (!association) return SYSTEM_NOTE;
+          return `${SYSTEM_NOTE}\n本会话默认协会编号 shId=${association.shId}。用户省略协会时，协会易工具会使用所选协会和管理员身份。用户明确指定协会或身份时，按其要求传入选择条件。`;
+        },
+      });
     });
   }
 }

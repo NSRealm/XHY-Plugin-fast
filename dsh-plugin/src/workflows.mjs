@@ -8,6 +8,7 @@ import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { isHostApproved } from './approval.mjs';
 import { redact } from './dpapi.mjs';
+import { withDefaultAssociation } from './workbench-sessions.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -68,19 +69,17 @@ function convertWechatArticlesLocal({ inputFile, outputDir, shId, categoryIds, p
 }
 
 export function createWorkflowService({ http, ledger, fetcher = fetch, COS: injectedCOS }) {
-  async function memberStats({ chamber, shId, branchId, adminId, jobName = '', memberType = 0, includeAllLevels } = {}) {
+  async function memberStats({ chamber, shId, branchId, adminId, jobName = '', memberType = 0, includeAllLevels } = {}, chooseAssociation) {
     const wantAll = includeAllLevels === true || !String(jobName || '').trim();
-    const jobsRes = await http.executeRead({ op: 'job.listV2', chamber, shId, branchId, adminId, params: {} });
+    const jobsRes = await http.executeRead({ op: 'job.listV2', chamber, shId, branchId, adminId, params: {} }, chooseAssociation);
+    const target = { shId: jobsRes.identity.shId, branchId: jobsRes.identity.branchId, adminId: jobsRes.identity.adminId };
     const rawJobs = Array.isArray(jobsRes.data) ? jobsRes.data : (jobsRes.data?.list || []);
     const jobs = rawJobs.map(j => ({ jobId: String(j.id ?? j.jobId ?? ''), jobName: String(j.name ?? j.jobName ?? '') })).filter(j => j.jobId);
 
     const queryLevel = async j => {
       const r = await http.executeRead({
         op: 'user.memberList',
-        chamber,
-        shId,
-        branchId,
-        adminId,
+        ...target,
         params: { page: 1, size: 1, keyword: '', memberType, jobId: j.jobId, searchCondition: [] },
       });
       return { jobId: j.jobId, jobName: j.jobName, count: Number(r.data?.count ?? 0) };
@@ -101,17 +100,14 @@ export function createWorkflowService({ http, ledger, fetcher = fetch, COS: inje
 
     let branches = [];
     try {
-      const brRes = await http.executeRead({ op: 'chamber_branch.listWithOutSettledChamber', chamber, shId, branchId, adminId, params: {} });
+      const brRes = await http.executeRead({ op: 'chamber_branch.listWithOutSettledChamber', ...target, params: {} });
       const rawBr = Array.isArray(brRes.data) ? brRes.data : (brRes.data?.list || []);
       branches = rawBr.map(b => ({ branchId: String(b.id ?? b.branchId ?? ''), name: String(b.name ?? '') }));
     } catch {}
 
     const totalRes = await http.executeRead({
       op: 'user.memberList',
-      chamber,
-      shId,
-      branchId,
-      adminId,
+      ...target,
       params: { page: 1, size: 1, keyword: '', memberType, searchCondition: [] },
     });
     const total = Number(totalRes.data?.count ?? 0);
@@ -130,21 +126,21 @@ export function createWorkflowService({ http, ledger, fetcher = fetch, COS: inje
     };
   }
 
-  async function cosUpload({ chamber, shId, branchId, adminId, filePath, typeName = '', bucketType = '', requestApproval, signal }) {
+  async function cosUpload({ chamber, shId, branchId, adminId, filePath, typeName = '', bucketType = '', requestApproval, signal }, chooseAssociation) {
     if (!filePath || !fs.existsSync(filePath)) throw new Error('待上传的本地文件不存在。');
     const stat = fs.statSync(filePath);
     if (!stat.isFile()) throw new Error('待上传路径必须是普通文件。');
     const fileName = path.basename(filePath);
     const bytes = fs.readFileSync(filePath);
+    const ctx = await http.resolveConfirmedContext({ service: 'admin', chamber, shId, branchId, adminId }, chooseAssociation);
 
     // C8: require real host approval before uploading files to live COS.
     if (typeof requestApproval !== 'function') {
       return { ok: false, approvalRequired: true, message: '上传文件到线上 COS 需要技术支持确认。' };
     }
-    const decision = await requestApproval({ reason: `上传本地文件到 COS：${fileName}（${stat.size} 字节）`, signal });
+    const decision = await requestApproval({ reason: `向「${ctx.target.chamberName || ctx.target.shId}」的 COS 上传文件 ${fileName}（${stat.size} 字节）`, signal });
     if (!isHostApproved(decision)) return { ok: false, cancelled: true, message: '技术支持已取消 COS 文件上传。' };
 
-    const ctx = http.resolveExecutionContext({ service: 'admin', chamber, shId, branchId, adminId });
     // C6: request resource service directly with admin identity; consume STS credentials strictly in memory.
     const authRes = await http.dispatchRaw({
       service: 'resource',
@@ -290,13 +286,19 @@ export function createWorkflowService({ http, ledger, fetcher = fetch, COS: inje
     });
   }
 
-  async function run({ name, params = {}, requestApproval, signal }) {
-    if (name === 'workflow.member.stats' || name === 'member.stats') return memberStats(params);
+  async function run({ name, params = {}, requestApproval, signal, defaultAssociation }, chooseAssociation) {
+    if (name === 'workflow.member.stats' || name === 'member.stats') {
+      return memberStats(withDefaultAssociation(params, defaultAssociation, 'admin'), chooseAssociation);
+    }
     if (name === 'workflow.ssl.deploy' || name === 'ssl.deploy') return sslDeploy({ ...params, requestApproval, signal });
-    if (name === 'workflow.article.convert' || name === 'article.convert') return convertWechatArticlesLocal(params);
+    if (name === 'workflow.article.convert' || name === 'article.convert') return convertWechatArticlesLocal({ ...params, shId: params.shId || defaultAssociation?.shId });
     if (name === 'workflow.wechat.crawl' || name === 'wechat.crawl') return wechatCrawl(params);
-    if (name === 'workflow.cos.upload' || name === 'cos.upload') return cosUpload({ ...params, requestApproval, signal });
-    if (name === 'workflow.snapshot.list' || name === 'snapshot.list') return { ok: true, items: ledger.listSnapshots(params) };
+    if (name === 'workflow.cos.upload' || name === 'cos.upload') {
+      return cosUpload({ ...withDefaultAssociation(params, defaultAssociation, 'admin'), requestApproval, signal }, chooseAssociation);
+    }
+    if (name === 'workflow.snapshot.list' || name === 'snapshot.list') {
+      return { ok: true, items: ledger.listSnapshots({ ...params, shId: params.shId || defaultAssociation?.shId }) };
+    }
     if (name === 'workflow.snapshot.restore' || name === 'snapshot.restore') return restoreSnapshot({ ...params, requestApproval, signal });
     throw new Error(`未知工作流：${name}`);
   }

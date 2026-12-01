@@ -43,6 +43,19 @@ function assertLosslessJson(v, trail = '$') {
   }
 }
 
+async function workbenchRequest(handler, route, body) {
+  const req = {
+    method: body === undefined ? 'GET' : 'POST',
+    url: `/api/xhy-admin${route}`,
+    async *[Symbol.asyncIterator]() {
+      if (body !== undefined) yield Buffer.from(JSON.stringify(body));
+    },
+  };
+  const response = { setHeader() {}, end(payload) { this.payload = payload; } };
+  await handler(req, response);
+  return { status: response.statusCode, data: JSON.parse(response.payload) };
+}
+
 test('C1: self-contained catalog, lossless tool contracts, multipart upload, single-level stats, and workflow signature alignment', async () => {
   const { dir, credRoot, stateDir, fakeProtect } = makeTempEnv();
   const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect });
@@ -172,8 +185,9 @@ test('C1: self-contained catalog, lossless tool contracts, multipart upload, sin
     const client = loadedClient.factory(() => ({}));
     const types = [];
     const bodies = [];
+    const slots = [];
     const cleanups = [];
-    assert.deepEqual(client.inject, ['slots', 'sidebarRightTabs']);
+    assert.deepEqual(client.inject, ['slots', 'sidebarRight', 'sidebarRightTabs', 'uiWorkspace']);
     client.apply({
       effect(register) {
         const dispose = register();
@@ -182,7 +196,7 @@ test('C1: self-contained catalog, lossless tool contracts, multipart upload, sin
       sidebarRightTabs: { register: type => types.push(type) },
       slots: {
         inject(name, register) {
-          assert.equal(name, 'sidebar.right.pane.tab');
+          slots.push(name);
           return register();
         },
         register(slot, Body) { bodies.push({ slot, Body }); },
@@ -191,9 +205,14 @@ test('C1: self-contained catalog, lossless tool contracts, multipart upload, sin
     assert.equal(types.length, 1);
     assert.equal(types[0].title(), '协会易工作台');
     assert.deepEqual(types[0].guide.map(entry => entry.title()), ['协会易工作台']);
-    assert.equal(bodies.length, 1);
-    assert.deepEqual(bodies[0].slot, { name: 'sidebar.right.pane.tab', key: types[0].id });
-    assert.equal(typeof bodies[0].Body, 'function');
+    assert.deepEqual(slots, ['sidebar.right.pane.tab', 'settings.general.item', 'shell.overlay', 'conversation.input.dock']);
+    assert.deepEqual(bodies.map(({ slot }) => slot), [
+      { name: 'sidebar.right.pane.tab', key: types[0].id },
+      { name: 'settings.general.item', id: 'xhy-workbench-keep-open', order: 36 },
+      { name: 'shell.overlay', id: 'xhy-workbench-auto-open' },
+      { name: 'conversation.input.dock', id: 'xhy-workbench-association', order: 20 },
+    ]);
+    assert.ok(bodies.every(({ Body }) => typeof Body === 'function'));
     const [style] = mountedStyles;
     assert.equal(style?.tag, 'style');
     assert.match(style.textContent, /\.xhy-workbench/);
@@ -203,6 +222,110 @@ test('C1: self-contained catalog, lossless tool contracts, multipart upload, sin
     delete globalThis.window;
     delete globalThis.document;
   }
+});
+
+test('C1: remembers the workbench preference across local Harness runtime restarts', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const open = () => createApiHandler(createRuntime({ credRoot, stateDir, protectFn: fakeProtect }));
+  const route = '/workbench-settings';
+  const handler = open();
+  assert.deepEqual(await workbenchRequest(handler, route), { status: 200, data: { keepOpen: false } });
+  assert.deepEqual(await workbenchRequest(handler, route, { keepOpen: true }), { status: 200, data: { keepOpen: true } });
+
+  const reopened = open();
+  assert.equal((await workbenchRequest(reopened, route, { keepOpen: 'false' })).status, 400);
+  assert.deepEqual(await workbenchRequest(reopened, route), { status: 200, data: { keepOpen: true } });
+  assert.deepEqual(await workbenchRequest(reopened, route, { keepOpen: false }), { status: 200, data: { keepOpen: false } });
+  assert.deepEqual(await workbenchRequest(open(), route), { status: 200, data: { keepOpen: false } });
+});
+
+test('C1, C4, C6: an effective card starts an isolated session in its workspace with only its exact identity as the default', async () => {
+  const { dir, credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [];
+  const config = {
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      const request = new URL(url);
+      calls.push(init.body ? JSON.parse(init.body) : Object.fromEntries(request.searchParams));
+      const data = request.pathname.endsWith('/job/listV2') ? [{ id: '1', name: '高级会员' }] : { count: 1, list: [] };
+      return new Response(JSON.stringify({ errno: 0, data }));
+    },
+  };
+  const runtime = createRuntime(config);
+  const shId = '9007199254741117';
+  const credentials = { token: 'fixture-token', zToken: 'fixture-z-token' };
+  runtime.credStore.saveAdminSession({ ...credentials, shId, branchId: '0', adminId: '11', chamberName: '测试甲协会' });
+  runtime.credStore.saveAdminSession({ ...credentials, shId, branchId: '7', adminId: '12', chamberName: '测试甲协会' });
+  runtime.credStore.saveAdminSession({ ...credentials, shId: '202', branchId: '0', adminId: '20', chamberName: '测试乙协会' });
+  const expired = runtime.credStore.saveAdminSession({ ...credentials, shId: '303', branchId: '0', adminId: '30', chamberName: '过期测试协会' });
+  runtime.credStore.expireAdminSession(expired);
+
+  const cwd = path.join(dir, '当前工作目录');
+  const sourceSessionId = 'session-source';
+  const created = [];
+  const harness = {
+    sessions: new Map([[sourceSessionId, { header: { cwd } }]]),
+    workspaceRegistry: { list: () => [
+      { id: 'ws-current', path: cwd, sessionIds: [sourceSessionId] },
+      { id: 'ws-other', path: path.join(dir, '另一个目录'), sessionIds: [] },
+    ] },
+    sessionController: { async create(request) { created.push(request); } },
+  };
+  const route = '/workbench-session';
+  const handler = createApiHandler({ ...runtime, openWorkbenchSession: request => runtime.workbenchSessions.open(request, harness) });
+  const card = { sourceSessionId, shId, branchId: '7', adminId: '12' };
+  assert.equal((await workbenchRequest(handler, route, { ...card, sourceSessionId: 'missing' })).status, 400);
+  assert.equal((await workbenchRequest(handler, route, { ...card, shId: '303', branchId: '0', adminId: '30' })).data.code, 'SESSION_EXPIRED');
+  assert.equal((await workbenchRequest(handler, route, { ...card, adminId: '909' })).data.code, 'SESSION_NOT_FOUND');
+  assert.equal(created.length, 0);
+  const opened = await workbenchRequest(handler, route, card);
+  assert.equal(opened.status, 200);
+  const { sessionId } = opened.data;
+  assert.notEqual(sessionId, sourceSessionId);
+  assert.deepEqual(created, [{ sessionId, workspaceId: 'ws-current' }]);
+  assert.equal(calls.length, 0);
+
+  const reopened = createRuntime(config);
+  assert.deepEqual((await workbenchRequest(createApiHandler(reopened), `${route}?sessionId=${sessionId}`)).data, {
+    association: { shId, chamberName: '测试甲协会' },
+  });
+  assert.deepEqual((await workbenchRequest(createApiHandler(reopened), `${route}?sessionId=${sourceSessionId}`)).data, { association: null });
+
+  let confirmations = 0;
+  let approvalCalls = 0;
+  const tools = createXhyTools({
+    ...reopened,
+    askUser: async ({ questions }) => {
+      confirmations++;
+      return { answers: [{ id: 'association', selected: [questions[0].options.find(option => option.label.includes('测试乙协会')).label] }] };
+    },
+    requestApproval: async () => { approvalCalls++; return 'allowed-once'; },
+  });
+  const read = tools.find(tool => tool.name === 'xhy_read');
+  const write = tools.find(tool => tool.name === 'xhy_write');
+  const workflow = tools.find(tool => tool.name === 'xhy_workflow');
+  const exec = { agent: { id: sessionId } };
+  const op = 'user.memberList';
+  await assert.rejects(read.execute({ op }, { agent: { id: sourceSessionId } }), { code: 'TARGET_REQUIRED' });
+  const result = await read.execute({ op }, exec);
+  assert.deepEqual([result.identity.shId, result.identity.branchId, result.identity.adminId], [shId, '7', '12']);
+  assert.deepEqual(calls.at(-1), { shId, branchId: 7 });
+  await read.execute({ steps: [{ op }, { op, chamber: '测试乙协会' }] }, exec);
+  assert.deepEqual(calls.slice(-2).map(params => params.shId), [shId, '202']);
+  const conflict = await read.execute({ op, chamber: '测试甲协会', shId: '202' }, exec);
+  assert.equal(conflict.identity.shId, '202');
+  assert.equal(confirmations, 1);
+  const stats = await workflow.execute({ name: 'workflow.member.stats', params: { jobName: '高级会员' } }, exec);
+  assert.equal(stats.identity.adminId, '12');
+
+  const writeArgs = { service: 'admin', path: '/test/boundWrite', method: 'POST', encoding: 'json' };
+  const callCount = calls.length;
+  await assert.rejects(write.execute({ ...writeArgs, params: { shId: '202' } }, exec), /不一致/);
+  assert.equal(calls.length, callCount);
+  assert.equal(approvalCalls, 0);
+  await write.execute(writeArgs, exec);
+  assert.equal(approvalCalls, 1);
+  assert.deepEqual(calls.at(-1), { shId, branchId: 7 });
 });
 
 test('C2: reads three-part, legacy single-file session.dpapi, super, MMS & per-association mobile with dedup and non-destructive expiry', () => {
@@ -326,6 +449,303 @@ test('C4: blocks wrong association, super-admin shId mismatch (0 approvals / 0 n
   }, res);
   assert.equal(res.statusCode, 200);
   assert.deepEqual(loginTarget, { ...selected, mobile: undefined });
+});
+
+test('C2, C4, C6: super credential updates sync a paged directory in the background and preserve existing sessions on failure', async () => {
+  const temp = makeTempEnv();
+  const remotePages = [];
+  let failSecondPage = false;
+  let releaseFirstPage;
+  const firstPage = new Promise(resolve => { releaseFirstPage = resolve; });
+  const directoryRows = Array.from({ length: 30 }, (_, index) => ({ id: String(500 + index), name: `示例协会 ${index}` }));
+  const remoteOnly = '9223372036854775806';
+  const runtime = createRuntime({
+    ...temp, protectFn: temp.fakeProtect,
+    promptSuper: () => ({ token: 'fixture-directory-token', zToken: 'fixture-directory-z' }),
+    fetcher: async (url, init) => {
+      const request = new URL(url);
+      assert.equal(request.pathname, '/superAdmin/chamber/list');
+      assert.equal(init.method, 'GET');
+      assert.equal(init.headers.Authorization, 'Bearer fixture-directory-token');
+      const page = Number(request.searchParams.get('page'));
+      remotePages.push(page);
+      if (page === 1) {
+        await firstPage;
+        return Response.json({ errno: 0, data: { total: 31, list: directoryRows } });
+      }
+      if (failSecondPage) return Response.json({ errno: 0, data: { total: 31, list: [directoryRows[0]] } });
+      return new Response(`{"errno":0,"data":{"total":"31","list":[{"id":${remoteOnly},"name":"北港数字产业协会","token":"fixture-row-private","mobile":"19900000000"}]}}`);
+    },
+  });
+  const local = { shId: '500', branchId: '0', adminId: '77', chamberName: '示例协会 0', token: 'fixture-admin-token', zToken: 'fixture-admin-z' };
+  runtime.credStore.saveAdminSession(local);
+  runtime.credStore.saveAdminSession({ ...local, branchId: '55', adminId: '78' });
+  const handler = createApiHandler(runtime);
+
+  const updated = await workbenchRequest(handler, '/auth/prompt-super', {});
+  assert.equal(updated.status, 200);
+  assert.equal((await workbenchRequest(handler, '/chamber-directory')).data.state, 'syncing');
+  assert.equal((await workbenchRequest(handler, '/overview')).data.admin.total, 2);
+  const sync = runtime.chamberDirectory.sync();
+  releaseFirstPage();
+  assert.equal(await sync, true);
+  assert.deepEqual(remotePages, [1, 2]);
+
+  const overview = (await workbenchRequest(handler, '/overview')).data;
+  assert.equal(overview.directory.count, 31);
+  assert.equal(overview.admin.savedTotal, 2);
+  assert.equal(overview.admin.total, 32);
+  assert.equal(overview.admin.items.filter(row => row.shId === '500').length, 2);
+  assert.ok(overview.admin.items.filter(row => row.shId === '500').every(row => !row.unlogged));
+  const found = { shId: remoteOnly, chamberName: '北港数字产业协会', unlogged: true };
+  assert.deepEqual((await workbenchRequest(handler, '/admin-sessions?offset=30')).data.items.at(-1), found);
+  const query = new URLSearchParams({ q: '北港 数字' });
+  assert.deepEqual((await workbenchRequest(handler, `/admin-sessions?${query}`)).data.items, [found]);
+  assert.doesNotMatch(JSON.stringify([updated, overview]), /fixture-(?:directory|admin)-|fixture-row-private|19900000000|"scope"/);
+
+  failSecondPage = true;
+  assert.equal(await runtime.chamberDirectory.sync(), false);
+  assert.equal((await workbenchRequest(handler, '/chamber-directory')).data.state, 'failed');
+  assert.deepEqual((await workbenchRequest(handler, `/admin-sessions?${query}`)).data.items, [found]);
+  const reopened = createRuntime({ ...temp, protectFn: temp.fakeProtect, fetcher: async () => assert.fail('cache read must stay local') });
+  assert.deepEqual((await workbenchRequest(createApiHandler(reopened), `/admin-sessions?${query}`)).data.items, [found]);
+
+  const beforeMismatch = remotePages.length;
+  const wrong = await workbenchRequest(handler, '/auth/login-directory', { chamber: '另一个协会', shId: remoteOnly });
+  assert.equal(wrong.data.code, 'ASSOCIATION_CONFIRMATION_REQUIRED');
+  assert.equal(remotePages.length, beforeMismatch);
+});
+
+test('C2, C4: a superseded directory response cannot replace the current super administrator directory', async () => {
+  const temp = makeTempEnv();
+  let releaseOld;
+  const delayedResponse = new Promise(resolve => { releaseOld = resolve; });
+  let nextToken = 'fixture-first-super';
+  const runtime = createRuntime({
+    ...temp, protectFn: temp.fakeProtect,
+    promptSuper: () => ({ token: nextToken, zToken: 'fixture-z' }),
+    fetcher: async (_url, { headers }) => {
+      if (headers.Authorization === 'Bearer fixture-first-super') {
+        await delayedResponse;
+        return Response.json({ errno: 0, data: { total: 1, list: [{ id: 100, name: '旧名单协会' }] } });
+      }
+      return Response.json({ errno: 0, data: { total: 1, list: [{ id: 200, name: '当前名单协会' }] } });
+    },
+  });
+  runtime.authService.updateSuperSession();
+  const oldSync = runtime.chamberDirectory.sync();
+  nextToken = 'fixture-second-super';
+  runtime.authService.updateSuperSession();
+  assert.equal(await runtime.chamberDirectory.sync(), true);
+  releaseOld();
+  assert.equal(await oldSync, false);
+  assert.deepEqual((await workbenchRequest(createApiHandler(runtime), '/admin-sessions')).data.items, [
+    { shId: '200', chamberName: '当前名单协会', unlogged: true },
+  ]);
+});
+
+test('C2, C3, C4, C6: login from the directory confirms a masked default, waits for a human, and saves the exact identity', { timeout: 10000 }, async () => {
+  const temp = makeTempEnv();
+  const defaultMobile = '19900001001';
+  const boundMobile = '19900001002';
+  const otherMobile = '19900001003';
+  const associations = [
+    { id: '701', name: '确认默认号协会' },
+    { id: '702', name: '已有号码协会' },
+    { id: '703', name: '输入号码协会' },
+    { id: '704', name: '取消登录协会' },
+  ];
+  let target = associations[0];
+  let smsRequested;
+  let markSliderDone;
+  let smsLookups = 0;
+  const gotToSlider = new Promise(resolve => { smsRequested = resolve; });
+  const sliderDone = new Promise(resolve => { markSliderDone = resolve; });
+  const selections = [];
+  const phonePrompts = [];
+  const runtime = createRuntime({
+    ...temp, protectFn: temp.fakeProtect,
+    promptMobile(chamber, options) {
+      phonePrompts.push({ chamber, ...options });
+      if (target.id === '704') throw Object.assign(new Error('已取消输入登录手机号。'), { code: 'USER_CANCELLED' });
+      return target.id === '701' ? { useDefault: true } : otherMobile;
+    },
+    fetcher: async url => {
+      const pathname = new URL(url).pathname;
+      if (pathname === '/superAdmin/chamber/list') return Response.json({ errno: 0, data: { total: associations.length, list: associations } });
+      if (pathname === '/superAdmin/smsCode') {
+        smsLookups++;
+        return Response.json({ errno: 0, data: '123456' });
+      }
+      assert.ok(pathname.endsWith('/chamber_admin/getAdminByUserId'));
+      return Response.json({ errno: 0, data: {} });
+    },
+    async launchBrowser() {
+      const selected = target;
+      const inputs = new Map();
+      let submitted = false;
+      const form = {
+        filter() { return this; },
+        async waitFor() {},
+        getByPlaceholder(placeholder) {
+          return {
+            async fill(value) {
+              inputs.set(placeholder, value);
+              if (placeholder !== '请输入手机号') return;
+              selections.push([selected.id, value]);
+              if (selected.id !== '701') throw new Error(`synthetic browser error with ${value}`);
+            },
+            async inputValue() { return inputs.get(placeholder); },
+          };
+        },
+        getByText: () => ({ async click() { smsRequested(); } }),
+        getByRole: () => ({ async click() { submitted = true; } }),
+      };
+      const page = {
+        async goto() {},
+        locator: () => form,
+        getByPlaceholder: () => ({ filter() { return this; }, async count() { return 1; } }),
+        getByText: () => ({ waitFor: () => sliderDone }),
+        url: () => `https://www.shanghuiyi.com/console/#/${submitted ? 'home' : 'login'}`,
+        isClosed: () => false,
+        async evaluate() {
+          return {
+            shId: selected.id, chamberName: selected.name, branchId: '0', adminId: '8123',
+            token: 'fixture-login-token', zToken: 'fixture-login-z', version: '5.10.0',
+          };
+        },
+      };
+      return {
+        async newContext() { return { async newPage() { return page; }, async cookies() { return []; } }; },
+        isConnected: () => true,
+        async close() {},
+      };
+    },
+  });
+  runtime.credStore.saveSuperSession({ token: 'fixture-super', zToken: 'fixture-z' });
+  runtime.credStore.saveDefaultMobile(defaultMobile);
+  runtime.credStore.saveChamberMobile('702', boundMobile);
+  assert.equal(await runtime.chamberDirectory.sync(), true);
+  const handler = createApiHandler(runtime);
+  const login = () => workbenchRequest(handler, '/auth/login-directory', { shId: target.id, chamber: target.name });
+
+  const pending = login();
+  await gotToSlider;
+  assert.equal(smsLookups, 0);
+  assert.deepEqual(phonePrompts, [{ chamber: target.name, shId: target.id, defaultMobileHint: '199****1001' }]);
+  markSliderDone();
+  const loggedIn = await pending;
+  assert.equal(loggedIn.status, 200);
+  assert.equal(loggedIn.data.identity.shId, '701');
+  assert.equal(loggedIn.data.maskedMobile, '199****1001');
+  assert.equal(runtime.credStore.resolveMobileForChamber({ shId: '701' }).mobile, defaultMobile);
+  assert.equal(runtime.credStore.listWorkbenchAdmin({ directory: runtime.credStore.loadChamberDirectory().entries }).items[0].unlogged, undefined);
+  assert.doesNotMatch(JSON.stringify(loggedIn), /fixture-login-|123456|19900001001/);
+
+  target = associations[1];
+  assert.doesNotMatch(JSON.stringify(await login()), /19900001002/);
+  assert.equal(phonePrompts.length, 1);
+  target = associations[2];
+  assert.doesNotMatch(JSON.stringify(await login()), /19900001003/);
+  assert.equal(phonePrompts.length, 2);
+  assert.deepEqual(selections, [['701', defaultMobile], ['702', boundMobile], ['703', otherMobile]]);
+  target = associations[3];
+  assert.equal((await login()).data.code, 'USER_CANCELLED');
+  assert.equal(selections.length, 3);
+  assert.equal(smsLookups, 1);
+});
+
+test('C4: conflicting association name and ID wait for a human choice before reads or writes', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const dispatched = [];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      const params = init.body ? new URLSearchParams(init.body) : new URL(url).searchParams;
+      dispatched.push(params.get('shId'));
+      return Response.json({ errno: 0, data: {} });
+    },
+  });
+  const base = { branchId: '0', token: 'fixture-token', zToken: 'fixture-ztoken' };
+  runtime.credStore.saveAdminSession({ ...base, shId: '101', adminId: '11', chamberName: '甲协会' });
+  runtime.credStore.saveAdminSession({ ...base, shId: '202', adminId: '22', chamberName: '乙甲协会' });
+  const conflict = { chamber: '甲协会', shId: '202' };
+  assert.throws(() => runtime.credStore.resolveAdminSession(conflict), { code: 'ASSOCIATION_CONFIRMATION_REQUIRED' });
+  assert.equal(runtime.credStore.resolveAdminSession({ chamber: ' 乙甲 ', shId: '202' }).session.adminId, '22');
+
+  const exec = { agent: {}, signal: new AbortController().signal, callId: 'scope-choice' };
+  const opened = Promise.withResolvers();
+  const submitted = Promise.withResolvers();
+  let questions = 0;
+  let approvals = 0;
+  let askUser = request => { opened.resolve(request); return submitted.promise; };
+  let approve = () => 'denied';
+  const tools = createXhyTools({
+    ...runtime,
+    askUser: request => { questions++; return askUser(request); },
+    requestApproval: request => { approvals++; return approve(request); },
+  });
+  const read = tools.find(t => t.name === 'xhy_read');
+  const write = tools.find(t => t.name === 'xhy_write');
+  const job = { op: 'job.listV2' };
+  const edit = { ...conflict, op: 'activity.online', params: { id: '1' } };
+  const pick = label => ({ answers: [{ id: 'association', selected: [label] }] });
+  const pipeline = read.execute({ ...conflict, steps: [job, job] }, exec);
+  const request = await opened.promise;
+  assert.equal(request.agent, exec.agent);
+  assert.equal(request.signal, exec.signal);
+  const [question] = request.questions;
+  assert.match(question.question, /甲协会.*202.*乙甲协会/);
+  assert.deepEqual(question.options.map(option => option.label), ['甲协会（编号 101）', '乙甲协会（编号 202）', '取消本次操作']);
+  assert.doesNotMatch(JSON.stringify(question), /fixture-token|fixture-ztoken/);
+  assert.deepEqual(dispatched, []);
+  submitted.resolve(pick(question.options[0].label));
+  await pipeline;
+  assert.equal(questions, 1);
+  assert.deepEqual(dispatched, ['101', '101']);
+
+  dispatched.length = 0;
+  askUser = () => pick(question.options[1].label);
+  const denied = await write.execute(edit, exec);
+  assert.equal(denied.cancelled, true);
+  assert.equal(questions, 2);
+  assert.equal(approvals, 1);
+  assert.deepEqual(dispatched, []);
+  assert.deepEqual(runtime.ledger.listWrites(), []);
+  approve = ({ reason }) => { assert.match(reason, /乙甲协会.*202/); return 'allowed-once'; };
+  const done = await write.execute(edit, exec);
+  assert.equal(done.identity.shId, '202');
+  assert.deepEqual(dispatched, ['202']);
+  assert.equal(approvals, 2);
+
+  dispatched.length = 0;
+  askUser = () => pick(question.options[0].label);
+  await assert.rejects(() => read.execute({ ...job, ...conflict, adminId: '22' }, exec), { code: 'SESSION_NOT_FOUND' });
+  await assert.rejects(() => read.execute({ ...job, ...conflict, params: { shId: '202' } }, exec), /不一致/);
+  await assert.rejects(() => write.execute({
+    ...conflict, op: 'activity_user.updateNote', params: { shId: '202', id: '1', note: '示例' },
+    snapshot: { op: 'activity_user.report', params: { id: '1' } },
+  }, exec), /不一致/);
+  for (const reply of [pick('取消本次操作'), { answers: [] }, pick('其他协会')]) {
+    askUser = () => reply;
+    await assert.rejects(() => write.execute(edit, exec), { code: 'USER_CANCELLED' });
+  }
+  const controller = new AbortController();
+  askUser = () => { controller.abort(); return pick(question.options[1].label); };
+  await assert.rejects(() => write.execute(edit, { ...exec, signal: controller.signal }), { name: 'AbortError' });
+  await assert.rejects(() => runtime.http.executeRead({ ...job, ...conflict }), { code: 'ASSOCIATION_CONFIRMATION_REQUIRED' });
+  await assert.rejects(() => write.execute(edit), { code: 'ASSOCIATION_CONFIRMATION_REQUIRED' });
+  assert.equal(approvals, 2);
+  assert.deepEqual(dispatched, []);
+  assert.equal(runtime.ledger.listWrites().length, 1);
+
+  askUser = () => { throw Object.assign(new Error('No provider'), { code: 'NO_PROVIDER' }); };
+  await assert.rejects(() => read.execute({ ...job, ...conflict }, exec), { code: 'ASSOCIATION_CONFIRMATION_REQUIRED' });
+  assert.deepEqual(dispatched, []);
+  await read.execute({ ...job, chamber: '乙甲', shId: '202' }, exec);
+  askUser = () => ({ answers: [{ id: 'association', selected: [], custom: '甲协会' }] });
+  await read.execute({ ...job, ...conflict }, exec);
+  assert.deepEqual(dispatched, ['202', '101']);
 });
 
 test('C5: write ledger blocks duplicates and retains pending, unknown, and explicit idempotency keys past 500 entries across restart', async () => {

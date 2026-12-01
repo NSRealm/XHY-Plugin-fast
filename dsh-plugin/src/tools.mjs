@@ -1,3 +1,5 @@
+import { withDefaultAssociation } from './workbench-sessions.mjs';
+
 // C1, C4: guarantee every tool return value is strictly lossless JSON (no undefined/NaN/Infinity/BigInt) and matches output.schema.
 export function toLosslessJson(value) {
   if (value === null || value === undefined) return null;
@@ -21,10 +23,49 @@ function compactText(value) {
 }
 
 // C1: self-contained 5-tool surface with compact outputs and zero dependency on host source files or external docs.
-export function createXhyTools({ catalog, credStore, authService, http, workflows, ledger, requestApproval }) {
+export function createXhyTools({ catalog, credStore, authService, http, workflows, ledger, workbenchSessions, requestApproval, askUser }) {
   const outSpec = { schema: { type: 'object', additionalProperties: true }, render: (_a, v) => compactText(v) };
   const textSpec = { schema: { type: 'string' }, render: (_a, v) => compactText(v) };
   const wrapObj = fn => async (args, exec) => toLosslessJson(await fn(args, exec));
+  const defaultAssociation = exec => workbenchSessions?.get(exec?.agent?.id);
+
+  // C4: reuse a human choice only for the same conflicting selectors within this tool call.
+  function associationPicker(exec) {
+    if (!askUser || !exec?.agent) return undefined;
+    const choices = new Map();
+    return async conflict => {
+      exec.signal?.throwIfAborted?.();
+      const { candidates } = conflict;
+      const key = JSON.stringify([conflict.chamber, conflict.shId, candidates]);
+      if (choices.has(key)) return choices.get(key);
+      const options = candidates.map(({ chamberName, shId }) => ({ label: `${chamberName || '协会'}（编号 ${shId}）` }));
+      const request = {
+        agent: exec.agent,
+        signal: exec.signal,
+        questions: [{
+          id: 'association', header: '确认目标协会', question: conflict.message,
+          options: [...options, { label: '取消本次操作' }],
+        }],
+      };
+      let result;
+      try { result = await askUser(request); }
+      catch (err) {
+        if (err?.code === 'NO_PROVIDER') throw conflict;
+        throw err;
+      }
+      exec.signal?.throwIfAborted?.();
+      if (!result) throw conflict;
+      const answer = result.answers?.find(item => item.id === 'association');
+      const custom = answer?.custom?.trim();
+      const label = answer?.selected?.length === 1 ? answer.selected[0] : '';
+      const matching = candidates.filter((candidate, index) => custom
+        ? [candidate.chamberName, candidate.shId, options[index].label].includes(custom)
+        : options[index].label === label);
+      if (matching.length !== 1) return undefined;
+      choices.set(key, matching[0].shId);
+      return matching[0].shId;
+    };
+  }
 
   return [
     {
@@ -63,7 +104,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
           method: { type: 'string', enum: ['GET', 'POST'] },
           encoding: { type: 'string', enum: ['query', 'form', 'json'] },
           chamber: { type: 'string', description: '目标协会名称（自动匹配本机有效会话；若有多分会/多管理员会返回候选消歧）' },
-          shId: { type: 'string', description: '目标协会数字 ID（与 chamber 二选一，超管全局接口可省略）' },
+          shId: { type: 'string', description: '目标协会数字 ID。普通后台同时收到不一致的协会名称与编号时，由用户选择目标协会。超管全局接口可省略。' },
           branchId: { type: 'string', description: '可选分会 ID（多身份消歧时指定）' },
           adminId: { type: 'string', description: '可选管理员 ID（多身份消歧时指定）' },
           userId: { type: 'string', description: '可选 MMS 申请人 userId' },
@@ -88,7 +129,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
       timeoutMs: 120000,
       execute: wrapObj(async (args, exec) => {
         exec?.signal?.throwIfAborted?.();
-        return http.executeRead(args || {});
+        return http.executeRead(args || {}, associationPicker(exec), defaultAssociation(exec));
       }),
     },
     {
@@ -104,7 +145,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
           method: { type: 'string', enum: ['GET', 'POST'] },
           encoding: { type: 'string', enum: ['query', 'form', 'json', 'multipart'] },
           chamber: { type: 'string', description: '目标协会名称' },
-          shId: { type: 'string', description: '目标协会数字 ID' },
+          shId: { type: 'string', description: '目标协会数字 ID。普通后台的协会名称与编号不一致时，由用户选择目标协会。' },
           branchId: { type: 'string' },
           adminId: { type: 'string' },
           userId: { type: 'string' },
@@ -125,7 +166,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
         const approve = requestApproval && exec?.agent
           ? ({ reason, signal }) => requestApproval({ agent: exec.agent, toolName: 'xhy_write', callId: exec.callId, reason, signal })
           : undefined;
-        return http.executeWrite({ ...(args || {}), requestApproval: approve, signal: exec?.signal });
+        return http.executeWrite({ ...(args || {}), requestApproval: approve, signal: exec?.signal }, associationPicker(exec), defaultAssociation(exec));
       }),
     },
     {
@@ -156,21 +197,21 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
         const a = args || {};
         if (a.action === 'status') {
           const kind = a.kind || 'all';
+          const shId = a.shId || (!a.query && kind !== 'super' ? defaultAssociation(exec)?.shId : undefined);
           const out = {};
           if (kind === 'all' || kind === 'admin') {
-            out.admin = credStore.listAdmin({ query: a.query, shId: a.shId, includeExpired: a.includeExpired === true, limit: a.limit || 10 });
+            out.admin = credStore.listAdmin({ query: a.query, shId, includeExpired: a.includeExpired === true, limit: a.limit || 10 });
           }
           if (kind === 'all' || kind === 'super') out.super = credStore.superStatus();
-          if (kind === 'all' || kind === 'mms') out.mms = credStore.listMms({ shId: a.shId, includeExpired: a.includeExpired === true, limit: a.limit || 10 });
+          if (kind === 'all' || kind === 'mms') out.mms = credStore.listMms({ shId, includeExpired: a.includeExpired === true, limit: a.limit || 10 });
           return out;
         }
         if (a.action === 'verify') {
-          const res = await http.executeRead({ op: 'chamber_admin.getAdminByUserId', chamber: a.chamber, shId: a.shId, branchId: a.branchId, adminId: a.adminId, params: {} });
+          const res = await http.executeRead({ op: 'chamber_admin.getAdminByUserId', chamber: a.chamber, shId: a.shId, branchId: a.branchId, adminId: a.adminId, params: {} }, associationPicker(exec), defaultAssociation(exec));
           return { ok: true, valid: true, identity: res.identity };
         }
         if (a.action === 'prompt_super') {
-          const entered = authService.promptSuper();
-          const saved = credStore.saveSuperSession(entered);
+          const saved = authService.updateSuperSession();
           return { ok: true, message: '超管凭证已加密保存。', ...saved };
         }
         if (a.action === 'save_mobile') {
@@ -178,10 +219,11 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
           return { ok: true, maskedMobile: credStore.saveDefaultMobile(a.mobile) };
         }
         if (a.action === 'login_admin') {
-          return authService.loginAdmin({ chamber: a.chamber, shId: a.shId, branchId: a.branchId, adminId: a.adminId, mobile: a.mobile });
+          const { chamber, shId, branchId, adminId, mobile } = withDefaultAssociation(a, defaultAssociation(exec), 'admin');
+          return authService.loginAdmin({ chamber, shId, branchId, adminId, mobile });
         }
         if (a.action === 'login_mms') {
-          return authService.loginMms({ shId: a.shId, mobile: a.mobile });
+          return authService.loginMms({ shId: a.shId || defaultAssociation(exec)?.shId, mobile: a.mobile });
         }
         throw new Error(`不支持的认证动作：${a.action}`);
       }),
@@ -206,7 +248,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
         const approve = requestApproval && exec?.agent
           ? ({ reason, signal }) => requestApproval({ agent: exec.agent, toolName: 'xhy_workflow', callId: exec.callId, reason, signal })
           : undefined;
-        return workflows.run({ name: args.name, params: args.params || {}, requestApproval: approve, signal: exec?.signal });
+        return workflows.run({ name: args.name, params: args.params || {}, requestApproval: approve, signal: exec?.signal, defaultAssociation: defaultAssociation(exec) }, associationPicker(exec));
       }),
     },
   ];

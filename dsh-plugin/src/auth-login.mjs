@@ -120,15 +120,21 @@ export function createAuthService({
   fetcher = fetch,
   promptSuper = promptSuperCredentialDialog,
   promptMobile = promptMobileDialog,
+  onSuperUpdated = () => {},
   launchBrowser,
 }) {
+  function updateSuperSession() {
+    const saved = credStore.saveSuperSession(promptSuper());
+    onSuperUpdated();
+    return saved;
+  }
+
   function ensureSuperSession() {
     try {
       return credStore.loadSuperSession();
     } catch (err) {
       if (['SUPER_NOT_FOUND', 'SUPER_EXPIRED', 'SUPER_INVALID'].includes(err.code)) {
-        const entered = promptSuper();
-        credStore.saveSuperSession(entered);
+        updateSuperSession();
         return credStore.loadSuperSession();
       }
       throw err;
@@ -142,7 +148,7 @@ export function createAuthService({
   }
 
   // C2, C3, C4, C6: visible login page -> autofill chamber & mobile -> click get code -> pause for human slider -> fetch SMS via super-admin -> autofill & save.
-  async function loginAdmin({ chamber, shId, branchId, adminId, mobile, verificationTimeoutMs = 5 * 60 * 1000, loginTimeoutMs = 10 * 60 * 1000 } = {}) {
+  async function loginAdmin({ chamber, shId, branchId, adminId, mobile, confirmDefaultMobile = false, verificationTimeoutMs = 5 * 60 * 1000, loginTimeoutMs = 10 * 60 * 1000 } = {}) {
     let targetChamber = chamber ? String(chamber).trim() : '';
     let targetShId = shId ? String(shId).trim() : '';
     if (!targetChamber && targetShId) {
@@ -152,9 +158,14 @@ export function createAuthService({
     if (!targetChamber) throw new Error('登录协会后台需要提供协会名称（chamber）。');
 
     let resolvedMobile = credStore.resolveMobileForChamber({ shId: targetShId, chamber: targetChamber, explicitMobile: mobile });
-    if (!resolvedMobile) {
-      const entered = promptMobile(targetChamber);
-      resolvedMobile = { mobile: entered, source: 'dialog' };
+    if (!resolvedMobile || (confirmDefaultMobile && resolvedMobile.source === 'default-mobile')) {
+      const defaultMobile = resolvedMobile?.mobile;
+      const entered = promptMobile(targetChamber, { shId: targetShId, defaultMobileHint: maskMobile(defaultMobile) });
+      if (entered?.useDefault !== true || !defaultMobile) {
+        const chosen = typeof entered === 'string' ? entered.trim() : '';
+        if (!/^1\d{10}$/.test(chosen)) throw new Error('登录手机号必须为 11 位数字。');
+        resolvedMobile = { mobile: chosen, source: 'dialog' };
+      }
     }
     let superSession = ensureSuperSession();
 
@@ -177,7 +188,11 @@ export function createAuthService({
       const submitBtn = form.getByRole('button', { name: /^登\s*录$/ });
 
       await associationInput.fill(targetChamber, { timeout: 30000 });
-      await phoneInput.fill(resolvedMobile.mobile, { timeout: 30000 });
+      try {
+        await phoneInput.fill(resolvedMobile.mobile, { timeout: 30000 });
+      } catch {
+        throw new Error('未能填写协会登录手机号，请检查登录页面后重试。');
+      }
       await codeInput.fill('', { timeout: 30000 });
 
       // C3: wait exclusively for human completion of the slider verification until the page confirms SMS sent.
@@ -209,7 +224,12 @@ export function createAuthService({
             onExpired: s => credStore.expireSuperSession(s),
           });
         }
-        await codeInput.fill(code, { timeout: 30000 });
+        // C6: browser action failures may include the input value in their call log.
+        try {
+          await codeInput.fill(code, { timeout: 30000 });
+        } catch {
+          throw new Error('未能填写短信验证码，请检查登录页面后重试。');
+        }
         await submitBtn.click({ timeout: 30000 });
       } finally {
         code = null;
@@ -349,5 +369,5 @@ export function createAuthService({
     }
   }
 
-  return { promptSuper, loginAdmin, loginMms, ensureSuperSession };
+  return { promptSuper, updateSuperSession, loginAdmin, loginMms, ensureSuperSession };
 }

@@ -200,15 +200,18 @@ $payload = @{ token = $tbToken.Text.Trim(); zToken = $tbZToken.Text.Trim() } | C
 }
 
 // C2, C6: Windows prompt for per-association login mobile when not yet stored locally.
-export function promptMobileDialog(chamberName = '') {
+export function promptMobileDialog(chamberName = '', { shId, defaultMobileHint = '' } = {}) {
   if (process.platform !== 'win32') throw new Error('仅支持在 Windows 桌面弹窗输入登录手机号。');
-  const safeChamber = String(chamberName).replace(/['"`$]/g, '');
+  const maskedDefault = /^1\d{2}\*{4}\d{4}$/.test(defaultMobileHint) ? defaultMobileHint : '';
+  const association = `${chamberName || '目标协会'}${shId ? `（协会 ${shId}）` : ''}`;
   const script = `
+[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+$options = [Console]::In.ReadToEnd() | ConvertFrom-Json
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $form = New-Object System.Windows.Forms.Form
 $form.Text = '输入协会登录手机号'
-$form.Size = New-Object System.Drawing.Size(420, 175)
+$form.Size = New-Object System.Drawing.Size(420, 195)
 $form.StartPosition = 'CenterScreen'
 $form.TopMost = $true
 $form.FormBorderStyle = 'FixedDialog'
@@ -216,45 +219,61 @@ $form.MaximizeBox = $false
 $form.MinimizeBox = $false
 
 $lbl = New-Object System.Windows.Forms.Label
-$lbl.Text = '请输入用于登录「${safeChamber || '目标协会'}」的 11 位手机号:'
+$lbl.Text = '请选择用于登录「' + $options.association + '」的手机号。'
 $lbl.Location = New-Object System.Drawing.Point(16, 18)
-$lbl.Size = New-Object System.Drawing.Size(375, 22)
+$lbl.Size = New-Object System.Drawing.Size(375, 40)
 $form.Controls.Add($lbl)
 
 $tb = New-Object System.Windows.Forms.TextBox
-$tb.Location = New-Object System.Drawing.Point(16, 46)
+$tb.Location = New-Object System.Drawing.Point(16, 60)
 $tb.Size = New-Object System.Drawing.Size(375, 24)
 $form.Controls.Add($tb)
 
 $ok = New-Object System.Windows.Forms.Button
-$ok.Text = '确定'
-$ok.Location = New-Object System.Drawing.Point(210, 92)
-$ok.Size = New-Object System.Drawing.Size(86, 30)
+$ok.Text = '使用输入号码'
+$ok.Location = New-Object System.Drawing.Point(188, 106)
+$ok.Size = New-Object System.Drawing.Size(108, 30)
 $ok.DialogResult = [System.Windows.Forms.DialogResult]::OK
 $form.AcceptButton = $ok
 $form.Controls.Add($ok)
 
 $cancel = New-Object System.Windows.Forms.Button
 $cancel.Text = '取消'
-$cancel.Location = New-Object System.Drawing.Point(304, 92)
+$cancel.Location = New-Object System.Drawing.Point(304, 106)
 $cancel.Size = New-Object System.Drawing.Size(86, 30)
 $cancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
 $form.CancelButton = $cancel
 $form.Controls.Add($cancel)
 
-if ($form.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { exit 2 }
+if ($options.maskedDefault) {
+    $useDefault = New-Object System.Windows.Forms.Button
+    $useDefault.Text = '使用默认号 ' + $options.maskedDefault
+    $useDefault.Location = New-Object System.Drawing.Point(16, 106)
+    $useDefault.Size = New-Object System.Drawing.Size(164, 30)
+    $useDefault.DialogResult = [System.Windows.Forms.DialogResult]::Yes
+    $form.Controls.Add($useDefault)
+}
+$choice = $form.ShowDialog()
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+if ($choice -eq [System.Windows.Forms.DialogResult]::Yes) {
+    [Console]::Out.Write('use-default')
+    exit 0
+}
+if ($choice -ne [System.Windows.Forms.DialogResult]::OK) { exit 2 }
 [Console]::Out.Write($tb.Text.Trim())
 `;
+  let mobile;
   try {
-    const mobile = execFileSync('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-Command', script], {
+    mobile = execFileSync('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-Command', script], {
+      input: JSON.stringify({ association, maskedDefault }),
       encoding: 'utf8',
       timeout: 180000,
     }).trim();
-    if (!/^1\d{10}$/.test(mobile)) throw new Error('手机号必须为 11 位数字。');
-    return mobile;
   } catch (err) {
     if (err?.status === 2) throw Object.assign(new Error('技术支持已取消输入登录手机号。'), { code: 'USER_CANCELLED' });
-    throw err;
+    throw new Error('未能通过弹窗获取登录手机号，请重试。');
   }
+  if (mobile === 'use-default' && maskedDefault) return { useDefault: true };
+  if (!/^1\d{10}$/.test(mobile)) throw new Error('手机号必须为 11 位数字。');
+  return mobile;
 }

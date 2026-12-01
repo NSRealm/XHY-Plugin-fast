@@ -1,3 +1,5 @@
+import { parseLosslessJson } from './dpapi.mjs';
+
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
   res.statusCode = status;
@@ -9,28 +11,56 @@ async function readBody(req) {
   const chunks = [];
   for await (const c of req) chunks.push(c);
   if (!chunks.length) return {};
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  return parseLosslessJson(Buffer.concat(chunks).toString('utf8'));
 }
 
 // C6, C8: web console exposes only redacted session metadata, catalog search, snapshots, ledger, and safe super-admin credential update dialog.
-export function createApiHandler({ catalog, credStore, authService, ledger }) {
+export function createApiHandler({ catalog, credStore, authService, ledger, chamberDirectory, workbenchSettings, workbenchSessions, openWorkbenchSession }) {
+  function listSessions(chamberQuery = '', offset = 0) {
+    const directory = credStore.loadChamberDirectory()?.entries;
+    return credStore.listWorkbenchAdmin({ directory, chamberQuery, offset });
+  }
+
   return async function handle(req, res) {
     try {
       const url = new URL(req.url, 'http://127.0.0.1');
       const p = url.pathname.replace(/^\/api\/xhy-admin/, '') || '/';
+      if (req.method === 'GET' && p === '/workbench-settings') {
+        return sendJson(res, 200, workbenchSettings.load());
+      }
+      if (req.method === 'POST' && p === '/workbench-settings') {
+        const settings = await readBody(req);
+        if (typeof settings?.keepOpen !== 'boolean') {
+          return sendJson(res, 400, { error: '请选择是否保持工作台开启。' });
+        }
+        return sendJson(res, 200, workbenchSettings.save(settings.keepOpen));
+      }
+      if (req.method === 'GET' && p === '/workbench-session') {
+        const association = workbenchSessions.get(url.searchParams.get('sessionId'));
+        return sendJson(res, 200, { association: association ? { shId: association.shId, chamberName: association.chamberName } : null });
+      }
+      if (req.method === 'POST' && p === '/workbench-session') {
+        return sendJson(res, 200, await openWorkbenchSession(await readBody(req)));
+      }
       if (req.method === 'GET' && p === '/overview') {
         return sendJson(res, 200, {
           frontendVersion: catalog.frontendVersion,
           observedAt: catalog.observedAt,
           catalogTotal: catalog.total,
           super: credStore.superStatus(),
-          admin: credStore.listAdmin({ includeExpired: true, limit: 50 }),
+          admin: listSessions(),
           mms: credStore.listMms({ includeExpired: true, limit: 50 }),
+          directory: chamberDirectory.status(),
         });
       }
       if (req.method === 'GET' && p === '/admin-sessions') {
         const chamberQuery = url.searchParams.get('q') || '';
-        return sendJson(res, 200, credStore.listAdmin({ chamberQuery, includeExpired: true, limit: 30 }));
+        const offset = Number(url.searchParams.get('offset'));
+        return sendJson(res, 200, listSessions(chamberQuery, Number.isSafeInteger(offset) && offset >= 0 ? offset : 0));
+      }
+      if (p === '/chamber-directory' && (req.method === 'GET' || req.method === 'POST')) {
+        if (req.method === 'POST') void chamberDirectory.sync();
+        return sendJson(res, 200, chamberDirectory.status());
       }
       if (req.method === 'GET' && p === '/find') {
         const query = url.searchParams.get('q') || '';
@@ -45,9 +75,16 @@ export function createApiHandler({ catalog, credStore, authService, ledger }) {
         return sendJson(res, 200, { items: ledger.listWrites(30) });
       }
       if (req.method === 'POST' && p === '/auth/prompt-super') {
-        const entered = authService.promptSuper();
-        const saved = credStore.saveSuperSession(entered);
+        const saved = authService.updateSuperSession();
         return sendJson(res, 200, { ok: true, ...saved });
+      }
+      if (req.method === 'POST' && p === '/auth/login-directory') {
+        const { chamber, shId } = await readBody(req);
+        const target = await chamberDirectory.resolveLoginTarget({ chamber, shId }, authService.ensureSuperSession);
+        const result = await authService.loginAdmin({
+          chamber: target.chamberName, shId: target.shId, confirmDefaultMobile: true,
+        });
+        return sendJson(res, 200, result);
       }
       if (req.method === 'POST' && p === '/auth/login-admin') {
         const { chamber, shId, branchId, adminId, mobile } = await readBody(req);

@@ -97,10 +97,24 @@ export function publicMmsIdentity(s) {
   };
 }
 
+function filterByChamberName(rows, query) {
+  const keywords = String(query).normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!keywords.length) return rows;
+  return rows.filter(row => {
+    const name = String(row.chamberName || '').normalize('NFKC').toLowerCase();
+    return keywords.every(keyword => name.includes(keyword));
+  });
+}
+
+function activeSessionsFirst(a, b) {
+  return a.expired === b.expired ? (b.savedAt || '').localeCompare(a.savedAt || '') : a.expired ? 1 : -1;
+}
+
 export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivateDir = null, protectFn = dpapiProtect } = {}) {
   const chamberDir = path.join(credRoot, 'chamber-sessions');
   const mmsDir = path.join(credRoot, 'mms-sessions');
   const superFile = path.join(credRoot, 'super-session.dpapi');
+  const directoryFile = path.join(credRoot, 'workbench-association-directory.dpapi');
   const defaultMobileFile = path.join(credRoot, 'login-mobile.dpapi');
   const chamberMobilesFile = path.join(credRoot, 'chamber-mobiles.dpapi');
 
@@ -152,32 +166,52 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
       const q = String(query).trim().toLowerCase();
       rows = rows.filter(s => s.shId === q || (s.chamberName || '').toLowerCase().includes(q) || (s.adminName || '').toLowerCase().includes(q));
     }
-    const keywords = String(chamberQuery).normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
-    if (keywords.length) {
-      rows = rows.filter(session => {
-        const name = String(session.chamberName || '').normalize('NFKC').toLowerCase();
-        return keywords.every(keyword => name.includes(keyword));
-      });
-    }
+    rows = filterByChamberName(rows, chamberQuery);
     if (!includeExpired) rows = rows.filter(s => !s.expired);
-    rows.sort((a, b) => (a.expired === b.expired ? (b.savedAt || '').localeCompare(a.savedAt || '') : a.expired ? 1 : -1));
+    rows.sort(activeSessionsFirst);
     const total = rows.length;
     return { total, items: rows.slice(0, Math.max(1, Math.min(50, limit))).map(publicAdminIdentity) };
   }
 
+  function listWorkbenchAdmin({ directory = [], chamberQuery = '', offset = 0, limit = 30 } = {}) {
+    const sessions = listAdminRaw().map(row => row.session);
+    const savedChambers = new Set(sessions.map(session => session.shId));
+    const saved = filterByChamberName(sessions, chamberQuery).sort(activeSessionsFirst).map(publicAdminIdentity);
+    const unlogged = filterByChamberName(directory.filter(entry => !savedChambers.has(entry.shId)), chamberQuery)
+      .map(({ shId, chamberName }) => ({ shId, chamberName, unlogged: true }));
+    const rows = saved.concat(unlogged);
+    return { savedTotal: sessions.length, total: rows.length, items: rows.slice(offset, offset + limit) };
+  }
+
   // C4: resolve exactly one matching association identity; fail fast on ambiguity or mismatch.
   function resolveAdminSession({ chamber, shId, branchId, adminId, allowExpired = false } = {}) {
-    if (!chamber && !shId) {
+    const requestedName = String(chamber ?? '').trim();
+    const requestedId = String(shId ?? '').trim();
+    if (!requestedName && !requestedId) {
       throw Object.assign(new Error('必须明确指定目标协会（chamber 协会名 或 shId），禁止猜测协会。'), { code: 'TARGET_REQUIRED' });
     }
     const all = listAdminRaw();
     let matches = all;
-    if (shId) {
-      matches = matches.filter(r => r.session.shId === String(shId));
-    } else if (chamber) {
-      const q = String(chamber).trim();
-      const exact = matches.filter(r => r.session.chamberName === q);
-      matches = exact.length ? exact : matches.filter(r => (r.session.chamberName || '').includes(q));
+    if (requestedName) {
+      const exact = all.filter(r => r.session.chamberName === requestedName);
+      matches = exact.length ? exact : all.filter(r => (r.session.chamberName || '').includes(requestedName));
+    }
+    if (requestedId) {
+      const byId = all.filter(r => r.session.shId === requestedId);
+      if (requestedName && (matches.length || byId.length) && !matches.some(r => r.session.shId === requestedId)) {
+        const associations = new Map();
+        for (const { session } of [...matches, ...byId]) {
+          associations.set(session.shId, { shId: session.shId, chamberName: session.chamberName || '' });
+        }
+        const reason = `输入的协会名称「${requestedName}」与协会编号 ${requestedId}（${byId[0]?.session.chamberName || '本机未能核对名称'}）不一致。请确认本次操作的目标协会。`;
+        throw Object.assign(new Error(reason), {
+          code: 'ASSOCIATION_CONFIRMATION_REQUIRED',
+          chamber: requestedName,
+          shId: requestedId,
+          candidates: [...associations.values()],
+        });
+      }
+      matches = byId;
     }
     if (branchId !== undefined && branchId !== null && branchId !== '') {
       matches = matches.filter(r => r.session.branchId === String(branchId));
@@ -305,6 +339,25 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     }
   }
 
+  function loadChamberDirectory() {
+    if (!fs.existsSync(directoryFile)) return null;
+    try {
+      const directory = readDpapiJsonCached(directoryFile, protectFn);
+      if (directory?.schema === 1 && Array.isArray(directory.entries)) return directory;
+    } catch {}
+    return null;
+  }
+
+  // C4, C6: only replace the protected directory if the authorizing session is still current.
+  function saveChamberDirectory(directory, session) {
+    return withFileLock(path.join(credRoot, 'super-session.lock'), credRoot, protectFn, () => {
+      const current = loadSuperSession();
+      if (current.token !== session.token || current.zToken !== session.zToken) return false;
+      writeDpapiJsonAtomic(directoryFile, directory, protectFn);
+      return true;
+    });
+  }
+
   // C2: support both default login mobile and per-association login mobile.
   function loadDefaultMobile() {
     if (!fs.existsSync(defaultMobileFile)) return null;
@@ -348,7 +401,9 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
       return { mobile: String(explicitMobile), source: 'explicit' };
     }
     const all = listAdminRaw();
-    const matched = all.find(r => (shId && r.session.shId === String(shId)) || (chamber && r.session.chamberName === String(chamber)));
+    const matched = all.find(({ session }) => shId
+      ? session.shId === String(shId)
+      : chamber && session.chamberName === String(chamber));
     if (matched && /^1\d{10}$/.test(String(matched.session.loginMobile || ''))) {
       return { mobile: String(matched.session.loginMobile), source: 'association-session' };
     }
@@ -465,6 +520,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     chamberDir,
     mmsDir,
     listAdmin,
+    listWorkbenchAdmin,
     resolveAdminSession,
     saveAdminSession,
     expireAdminSession,
@@ -472,6 +528,8 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     saveSuperSession,
     expireSuperSession,
     superStatus,
+    loadChamberDirectory,
+    saveChamberDirectory,
     loadDefaultMobile,
     saveDefaultMobile,
     saveChamberMobile,
