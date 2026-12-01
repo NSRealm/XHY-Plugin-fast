@@ -1,12 +1,12 @@
 {
   "name": "shanghuiyi-admin-tools",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "private": true,
   "description": "协会易 DeepSeek Harness 原生插件",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/remingtonuha54768-web/XHY-plugin-v1.git"
+    "url": "git+https://github.com/NSRealm/XHY-Plugin-fast.git"
   },
   "keywords": [
     "dsh",
@@ -36,7 +36,7 @@
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": []
+      "inject": ["@deepseek-ai/dsh-client-ui-sidebar-right"]
     }
   },
   "engines": {

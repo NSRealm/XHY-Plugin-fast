@@ -163,6 +163,28 @@ test('C1: self-contained catalog, lossless tool contracts, multipart upload, sin
     const src = fs.readFileSync(path.join(ROOT, 'dsh-plugin/client.js'), 'utf8');
     new Function(src)();
     assert.equal(loadedClient?.id, 'shanghuiyi-admin-tools');
+
+    const client = loadedClient.factory(() => ({}));
+    const types = [];
+    const bodies = [];
+    assert.deepEqual(client.inject, ['slots', 'sidebarRightTabs']);
+    client.apply({
+      effect: register => register(),
+      sidebarRightTabs: { register: type => types.push(type) },
+      slots: {
+        inject(name, register) {
+          assert.equal(name, 'sidebar.right.pane.tab');
+          return register();
+        },
+        register(slot, Body) { bodies.push({ slot, Body }); },
+      },
+    });
+    assert.equal(types.length, 1);
+    assert.equal(types[0].title(), '协会易工作台');
+    assert.deepEqual(types[0].guide.map(entry => entry.title()), ['协会易工作台']);
+    assert.equal(bodies.length, 1);
+    assert.deepEqual(bodies[0].slot, { name: 'sidebar.right.pane.tab', key: types[0].id });
+    assert.equal(typeof bodies[0].Body, 'function');
   } finally {
     delete globalThis.window;
   }

@@ -7,6 +7,9 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const { createElement: h, useState, useEffect, useCallback } = React;
     const API_BASE = '/api/xhy-admin';
+    const WORKBENCH_ID = 'xhy-admin';
+    const WORKBENCH_TITLE = '协会易工作台';
+    const TAB_BODY_SLOT = 'sidebar.right.pane.tab';
 
     async function api(route, options) {
       const res = await fetch(API_BASE + route, { credentials: 'same-origin', ...options });
@@ -73,24 +76,26 @@ window.__ModuleLoader__.load({
         } catch (e) { setStatus('重登失败：' + e.message); }
       }
 
-      const rowStyle = { padding: '6px 8px', borderBottom: '1px solid rgba(128,128,128,0.2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' };
-      const btnStyle = { padding: '5px 10px', cursor: 'pointer' };
+      const rowStyle = { padding: '6px 8px', borderBottom: '1px solid rgba(128,128,128,0.2)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' };
+      const rowTextStyle = { flex: '1 1 10rem', minWidth: 0 };
+      const btnStyle = { padding: '5px 10px', cursor: 'pointer', flexShrink: 0, whiteSpace: 'nowrap' };
 
-      return h('div', { style: { padding: '16px', fontFamily: 'system-ui, sans-serif' } },
-        h('h3', { style: { marginTop: 0 } }, '协会易工作台'),
-        h('div', { style: { marginBottom: '10px', fontSize: '13px', opacity: 0.85 } }, status),
+      return h('div', { style: { height: '100%', boxSizing: 'border-box', overflow: 'auto', overflowWrap: 'anywhere', padding: '12px' } },
+        h('div', { role: 'status', style: { marginBottom: '10px', fontSize: '13px', opacity: 0.85 } }, status),
         h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' } },
           h('button', { style: btnStyle, onClick: refresh }, '刷新会话'),
           h('button', { style: btnStyle, onClick: onPromptSuper }, '更新超管凭证'),
           h('button', { style: btnStyle, onClick: onShowSnapshots }, '改前快照'),
         ),
-        h('div', { style: { display: 'flex', gap: '8px', marginBottom: '12px' } },
+        h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' } },
           h('input', {
+            type: 'search',
+            'aria-label': '搜索协会易接口',
             value: query,
             onChange: e => setQuery(e.target.value),
             onKeyDown: e => { if (e.key === 'Enter') void onSearch(); },
-            placeholder: '搜索全部 1,931+ 协会易接口（如：高级会员、开票、专委会、SSL）',
-            style: { flex: 1, padding: '6px 8px' },
+            placeholder: '如：高级会员、开票',
+            style: { flex: '1 1 9rem', minWidth: 0, padding: '6px 8px' },
           }),
           h('button', { style: btnStyle, onClick: onSearch }, '搜索接口'),
         ),
@@ -102,30 +107,40 @@ window.__ModuleLoader__.load({
         )),
         snapshots && h('div', null, snapshots.length ? snapshots.map(s =>
           h('div', { key: s.snapshotId, style: rowStyle },
-            h('span', null, `${s.snapshotId} | ${s.chamberName || s.shId} | ${s.routePath} | ${s.createdAt}`)
+            h('span', { style: rowTextStyle }, `${s.snapshotId} | ${s.chamberName || s.shId} | ${s.routePath} | ${s.createdAt}`)
           )
         ) : h('div', { style: { opacity: 0.7 } }, '暂无改前快照记录。')),
         !searchItems && !snapshots && overview && h('div', null, (overview.admin?.items || []).slice(0, 30).map(s =>
           h('div', { key: `${s.shId}_${s.branchId}_${s.adminId}`, style: rowStyle },
-            h('span', null, `${s.chamberName || s.shId} (shId=${s.shId}, branch=${s.branchId}, ${s.adminName}) ${s.expired ? '[已过期]' : '[有效]'}`),
+            h('span', { style: rowTextStyle }, `${s.chamberName || s.shId} (shId=${s.shId}, branch=${s.branchId}, ${s.adminName}) ${s.expired ? '[已过期]' : '[有效]'}`),
             h('button', { style: btnStyle, onClick: () => void onRelogin(s) }, s.expired ? '重新登录' : '刷新登录'),
           )
         ))
       );
     }
 
-    exports.name = 'xhy-admin';
-    exports.inject = ['slots'];
+    exports.name = WORKBENCH_ID;
+    exports.inject = ['slots', 'sidebarRightTabs'];
     exports.apply = function apply(ctx) {
-      if (!ctx?.slots) return;
-      ctx.slots.inject('settings.section', () =>
+      ctx.effect(() => ctx.slots.inject(TAB_BODY_SLOT, () =>
         ctx.slots.register({
-          name: 'settings.section',
-          id: 'xhy-admin',
+          name: TAB_BODY_SLOT,
+          key: WORKBENCH_ID,
+        }, XhyWorkbench)
+      ), 'xhy-admin: workbench tab body');
+
+      ctx.effect(() => ctx.sidebarRightTabs.register({
+        id: WORKBENCH_ID,
+        kind: WORKBENCH_ID,
+        title: () => WORKBENCH_TITLE,
+        keepMounted: true,
+        guide: [{
+          id: 'workbench',
           order: 36,
-          label: () => '协会易工作台',
-        }, props => h(XhyWorkbench, props))
-      );
+          title: () => WORKBENCH_TITLE,
+          description: () => '查看会话、搜索接口和改前快照',
+        }],
+      }), 'xhy-admin: workbench tab type');
     };
     return module.exports;
   },
