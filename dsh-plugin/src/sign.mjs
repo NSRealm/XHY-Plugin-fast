@@ -2,11 +2,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { localCredRoot } from './dpapi.mjs';
+import { assertAdminSessionUsable, DEFAULT_CONSOLE_VERSION } from './credentials.mjs';
 
 export const ADMIN_ORIGIN = 'https://www.shanghuiyi.com';
 export const MMS_ORIGIN = 'https://mms.xiehuiyi.com';
 
-const SERVICE_PREFIX = {
+export const SERVICE_PREFIX = Object.freeze({
   admin: '/admin',
   resource: '/resource',
   'inner-admin': '/inner-admin',
@@ -15,7 +16,7 @@ const SERVICE_PREFIX = {
   super: '',
   'super-admin-path': '/admin',
   mms: '',
-};
+});
 
 function emojiEncode(e) {
   return e.replace(/(?:\uD83D[\uDE00-\uDE4F])|(?:\uD83C[\uDF00-\uDFFF]|\uD83D[\uDC00-\uDDFF])|(?:\uD83D[\uDE80-\uDEFF])|(?:\uD83C[\uDDE0-\uDDFF])|[\u2600-\u26FF]|[\u2700-\u27BF]|(?:\uD83E[\uDD00-\uDDFF])|(?:\uD83E[\uDE70-\uDEFF])|[\uFE00-\uFE0F]|(?:[\uD840-\uD868][\uDC00-\uDFFF]|\uD869[\uDC00-\uDEDF])|(?:\uD869[\uDF00-\uDFFF]|[\uD86A-\uD86C][\uDC00-\uDFFF]|\uD86D[\uDC00-\uDF3F])|(?:\uD86D[\uDF40-\uDFFF]|[\uD86E[\uDC00-\uDC1F])|(?:\uD86E[\uDC20-\uDFFF]|[\uD86F-\uD872][\uDC00-\uDFFF]|\uD873[\uDC00-\uDEAF])|(?:\uD873[\uDEB0-\uDFFF]|[\uD874-\uD879][\uDC00-\uDFFF]|\uD87A[\uDC00-\uDFEF])|(?:[\uD880-\uD883][\uDC00-\uDFFF]|\uD884[\uDC00-\uDF4F])|(?:\uD884[\uDF50-\uDFFF]|[\uD885-\uD887][\uDC00-\uDFFF]|\uD888[\uDC00-\uDFAF])/g, c => encodeURIComponent(c));
@@ -155,7 +156,6 @@ export function buildSignedRequest({ service = 'admin', authKind, method = 'GET'
       throw new Error(`超管参数 shId(${params.shId}) 与目标协会(${expectedShId})不一致，已拦截。`);
     }
     headers.Authorization = 'Bearer ' + session.token;
-    headers['z-token'] = session.zToken;
     headers.Origin = ADMIN_ORIGIN;
     headers.Referer = ADMIN_ORIGIN + '/super/';
     Object.assign(headers, signParams(scopedParams));
@@ -170,8 +170,7 @@ export function buildSignedRequest({ service = 'admin', authKind, method = 'GET'
     if (!finalShId || !/^\d+$/.test(finalShId)) throw new Error('超管字段接口必须显式指定数字 shId。');
     scopedParams = { ...params, shId: finalShId };
     headers.Authorization = 'Bearer ' + session.token;
-    headers['Z-TOKEN'] = session.zToken;
-    headers['X-CONSOLE-VERSION'] = consoleVersion || '5.10.0.1110.1820';
+    headers['X-CONSOLE-VERSION'] = consoleVersion || DEFAULT_CONSOLE_VERSION;
     headers.Origin = ADMIN_ORIGIN;
     headers.Referer = ADMIN_ORIGIN + '/console/';
     Object.assign(headers, signParams(scopedParams));
@@ -184,10 +183,10 @@ export function buildSignedRequest({ service = 'admin', authKind, method = 'GET'
     if (session.userAgent) headers['User-Agent'] = session.userAgent;
     Object.assign(headers, signParams(scopedParams));
   } else {
+    assertAdminSessionUsable(session);
     scopedParams = scopeAdminParams(params, session);
     headers.Authorization = 'Bearer ' + session.token;
-    headers['Z-TOKEN'] = session.zToken;
-    headers['X-CONSOLE-VERSION'] = session.version || consoleVersion || '5.10.0.1110.1820';
+    headers['X-CONSOLE-VERSION'] = session.version || consoleVersion || DEFAULT_CONSOLE_VERSION;
     headers.Origin = ADMIN_ORIGIN;
     headers.Referer = ADMIN_ORIGIN + '/console/';
     if (session.userAgent) headers['User-Agent'] = session.userAgent;

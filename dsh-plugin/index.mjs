@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCatalogIndex } from './src/catalog.mjs';
+import { installCatalogDelivery } from './src/catalog-delivery.mjs';
 import { createCredentialStore } from './src/credentials.mjs';
 import { createWriteLedger } from './src/ledger.mjs';
 import { createWorkbenchSettings } from './src/workbench-settings.mjs';
@@ -18,7 +19,7 @@ export const name = 'xhy-admin';
 export const inject = [];
 
 // C1: concise fallback prompt note; all tools remain fully self-contained even if host omits systemPrompt injection.
-const SYSTEM_NOTE = '协会易插件已就绪（5工具）：用 xhy_find 1跳查1931+接口与工作流；xhy_read 直接按 chamber/shId 只读查询、分页聚合或串联；xhy_write 执行修改（可逆自动留改前快照后完成，不可逆或未知操作须人工确认）；xhy_auth 管理协会/超管/MMS凭证（滑块由人工手动完成）；xhy_workflow 运行统计/SSL/上传/文章转换/快照还原。';
+const SYSTEM_NOTE = '用 xhy_find 发现协会易操作。无参看域概览，知道域时只传 domain 取全表，复合任务并行读取所需的同版域表。域表外存时用 read 从缺少的首行分段补齐，每页从实际返回的末行加一续读，按原序核对同一选择请求中的域名、catalogRev 和完整条数。补不齐时报告域名、预期条数及原因。用 ops 和选取时的 catalogRev 取详情。域不明或缺项时用任务原话 query 跨域补查，仍缺项再显式传 mode="index"。仅供发现的接口待核实，已迁移接口按替代 ID 取详情。xhy_read 支持按协会查询、分页和串联；xhy_write 对可逆操作留改前快照，对不可逆或未知操作请求人工确认；xhy_auth 管理凭证，滑块由人工完成；xhy_workflow 运行组合流程。';
 
 export function createRuntime({ credRoot, stateDir, catalogFile, fetcher, protectFn, promptSuper, promptMobile, launchBrowser, COS } = {}) {
   const catalog = createCatalogIndex(catalogFile);
@@ -76,6 +77,7 @@ export function apply(ctx, config = {}) {
   } });
 
   if (typeof ctx.inject === 'function') {
+    const requestIndex = installCatalogDelivery(ctx, runtime.catalog);
     ctx.inject(['sessions', 'sessionController', 'workspaceRegistry'], scoped => {
       scoped.effect(() => {
         const restoreSessionCreation = runtime.workbenchSessions.protectOrdinaryDrafts(scoped);
@@ -107,6 +109,7 @@ export function apply(ctx, config = {}) {
         ...runtime,
         requestApproval: req => requestApproval?.(req) ?? 'unavailable',
         askUser: req => askUser?.(req),
+        requestIndex,
       });
       for (const tool of tools) scoped.tools.register(tool);
       logger.info?.(`xhy-admin: registered ${tools.length} tools (${runtime.catalog.total} catalog operations)`);

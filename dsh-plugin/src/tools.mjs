@@ -22,8 +22,40 @@ function compactText(value) {
   return [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(toLosslessJson(value)) }];
 }
 
+function findCatalog(catalog, requestIndex, { mode, domain, query, service, effect, limit, ops, catalogRev }, exec) {
+  const keyword = query?.trim() || '';
+  const hasFilters = service !== undefined || effect !== undefined || limit !== undefined;
+  const hasSearch = (mode ? query !== undefined : Boolean(keyword)) || hasFilters;
+  const hasDomain = domain !== undefined;
+  const hasOps = ops !== undefined;
+
+  if (mode === 'details' || (!mode && hasOps)) {
+    if (hasSearch || hasDomain || !Array.isArray(ops) || !ops.length || ops.some(id => typeof id !== 'string' || !id.trim())) {
+      return '用法：详情请求传非空 ops 数组，可附 catalogRev。';
+    }
+    if (catalogRev !== undefined && catalogRev !== catalog.catalogRev) {
+      return `目录版本已变更，当前 catalogRev=${catalog.catalogRev}。请重新读取所选域或重做原查询后核对操作 ID。`;
+    }
+    return catalog.details(ops);
+  }
+
+  if (mode === 'index') {
+    if (hasSearch || hasDomain || hasOps || catalogRev !== undefined) return '用法：全库兜底单独传 mode="index"。';
+    return requestIndex?.(exec) ?? `当前上下文未能完整载入协会易操作目录（${catalog.total} 项）。宿主的全文注入或核验不可用，可按域取表或跨域补查。`;
+  }
+
+  if (catalogRev !== undefined) return '用法：catalogRev 用于附带 ops 的详情请求。';
+  if (mode === 'domain' || (!mode && hasDomain && !hasSearch)) {
+    if (hasSearch || hasOps) return '用法：按域取全表只传 domain，可附 mode="domain"。筛选请省略 mode 并使用关键词或旧筛选参数。';
+    return catalog.domainTable(domain) ?? `请选择一个实际域名。\n${catalog.overview()}`;
+  }
+  if (mode) return '用法：单传 domain 取全表，传 query 补查，传 ops 取详情，或显式传 mode="index"。';
+  if (hasSearch) return catalog.candidates({ query: keyword, domain, service, effect, limit });
+  return catalog.overview();
+}
+
 // C1: self-contained 5-tool surface with compact outputs and zero dependency on host source files or external docs.
-export function createXhyTools({ catalog, credStore, authService, http, workflows, ledger, workbenchSessions, requestApproval, askUser }) {
+export function createXhyTools({ catalog, credStore, authService, http, workflows, ledger, workbenchSessions, requestApproval, askUser, requestIndex }) {
   const outSpec = { schema: { type: 'object', additionalProperties: true }, render: (_a, v) => compactText(v) };
   const textSpec = { schema: { type: 'string' }, render: (_a, v) => compactText(v) };
   const wrapObj = fn => async (args, exec) => toLosslessJson(await fn(args, exec));
@@ -70,16 +102,19 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
   return [
     {
       name: 'xhy_find',
-      description: '1跳搜索协会易全部后台网页接口(1897+)、超管、MMS申请人接口及组合工作流，返回极简TypeScript签名与可逆性标签(read/reversible/irreversible/unknown)。',
+      description: '选协会易接口或工作流。先只传 domain 取全表，例如 {"domain":"activity"}；无参看域概览，多域可并行读取。用 ops 批量取所选 ID 的详情，带回选取时的 catalogRev。归属不明或域内缺项时用 query 跨域补查，仍缺项才显式使用 mode="index"。',
       parameters: {
         type: 'object',
         additionalProperties: false,
         properties: {
-          query: { type: 'string', description: '中文业务意图、关键词或接口路径（如"高级会员人数"、"/job/listV2"、"开票"、"SSL"）；留空返回各业务域总览' },
-          domain: { type: 'string', description: '可选业务域过滤：member/activity/cert/invoice/article/questionnaire/album/journal/person/site/branch/declare/super/system' },
-          service: { type: 'string', enum: ['all', 'admin', 'super', 'super-admin-path', 'mms', 'resource', 'local'], description: '可选服务过滤，默认 all' },
-          effect: { type: 'string', enum: ['all', 'read', 'write'], description: '可选读写过滤，默认 all' },
-          limit: { type: 'integer', minimum: 1, maximum: 15, description: '返回条数，默认 6' },
+          domain: { type: 'string', description: '单独传一个概览中的准确域名取该域全表，例如 activity、member。与关键词或旧筛选参数同用时只限定候选范围。' },
+          mode: { type: 'string', enum: ['domain', 'details', 'index'], description: 'domain 等价于单传 domain，details 等价于传 ops，index 显式请求全库兜底。' },
+          ops: { type: 'array', minItems: 1, items: { type: 'string', minLength: 1 }, description: '从域表或候选中选出的准确操作 ID，也可直接填写已知 ID。' },
+          catalogRev: { type: 'string', description: '选出 ops 时的目录版本，直接查已知 ID 可省略。' },
+          query: { type: 'string', description: '补查用的业务原话、关键词或接口路径。仅传空白 query 等同无参。' },
+          service: { type: 'string', enum: ['all', ...catalog.services], description: '候选服务过滤，默认 all。' },
+          effect: { type: 'string', enum: ['all', 'read', 'write'], description: '候选读写过滤，默认 all。' },
+          limit: { type: 'integer', minimum: 1, maximum: 15, description: '仅用于候选条数，默认 12。' },
         },
       },
       output: textSpec,
@@ -87,8 +122,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
       timeoutMs: 10000,
       async execute(args, exec) {
         exec?.signal?.throwIfAborted?.();
-        const res = catalog.find(args || {});
-        return catalog.formatCompact(res);
+        return findCatalog(catalog, requestIndex, args ?? {}, exec);
       },
     },
     {

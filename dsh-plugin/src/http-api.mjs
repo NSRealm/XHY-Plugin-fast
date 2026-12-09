@@ -46,6 +46,7 @@ export function createApiHandler({ catalog, credStore, authService, ledger, cham
         return sendJson(res, 200, {
           frontendVersion: catalog.frontendVersion,
           observedAt: catalog.observedAt,
+          catalogRelease: catalog.catalogRelease,
           catalogTotal: catalog.total,
           super: credStore.superStatus(),
           admin: listSessions(),

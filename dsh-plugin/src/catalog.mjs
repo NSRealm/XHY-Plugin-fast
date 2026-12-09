@@ -1,8 +1,69 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const DEFAULT_CATALOG_FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../data/catalog.json');
+
+const DOMAIN_DESCRIPTIONS = new Map(Object.entries({
+  activity: '活动、报名、签到与现场运营',
+  activityVote: '活动表决任务',
+  actorType: '从业类型维护',
+  album: '相册、视频与图片',
+  article: '文章、资讯与发布审核',
+  branch: '分会、分支机构与组织管理',
+  cert: '证书模板、审核、颁发与查询',
+  committeeActivityTopic: '专委会活动主题',
+  commonMenu: '协会常用菜单',
+  declare: '项目申报、申请人、评审与表决',
+  document: '文档与文件配置',
+  expertApplyType: '专家申请类型',
+  invoice: '订单、发票、支付与开票',
+  journal: '会刊',
+  member: '会员、等级、职务、会费与入退会',
+  person: '个人、单位、人员资料与联系人',
+  practitionerType: '从业类型查询',
+  productLib: '产品库',
+  questionnaire: '问卷、表单、考试与答卷',
+  secretariatDept: '秘书处部门',
+  sign: '签名码与签名状态',
+  site: '官网、栏目、域名与证书部署',
+  system: '系统、身份、权限、配置与通用服务',
+}));
+
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+const indexField = value => String(value ?? '').replace(/\r\n|[\r\n\t]/g, ' ');
+
+function indexRow(entry) {
+  const fields = [indexField(entry.id), indexField(entry.summary)];
+  if (entry.keywords?.length) fields.push(entry.keywords.map(indexField).join('、'));
+  return fields.join('\t');
+}
+
+function detail(entry) {
+  const { id, summary, kind, domain, effect, verified, sig, tips, discoveryOnly, discoveryReason, supersededBy } = entry;
+  const hints = [];
+  if (supersededBy) hints.push('已迁移，请按替代 ID 重新取详情。');
+  else if (discoveryOnly) hints.push('仅供发现，执行工具会拦截此接口。');
+  else {
+    if (kind === 'workflow') hints.push('通过 xhy_workflow 传 name 调用。');
+    else if (effect === 'read') hints.push('通过 xhy_read 传 op 查询。');
+    else hints.push('通过 xhy_write 传 op。');
+    if (effect === 'reversible') hints.push('可逆写入前先留存改前快照。');
+    else if (effect !== 'read') hints.push('实际执行前须由用户明确确认。');
+  }
+  if (sig === '(p?: Record<string, any>)') hints.push('目录尚未列明具体参数。');
+
+  const result = { id, summary, kind, domain, effect, verified, sig, tips, discoveryOnly, discoveryReason, supersededBy, hints };
+  if (kind !== 'endpoint') return result;
+
+  const { service, method, encoding, pathKind, path, queryFields, associationOnly } = entry;
+  if (!path) hints.push('需先核实具体路径。');
+  const placeholders = pathKind === 'template' && path
+    ? [...new Set(Array.from(path.matchAll(/\{([^{}]+)\}/g), match => match[1]))]
+    : undefined;
+  return { ...result, service, method, encoding, pathKind, path, placeholders, queryFields, associationOnly };
+}
 
 const SYNONYMS = [
   ['高级会员', ['会员等级', 'job', 'jobId', 'memberList', 'stats']],
@@ -64,23 +125,57 @@ function expandQuery(query) {
   return { base, expanded: [...extra] };
 }
 
+const ACTION_CUES = [
+  ['export', /导出|导出来|导成表/],
+  ['sync', /同步|补齐/],
+  ['save', /保存|存下来/],
+  ['read', /查询|查一查|查看|看看|哪些|多少|给我看/],
+  ['update', /更新|修改|调整|更换|编辑|改完/],
+  ['delete', /删除|移除/],
+  ['create', /新增|新建|创建|添加|发起/],
+];
+
+export function catalogRequestPath(service, routePath) {
+  if (service !== 'admin' || !routePath?.startsWith('/') || routePath.startsWith('//')) return routePath;
+  const prefixed = routePath.startsWith('/admin/') ? routePath : '/admin' + routePath;
+  return prefixed.replace(/\/{2,}/g, '/').replace(/\/+$/, '');
+}
+
+export function pathMatchesEntry(entry, path) {
+  if (!entry.path || !path) return true;
+  const expected = catalogRequestPath(entry.service, entry.path);
+  const provided = catalogRequestPath(entry.service, path);
+  if (expected === provided) return true;
+  if (!expected.includes('{')) return false;
+  const pattern = expected.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{[^}]+\}/g, '[^/]+');
+  return new RegExp('^' + pattern + '$').test(provided);
+}
+
 // C1: self-contained in-memory catalog compiled into the plugin bundle; zero source-code or external-doc dependency.
 export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
-  const raw = JSON.parse(fs.readFileSync(catalogFile, 'utf8'));
+  const bytes = fs.readFileSync(catalogFile);
+  const raw = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
+  const catalogRev = sha256(bytes);
   const entries = raw.entries || [];
+  // C8: a gated template is discoverable, but passing a concrete path must still hit its gate.
+  const gatedTemplates = entries.filter(e => e.discoveryOnly && e.path?.includes('{'));
   const byId = new Map();
   const byPath = new Map();
   const docTokens = [];
   const df = new Map();
-  const domainCounts = new Map();
+  const byDomain = new Map();
+  let fullIndex;
 
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
+    // C1: an operation must appear once across the domain and full indexes.
+    if (byId.has(e.id)) throw new Error(`目录含重复操作 ID「${e.id}」。`);
     byId.set(e.id, e);
-    const pKey = `${e.service}:${e.path}`;
+    const pKey = [e.service, catalogRequestPath(e.service, e.path)].join(':');
     if (!byPath.has(pKey)) byPath.set(pKey, []);
     byPath.get(pKey).push(e);
-    domainCounts.set(e.domain, (domainCounts.get(e.domain) || 0) + 1);
+    if (!byDomain.has(e.domain)) byDomain.set(e.domain, []);
+    byDomain.get(e.domain).push(e);
 
     const text = [e.id, e.path, e.name, e.domain, e.summary, ...(e.keywords || []), e.sig, e.tips || ''].join(' ');
     const toks = tokenize(text);
@@ -90,13 +185,19 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
   }
 
   const N = entries.length || 1;
+  const domains = [...byDomain.keys()].sort();
+  const domainCounts = Object.fromEntries(domains.map(domain => [domain, byDomain.get(domain).length]));
+  const services = [...new Set(entries.map(entry => entry.service))].sort();
 
   function find({ query = '', domain = '', service = 'all', effect = 'all', limit = 6 } = {}) {
     const k = Math.max(1, Math.min(15, Number(limit) || 6));
     const qStr = String(query || '').trim();
+    const qLower = qStr.toLowerCase();
+    const request = /^(GET|POST|PUT|DELETE|PATCH)\s+(\/\S+)$/i.exec(qStr);
     const filteredIdx = [];
     for (let i = 0; i < entries.length; i++) {
       const e = entries[i];
+      if (e.supersededBy && !request && e.id.toLowerCase() !== qLower) continue;
       if (domain && e.domain !== domain) continue;
       if (service && service !== 'all' && e.service !== service) continue;
       if (effect === 'read' && e.effect !== 'read') continue;
@@ -109,11 +210,21 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
         .map(i => entries[i])
         .sort((a, b) => (b.kind === 'workflow' ? 2 : b.verified ? 1 : 0) - (a.kind === 'workflow' ? 2 : a.verified ? 1 : 0))
         .slice(0, k);
-      return { totalMatched: filteredIdx.length, items: top, domains: Object.fromEntries([...domainCounts.entries()].sort()) };
+      return { totalMatched: filteredIdx.length, items: top, domains: { ...domainCounts } };
+    }
+
+    if (request) {
+      const method = request[1].toUpperCase();
+      const items = filteredIdx.map(i => entries[i]).filter(e => (
+        e.method === method && e.path &&
+        catalogRequestPath(e.service, e.path) === catalogRequestPath(e.service, request[2])
+      ));
+      return { totalMatched: items.length, items: items.slice(0, k) };
     }
 
     const { base, expanded } = expandQuery(qStr);
-    const qLower = qStr.toLowerCase();
+    const intent = ACTION_CUES.find(([, cue]) => cue.test(qStr));
+    const context = intent ? tokenize(qStr.replace(intent[1], '')) : [];
     const scored = [];
 
     for (const i of filteredIdx) {
@@ -138,8 +249,12 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
 
       if (score <= 0) continue;
       if (e.kind === 'workflow') score *= 2.2;
-      else if (e.verified) score *= 1.8;
-      else if (e.sig === '(p?: Record<string, any>)') score *= 0.75;
+      else if (e.verified) score *= 1.25;
+      else if (!e.searchAction && e.sig === '(p?: Record<string, any>)') score *= 0.75;
+      if (intent && e.searchAction) {
+        if (intent[0] === e.searchAction && context.filter(token => tSet.has(token)).length >= 2) score *= 2;
+        else if (intent[0] !== e.searchAction) score *= 0.7;
+      }
       scored.push({ entry: e, score });
     }
 
@@ -153,11 +268,12 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
   function lookup({ op, path: routePath, service = 'admin', method } = {}) {
     if (op && byId.has(op)) return byId.get(op);
     if (routePath) {
-      const list = byPath.get(`${service}:${routePath}`) || entries.filter(e => e.path === routePath);
+      const list = byPath.get([service, catalogRequestPath(service, routePath)].join(':')) || [];
       if (method) {
-        const m = String(method).toUpperCase();
-        const exact = list.find(e => e.method === m);
-        if (exact) return exact;
+        const verb = String(method).toUpperCase();
+        return list.find(e => e.method === verb) ||
+          gatedTemplates.find(e => e.service === service && e.method === verb && pathMatchesEntry(e, routePath)) ||
+          null;
       }
       if (list.length) return list[0];
     }
@@ -173,24 +289,81 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
     lines.push(`matched=${result.totalMatched} showing=${result.items.length}`);
     for (let i = 0; i < result.items.length; i++) {
       const e = result.items[i];
-      const tag = e.effect === 'read' ? 'read' : e.effect === 'reversible' ? 'reversible(auto+snapshot)' : e.effect === 'irreversible' ? 'irreversible(confirm)' : 'unknown(confirm)';
+      const tag = e.supersededBy ? '已迁移至 ' + e.supersededBy
+        : e.discoveryOnly ? '仅供发现'
+        : e.effect === 'read' ? 'read'
+        : e.effect === 'reversible' ? 'reversible(auto+snapshot)'
+        : e.effect === 'irreversible' ? 'irreversible(confirm)' : 'unknown(confirm)';
       const head = e.kind === 'workflow'
         ? `[${i + 1}] ${e.id} | WORKFLOW | ${tag}`
-        : `[${i + 1}] ${e.id} | ${e.service} ${e.method}(${e.encoding}) ${e.path || '(dynamic)'} | ${tag}${e.verified ? '' : ' [unverified-frontend]'}`;
+        : `[${i + 1}] ${e.id} | ${e.service} ${e.method}(${e.encoding}) ${e.path || '(dynamic)'} | ${tag}${e.verified || e.discoveryOnly ? '' : ' [unverified-frontend]'}`;
       lines.push(head);
       lines.push(`  ${e.summary}`);
       if (e.sig) lines.push(`  sig: ${e.sig}`);
       if (e.tips) lines.push(`  tip: ${e.tips}`);
+      if (!e.supersededBy && e.discoveryReason) lines.push('  ' + e.discoveryReason);
     }
     return lines.join('\n');
   }
 
+  function overview() {
+    const header = `mode=overview catalogRev=${catalogRev} total=${entries.length} domains=${domains.length}`;
+    return [header, ...domains.map(domain => {
+      const list = byDomain.get(domain);
+      const example = list.find(entry => entry.verified) ?? list[0];
+      const description = DOMAIN_DESCRIPTIONS.get(domain) ?? indexField(example.summary);
+      return `${domain}\t${list.length}\t${description}`;
+    })].join('\n');
+  }
+
+  function domainTable(domain) {
+    const list = byDomain.get(domain);
+    if (!list) return undefined;
+    return [
+      `mode=domain domain=${domain} catalogRev=${catalogRev} count=${list.length}`,
+      ...list.map(entry => `${indexField(entry.id)}:${indexField(entry.summary)}`),
+    ].join('\n');
+  }
+
+  function candidates({ query, domain, service, effect, limit = 12 }) {
+    const result = find({ query, domain, service, effect, limit });
+    const scope = JSON.stringify({ domain: domain || 'all', service: service || 'all', effect: effect || 'all' });
+    return [
+      `mode=candidates catalogRev=${catalogRev} scope=${scope} matched=${result.totalMatched} showing=${result.items.length}`,
+      ...result.items.map(indexRow),
+    ].join('\n');
+  }
+
+  function details(ops) {
+    const items = [...new Set(ops)].map(id => {
+      const entry = lookup({ op: id });
+      return entry ? detail(entry) : { id, error: '未找到操作 ID。' };
+    });
+    return JSON.stringify({ mode: 'details', catalogRev, items });
+  }
+
+  function getFullIndex() {
+    if (!fullIndex) {
+      const body = entries.map(indexRow).join('\n');
+      fullIndex = Object.freeze({ catalogRev, indexHash: sha256(body), count: entries.length, body });
+    }
+    return fullIndex;
+  }
+
   return {
-    frontendVersion: raw.frontendVersion,
-    observedAt: raw.observedAt,
+    frontendVersion: raw.legacyObservation?.frontendVersion ?? raw.frontendVersion,
+    observedAt: raw.interfaceSource?.frozenAt?.slice(0, 10) ?? raw.observedAt,
+    catalogRelease: raw.interfaceSource?.release ?? null,
+    catalogRev,
     total: entries.length,
+    services,
     find,
     lookup,
     formatCompact,
+    overview,
+    domainTable,
+    candidates,
+    details,
+    getFullIndex,
   };
 }

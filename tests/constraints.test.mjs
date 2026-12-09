@@ -1,13 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { apply, createApiHandler, createRuntime, createXhyTools } from '../dsh-plugin/index.mjs';
+import { createCatalogIndex } from '../dsh-plugin/src/catalog.mjs';
+import { installCatalogDelivery } from '../dsh-plugin/src/catalog-delivery.mjs';
 import { redact } from '../dsh-plugin/src/dpapi.mjs';
 import { createWriteLedger } from '../dsh-plugin/src/ledger.mjs';
-import { signParams } from '../dsh-plugin/src/sign.mjs';
+import { buildSignedRequest, signParams } from '../dsh-plugin/src/sign.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -56,10 +60,240 @@ async function workbenchRequest(handler, route, body) {
   return { status: response.statusCode, data: JSON.parse(response.payload) };
 }
 
+test('C1: packaged Chinese descriptions lead discovery to the requested endpoint', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect });
+  const find = createXhyTools(runtime).find(tool => tool.name === 'xhy_find');
+  const cases = [
+    ['活动发布审核列表', 'activity.auditList'],
+    ['查询文章审核列表', 'infoApp.article.auditList'],
+    ['删除流程表单', 'process.deleteForm'],
+    ['编辑流程表单', 'process.updateForm'],
+    ['图片资源列表', 'CosInfo.getFileListByShId'],
+    ['查询 COS 视频文件', 'CosInfo.getVideoList'],
+    ['校验会员编号', 'memberNo.judgeMemberNo'],
+    ['导出会员名单', 'user.getUserListForExport'],
+    ['修改活动报名人员的排序号', 'signUp.updateSort'],
+    ['查这场活动设置了哪些报名收费项目。', 'signUp.feeList'],
+    ['查询分会会员人数统计', 'dashboard.memberCount'],
+  ];
+  for (const [query, id] of cases) {
+    const result = await find.execute({ query, limit: 1 });
+    assert.equal(result.split('\n')[1]?.split('\t')[0], id, query);
+  }
+});
+
+test('C1: xhy_find delivers complete, same-version domain tables and separate candidates and details', async () => {
+  const catalog = createCatalogIndex();
+  const find = createXhyTools({ catalog }).find(tool => tool.name === 'xhy_find');
+  const bytes = fs.readFileSync(path.join(ROOT, 'data', 'catalog.json'));
+  const { entries } = JSON.parse(bytes);
+  const revision = createHash('sha256').update(bytes).digest('hex');
+  const strip = value => value.replace(/\r\n|[\r\n\t]/g, ' ');
+  const domains = [...new Set(entries.map(entry => entry.domain))].sort();
+  const overview = await find.execute({});
+  const [heading, ...rows] = overview.split('\n');
+  assert.equal(heading, `mode=overview catalogRev=${revision} total=${entries.length} domains=${domains.length}`);
+  assert.deepEqual(rows.map(row => row.split('\t')[0]), domains);
+  assert.equal(await find.execute({ query: '  ' }), overview);
+  assert.match(await find.execute({ mode: 'domain', domain: 'not-a-domain' }), /mode=overview/);
+  assert.match(await find.execute({ mode: 'domain' }), /mode=overview/);
+  for (const args of [
+    { mode: 'domain', domain: 'activity', limit: 6 }, { mode: 'domain', domain: 'activity', query: '' },
+    { mode: 'index', service: 'admin' }, { mode: 'index', ops: ['activity.list'] },
+    { mode: 'details', ops: ['activity.list'], domain: 'activity' }, { ops: [] },
+  ]) {
+    assert.match(await find.execute(args), /^用法/);
+  }
+
+  const seen = new Set();
+  await Promise.all(domains.map(async (domain, i) => {
+    const expected = entries.filter(entry => entry.domain === domain);
+    const result = await find.execute({ domain, query: ' ' });
+    const [header, ...lines] = result.split('\n');
+    assert.equal(header, `mode=domain domain=${domain} catalogRev=${revision} count=${expected.length}`);
+    assert.deepEqual(lines, expected.map(e => `${strip(e.id)}:${strip(e.summary)}`));
+    assert.equal(rows[i].split('\t')[1], String(expected.length));
+    assert.equal(result, await find.execute({ mode: 'domain', domain }));
+    assert.ok(!result.endsWith('\n'));
+    for (const entry of expected) seen.add(entry.id);
+  }));
+  assert.equal(seen.size, entries.length);
+  const query = '会员名单 会员等级';
+  const candidate = await find.execute({ query });
+  assert.match(candidate, /mode=candidates.*showing=12/);
+  assert.equal(candidate.split('\n').length, 13);
+  assert.equal((await find.execute({ query, limit: 15 })).split('\n').length, 16);
+  assert.match(await find.execute({ domain: 'member', service: 'admin', effect: 'read', limit: 1 }),
+    /scope=\{"domain":"member","service":"admin","effect":"read"\}.*showing=1/);
+
+  const ops = ['signUp.feeList', 'missing', 'activity._id_.detailV3', 'signUp.feeList', 'requestOptionUrl',
+    'expert.exportExpert', 'cert.classificationFields.post', 'workflow.member.stats'];
+  const details = JSON.parse(await find.execute({ mode: 'details', ops, catalogRev: revision }));
+  assert.equal(details.catalogRev, revision);
+  assert.deepEqual(details.items.map(item => item.id), [...new Set(ops)]);
+  const [fee, missing, template, dynamic, migrated, gated, workflow] = details.items;
+  assert.deepEqual([fee.kind, fee.domain, fee.method, fee.encoding, fee.path], ['endpoint','member','GET','query','/signUp/feeList']);
+  assert.match(fee.sig, /suId/);
+  assert.match(missing.error, /未找到/);
+  assert.deepEqual(template.placeholders, ['id']);
+  assert.equal(dynamic.pathKind, 'dynamic');
+  assert.match(dynamic.hints.join(' '), /需先核实具体路径/);
+  assert.equal(migrated.supersededBy, 'expert.exportExpert.post');
+  assert.equal(gated.discoveryOnly, true);
+  assert.ok(gated.discoveryReason);
+  assert.match(gated.hints.join(' '), /目录尚未列明具体参数/);
+  assert.equal(workflow.kind, 'workflow');
+  assert.match(workflow.hints.join(' '), /传 name/);
+  assert.match(await find.execute({ ops, catalogRev: 'old-revision' }), new RegExp(`当前 catalogRev=${revision}`));
+  assert.match(await find.execute({ mode: 'index' }), /全文注入或核验不可用/);
+
+  const full = catalog.getFullIndex();
+  assert.equal(full.count, entries.length);
+  assert.equal(full.indexHash, createHash('sha256').update(full.body).digest('hex'));
+  assert.deepEqual(full.body.split('\n'), entries.map(e => [strip(e.id), strip(e.summary),
+    ...(e.keywords?.length ? [e.keywords.map(strip).join('、')] : [])].join('\t')));
+});
+
+test('C1, C6: only the registered Agent step sends one complete index, including after compaction and retry', async () => {
+  const catalog = createCatalogIndex();
+  const index = catalog.getFullIndex();
+  const listeners = new Map();
+  const agentRequests = new WeakSet();
+  let sequence = 0;
+  let measured = 100;
+  const api = {
+    createUserMessage: message => ({ role: 'user', id: `user-${++sequence}`, ...message }),
+    isAgentLoopRequest: request => agentRequests.has(request),
+  };
+  const host = {
+    loader: { entries: () => [{ options: { name: '@deepseek-ai/dsh-llm' }, fiber: {}, moduleNamespace: api }] },
+    tokenMeter: { measure: () => ({ totalTokens: measured }) },
+    inject(_deps, callback) { callback(this); },
+    on(event, callback) { listeners.set(event, callback); },
+    effect(callback) { callback(); },
+  };
+  const requestIndex = installCatalogDelivery(host, catalog);
+  const find = createXhyTools({ catalog, requestIndex })[0];
+  const emit = (session, type, data) => listeners.get('session/event')(session, { type, data });
+  const task = text => api.createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] });
+
+  function sessionFor(id, original) {
+    const history = [];
+    const queue = [];
+    const session = {
+      id, deriveMessages: () => [...history],
+      requestContext: () => ({ contextWindow: 200_000 }),
+      append(type, message) {
+        history.push(message);
+        emit(session, type, message);
+      },
+    };
+    const agent = {
+      id, session,
+      inbox: { nextStep: queue, remove: id => { const at = queue.findIndex(item => item.id === id); if (at >= 0) queue.splice(at, 1); } },
+      inject: message => queue.push(message),
+    };
+    const signal = new AbortController().signal;
+    const start = step => emit(session, 'step/start', { turn: 1, step });
+    const end = step => emit(session, 'step/end', { turn: 1, step });
+    emit(session, 'turn/start', { turn: 1 });
+    start(1);
+    session.append('user/message', original);
+    async function prepare(step, compact) {
+      const messages = queue.splice(0);
+      const decision = await listeners.get('agent/pre-step')({ agent, turn: 1, step, signal }, async () => {
+        if (compact) history.length = 0;
+        return { kind: 'enter', messages };
+      });
+      start(step);
+      for (const message of decision.messages) session.append('user/message', message);
+      return decision;
+    }
+    function request(messages = history) {
+      const options = { sessionId: id, signal, messages, maxTokens: 10 };
+      agentRequests.add(options);
+      return options;
+    }
+    return { agent, session, history, queue, signal, start, end, prepare, request };
+  }
+
+  const original = task('核对一个合成的活动查询任务');
+  const left = sessionFor('left', original);
+  const right = sessionFor('right', task('核对另一个合成任务'));
+  const submit = peer => find.execute({ mode: 'index' }, { agent: peer.agent, signal: peer.signal });
+  const receipts = await Promise.all([submit(left), submit(left), submit(right)]);
+  assert.equal(new Set(receipts).size, 1);
+  assert.match(receipts[0], new RegExp(`indexHash=${index.indexHash} count=${index.count} status=prepared`));
+  assert.equal(left.queue.length, 1);
+  assert.equal(right.queue.length, 1);
+
+  const verify = listeners.get('llm/stream');
+  let sends = 0;
+  async function* stream() { yield { type: 'finish', reason: { kind: 'completed' } }; }
+  const send = () => { sends++; return stream(); };
+  const title = { sessionId: 'left', messages: [], signal: left.signal };
+  verify(title, send);
+  const otherRequest = { sessionId: 'other', messages: [], signal: left.signal };
+  agentRequests.add(otherRequest);
+  verify(otherRequest, send);
+  assert.equal(sends, 2);
+
+  left.end(1);
+  right.end(1);
+  await left.prepare(2, true);
+  await right.prepare(2, false);
+  const assertIndex = peer => {
+    const documents = peer.history.filter(message => message.source.kind === 'xhy-catalog');
+    assert.equal(documents.length, 1);
+    const text = documents[0].content[0].text;
+    assert.equal(text.slice(text.indexOf('\n') + 1), index.body);
+  };
+  assertIndex(left);
+  assertIndex(right);
+  assert.ok(left.history.some(message => message.content[0].text === original.content[0].text));
+  await Array.fromAsync(verify(left.request(), send));
+  await Array.fromAsync(verify(right.request(), send));
+
+  const corrupted = left.history.map(message => message.source.kind === 'xhy-catalog'
+    ? { ...message, content: [{ type: 'text', text: message.content[0].text.replace('activity.online', 'activity.removed') }] }
+    : message);
+  assert.throws(() => verify(left.request(corrupted), send), /哈希不一致/);
+  assert.equal(sends, 4);
+  const retry = listeners.get('agent/request-error');
+  left.history.length = 0;
+  await retry({ agent: left.agent, turn: 1, step: 2, signal: left.signal }, async () => ({ kind: 'retry' }));
+  assertIndex(left);
+  await Array.fromAsync(verify(left.request(), send));
+  measured = 200_001;
+  const exceeded = await Array.fromAsync(verify(left.request(), send));
+  assert.match(exceeded[0].reason.failure.message, /窗口/);
+  assert.equal(sends, 5);
+  measured = 100;
+
+  assert.equal(await submit(right), receipts[0]);
+  assert.equal(right.queue.length, 0);
+  right.end(2);
+  await right.prepare(3, false);
+  assertIndex(right);
+  await Array.fromAsync(verify(right.request(), send));
+  right.history.length = 0;
+  assert.equal(await submit(right), receipts[0]);
+  assert.equal(right.queue.length, 1);
+  emit(right.session, 'turn/end', { turn: 1 });
+  assert.equal(right.queue.length, 0);
+  verify(right.request(), send);
+  assert.equal(sends, 7);
+  assert.match(await find.execute({ domain: 'activity' }), /^mode=domain/);
+});
+
 test('C1: self-contained catalog, lossless tool contracts, multipart upload, single-level stats, and workflow signature alignment', async () => {
   const { dir, credRoot, stateDir, fakeProtect } = makeTempEnv();
   const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect });
   assert.ok(runtime.catalog.total >= 1900);
+  const source = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'catalog.json'), 'utf8')).interfaceSource;
+  assert.equal(runtime.catalog.catalogRelease, source.release);
+  assert.equal(runtime.catalog.observedAt, source.frozenAt.slice(0, 10));
 
   const t0 = performance.now();
   const hit = runtime.catalog.find({ query: '山东省卒中学会有多少高级会员' });
@@ -102,7 +336,7 @@ test('C1: self-contained catalog, lossless tool contracts, multipart upload, sin
     return new Response(JSON.stringify({ errno: 0 }), { status: 200 });
   };
   const rt2 = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: mockFetcher });
-  rt2.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '山东省卒中学会', adminName: '甲', token: 'tok-a', zToken: 'ztok-a', version: '5.10.0' });
+  rt2.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '山东省卒中学会', adminName: '甲', token: 'tok-a', version: '5.10.0' });
   const tools = createXhyTools({ ...rt2, requestApproval: async () => 'allowed-once' });
 
   const findTool = tools.find(t => t.name === 'xhy_find');
@@ -139,7 +373,9 @@ test('C1: self-contained catalog, lossless tool contracts, multipart upload, sin
 
   // R11: workflow.article.convert signature includes shId & categoryIds and executes cleanly offline.
   const acFind = await findTool.execute({ query: '离线转换微信文章' });
-  assert.ok(acFind.includes('shId') && acFind.includes('categoryIds'));
+  assert.match(acFind, /workflow\.article\.convert\t/);
+  const acDetail = JSON.parse(await findTool.execute({ ops: ['workflow.article.convert'] }));
+  assert.ok(acDetail.items[0].sig.includes('shId') && acDetail.items[0].sig.includes('categoryIds'));
   const sampleJson = path.join(dir, 'in.json');
   const outArtDir = path.join(dir, 'art-out');
   fs.writeFileSync(sampleJson, JSON.stringify([{ url: 'https://mp.weixin.qq.com/s/abc', title: '测试文章', content: '<p>正文</p>' }]), 'utf8');
@@ -253,7 +489,7 @@ test('C1, C4, C6: an effective card starts an isolated session in its workspace 
   };
   const runtime = createRuntime(config);
   const shId = '9007199254741117';
-  const credentials = { token: 'fixture-token', zToken: 'fixture-z-token' };
+  const credentials = { token: 'fixture-token' };
   runtime.credStore.saveAdminSession({ ...credentials, shId, branchId: '0', adminId: '11', chamberName: '测试甲协会' });
   runtime.credStore.saveAdminSession({ ...credentials, shId, branchId: '7', adminId: '12', chamberName: '测试甲协会' });
   runtime.credStore.saveAdminSession({ ...credentials, shId: '202', branchId: '0', adminId: '20', chamberName: '测试乙协会' });
@@ -361,39 +597,88 @@ test('C1, C4, C6: an effective card starts an isolated session in its workspace 
   assert.deepEqual(calls.at(-1), { shId, branchId: 7 });
 });
 
-test('C2: reads three-part, legacy single-file session.dpapi, super, MMS & per-association mobile with dedup and non-destructive expiry', () => {
+test('C2, C4, C6: shares canonical ordinary and super credentials, blocks retired identities, and keeps MMS separate', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
-  const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect });
-
-  // R10 scenario 1: legacy-only session.dpapi is visible.
+  let fetchCalls = 0;
+  const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: async () => { fetchCalls++; } });
+  const store = runtime.credStore;
   const chamberDir = path.join(credRoot, 'chamber-sessions');
-  fs.mkdirSync(chamberDir, { recursive: true });
-  const legacySession = { schema: 1, shId: '900', branchId: '0', adminId: '7777', chamberName: '旧版测试学会', adminName: '老用户', token: 'old-tok', zToken: 'old-ztok', version: '5.9.0', savedAt: '2026-01-01T00:00:00Z' };
-  fs.writeFileSync(path.join(chamberDir, 'session.dpapi'), fakeProtect('protect', Buffer.from(JSON.stringify(legacySession)).toString('base64')));
-  assert.equal(runtime.credStore.listAdmin({ query: '旧版测试学会' }).total, 1);
-  assert.equal(runtime.credStore.resolveAdminSession({ chamber: '旧版测试学会' }).session.shId, '900');
+  const records = path.join(chamberDir, 'sessions');
+  fs.mkdirSync(records, { recursive: true });
+  const writeFixture = (file, value) => {
+    const cipher = fakeProtect('protect', Buffer.from(JSON.stringify(value)).toString('base64'));
+    fs.writeFileSync(file, cipher);
+    return cipher;
+  };
+  const main = { schema: 1, shId: '900', branchId: '0', adminId: '7777', chamberName: '合成协会', token: 'current-token', version: '5.11.0' };
+  const flat = path.join(chamberDir, '900_0_7777.dpapi');
+  const canonical = path.join(records, '900_0_7777.dpapi');
+  const flatCipher = writeFixture(flat, { ...main, token: 'flat-token', zToken: '' });
+  const flatSession = store.resolveAdminSession({ shId: '900' }).session;
+  assert.equal(flatSession.token, 'flat-token');
+  assert.equal(Object.hasOwn(flatSession, 'zToken'), false);
 
-  // R10 scenario 2: both legacy and canonical three-part file coexist for same identity -> deduplicated to 1 preferring canonical.
-  runtime.credStore.saveAdminSession({ ...legacySession, token: 'new-tok', savedAt: '2026-11-30T00:00:00Z' });
-  assert.equal(runtime.credStore.listAdmin({ shId: '900' }).total, 1);
-  assert.equal(runtime.credStore.resolveAdminSession({ shId: '900' }).session.token, 'new-tok');
+  writeFixture(canonical, { ...main, usageCount: 4, lastUsedAt: '2026-12-03T00:00:00Z' });
+  assert.equal(store.listWorkbenchAdmin().savedTotal, 1);
+  assert.equal(store.resolveAdminSession({ shId: '900' }).session.token, 'current-token');
+  const saved = store.saveAdminSession({ ...main, token: 'refreshed-token', savedAt: '2026-12-04T00:00:00Z' });
+  assert.equal(saved.usageCount, 5);
+  assert.equal(saved.lastUsedAt, '2026-12-04T00:00:00Z');
+  assert.equal(store.expireAdminSession(main), false);
+  assert.equal(fs.readFileSync(flat, 'utf8'), flatCipher);
 
-  // R10 scenario 3: same association with two distinct identities keeps both.
-  runtime.credStore.saveAdminSession({ ...legacySession, branchId: '55', adminId: '8888', adminName: '分会管理员', token: 'branch-tok' });
-  assert.equal(runtime.credStore.listAdmin({ shId: '900' }).total, 2);
+  const old = { ...main, shId: '901', token: 'old-authorization', zToken: 'old-secondary', cookies: [{ value: 'old-cookie' }] };
+  const oldFile = path.join(records, '901_0_7777.dpapi');
+  const oldCipher = writeFixture(oldFile, old);
+  const singleton = path.join(chamberDir, 'session.dpapi');
+  const singletonCipher = writeFixture(singleton, { ...old, shId: '902' });
+  assert.equal(store.listAdmin({ shId: '902', includeExpired: true }).total, 0);
+  assert.equal(fs.readFileSync(singleton, 'utf8'), singletonCipher);
+  const oldIdentity = store.listWorkbenchAdmin().items.find(item => item.shId === '901');
+  assert.equal(oldIdentity.reauthRequired, true);
+  assert.doesNotMatch(JSON.stringify(oldIdentity), /old-(?:authorization|secondary|cookie)/);
+  const reauthError = { code: 'SESSION_REAUTH_REQUIRED' };
+  assert.throws(() => store.resolveAdminSession({ shId: '901' }), reauthError);
+  assert.throws(() => store.saveAdminSession(old), reauthError);
+  assert.throws(() => buildSignedRequest({ service: 'admin', routePath: '/test', session: old }), reauthError);
+  const auth = createXhyTools(runtime).find(tool => tool.name === 'xhy_auth');
+  await assert.rejects(() => auth.execute({ action: 'verify', shId: '901' }), reauthError);
+  assert.equal(fetchCalls, 0);
+  assert.equal(fs.readFileSync(oldFile, 'utf8'), oldCipher);
 
-  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '6730324780572664537', chamberName: '山东省卒中学会', adminName: '聂硕', token: 'tok-806-secret', zToken: 'ztok-806-secret', version: '5.10.0', loginMobile: '13800138001' });
-  runtime.credStore.saveAdminSession({ shId: '225', branchId: '0', adminId: '13163442108006400', chamberName: '协会易内部测试', adminName: '测试员', token: 'tok-225-secret', zToken: 'ztok-225-secret', version: '5.10.0', loginMobile: '13900139002' });
-  runtime.credStore.saveSuperSession({ token: 'Bearer super-tok-secret', zToken: 'super-ztok-secret' });
-  runtime.credStore.saveMmsSession({ shId: '806', userId: '999999999999999999', chamberName: '山东省卒中学会', username: '申请人甲', token: 'mms-tok-secret', zToken: 'mms-ztok-secret', version: '5.10.0' });
+  writeFixture(path.join(chamberDir, 'imported-identities.dpapi'), { schema: 1, keys: ['900_0_7777'] });
+  fs.unlinkSync(canonical);
+  assert.equal(store.expireAdminSession(saved), false);
+  assert.equal(fs.existsSync(canonical), false);
+  assert.equal(store.listAdmin({ shId: '900' }).total, 0);
+  assert.equal(fs.readFileSync(flat, 'utf8'), flatCipher);
 
-  assert.equal(runtime.credStore.resolveMobileForChamber({ shId: '806' }).mobile, '13800138001');
-  assert.equal(runtime.credStore.resolveMobileForChamber({ shId: '225' }).mobile, '13900139002');
-  assert.equal(runtime.credStore.resolveMmsSession({ shId: '806' }).session.userId, '999999999999999999');
+  const first = store.saveAdminSession({ ...main, shId: '806', loginMobile: '13800138001' });
+  const second = store.saveAdminSession({ ...main, shId: '225', loginMobile: '13900139002' });
+  assert.equal(store.resolveMobileForChamber({ shId: '806' }).mobile, '13800138001');
+  assert.equal(store.resolveMobileForChamber({ shId: '225' }).mobile, '13900139002');
+  assert.equal(store.expireAdminSession(second), true);
+  assert.equal(store.resolveAdminSession({ shId: '806' }).session.token, first.token);
+  assert.throws(() => store.resolveAdminSession({ shId: '225' }), { code: 'SESSION_EXPIRED' });
 
-  runtime.credStore.expireAdminSession(runtime.credStore.resolveAdminSession({ shId: '225' }).session);
-  assert.equal(runtime.credStore.resolveAdminSession({ chamber: '山东省卒中学会' }).session.shId, '806');
-  assert.throws(() => runtime.credStore.resolveAdminSession({ shId: '225' }), /已过期/);
+  writeFixture(path.join(credRoot, 'super-session.dpapi'), { schema: 1, token: 'older-super', zToken: 'retired-super-field' });
+  assert.equal(Object.hasOwn(store.loadSuperSession(), 'zToken'), false);
+  store.saveSuperSession({ token: 'Bearer new-super' });
+  const superSession = store.loadSuperSession();
+  assert.equal(superSession.token, 'new-super');
+  assert.equal(store.expireSuperSession({ token: 'older-super' }), false);
+  for (const [service, session] of [['admin', first], ['super', superSession], ['super-admin-path', superSession]]) {
+    const { init } = buildSignedRequest({ service, routePath: '/test', session, expectedShId: first.shId });
+    assert.ok(init.headers.Authorization.startsWith('Bearer '));
+    assert.equal(Object.keys(init.headers).some(name => name.toLowerCase() === 'z-token'), false);
+  }
+
+  const mms = { shId: '806', userId: '999999999999999999', token: 'mms-primary', zToken: 'mms-secondary', version: '5.10.0' };
+  store.saveMmsSession(mms);
+  const mmsSession = store.resolveMmsSession({ shId: '806' }).session;
+  assert.equal(mmsSession.userId, mms.userId);
+  const mmsRequest = buildSignedRequest({ service: 'mms', routePath: '/mms/my/userInfo', session: mmsSession });
+  assert.equal(mmsRequest.init.headers['Z-TOKEN'], mms.zToken);
 });
 
 test('C3: repository contains zero slider CAPTCHA solving or bypass code', () => {
@@ -405,22 +690,23 @@ test('C3: repository contains zero slider CAPTCHA solving or bypass code', () =>
 test('C2, C4, C6: saved-session search finds legacy and expired identities by association name before limiting results', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect });
-  const chamberDir = path.join(credRoot, 'chamber-sessions');
-  fs.mkdirSync(chamberDir);
+  const chamberDir = path.join(credRoot, 'chamber-sessions', 'sessions');
+  fs.mkdirSync(chamberDir, { recursive: true });
   const legacy = {
-    shId: '900', branchId: '0', adminId: '1001', chamberName: '海州 ＡＢＣ 数字产业协会',
+    schema: 1, shId: '900', branchId: '0', adminId: '1001', chamberName: '海州 ＡＢＣ 数字产业协会',
     adminName: '值班管理员', savedAt: '2026-01-01T00:00:00Z', expired: true,
     token: 'search-fixture-token', zToken: 'search-fixture-ztoken', loginMobile: '19900000000',
   };
   const saveFixture = (filename, session) => {
     fs.writeFileSync(path.join(chamberDir, filename), fakeProtect('protect', Buffer.from(JSON.stringify(session)).toString('base64')));
   };
-  saveFixture('session.dpapi', legacy);
-  saveFixture('900_55_1002.dpapi', { ...legacy, branchId: '55', adminId: '1002' });
+  const { zToken, ...singleAuthorization } = legacy;
+  saveFixture('900_0_1001.dpapi', legacy);
+  saveFixture('900_55_1002.dpapi', { ...singleAuthorization, branchId: '55', adminId: '1002' });
   for (let index = 0; index < 51; index++) {
     const shId = String(1000 + index);
     saveFixture(`${shId}_0_1001.dpapi`, {
-      ...legacy, shId, chamberName: `示例协会 ${index}`, adminName: '海州 ABC 联络员', expired: false,
+      ...singleAuthorization, shId, chamberName: `示例协会 ${index}`, adminName: '海州 ABC 联络员', expired: false,
     });
   }
   assert.equal(runtime.credStore.listAdmin({ includeExpired: true, limit: 50 }).items.some(session => session.shId === '900'), false);
@@ -433,10 +719,10 @@ test('C2, C4, C6: saved-session search finds legacy and expired identities by as
   assert.doesNotMatch(res.body, /search-fixture-(?:token|ztoken)|19900000000/);
   const { total, items } = JSON.parse(res.body);
   assert.equal(total, 2);
-  const identities = items.map(({ shId, branchId, adminId, expired }) => [shId, branchId, adminId, expired]);
+  const identities = items.map(({ shId, branchId, adminId, expired, reauthRequired }) => [shId, branchId, adminId, expired, Boolean(reauthRequired)]);
   assert.deepEqual(identities.sort((a, b) => a[1].localeCompare(b[1])), [
-    ['900', '0', '1001', true],
-    ['900', '55', '1002', true],
+    ['900', '0', '1001', true, true],
+    ['900', '55', '1002', true, false],
   ]);
 });
 
@@ -450,9 +736,9 @@ test('C4: blocks wrong association, super-admin shId mismatch (0 approvals / 0 n
     protectFn: fakeProtect,
     fetcher: async () => { network++; return new Response(JSON.stringify({ errno: 0, data: {} }), { status: 200 }); },
   });
-  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '山东省卒中学会', adminName: '甲', token: 'tok-a', zToken: 'ztok-a', version: '5.10.0' });
-  runtime.credStore.saveAdminSession({ shId: '806', branchId: '5054', adminId: '1002', chamberName: '山东省卒中学会', adminName: '乙', token: 'tok-b', zToken: 'ztok-b', version: '5.10.0' });
-  runtime.credStore.saveSuperSession({ token: 'super-tok', zToken: 'super-ztok' });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '山东省卒中学会', adminName: '甲', token: 'tok-a', version: '5.10.0' });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '5054', adminId: '1002', chamberName: '山东省卒中学会', adminName: '乙', token: 'tok-b', version: '5.10.0' });
+  runtime.credStore.saveSuperSession({ token: 'super-tok' });
 
   await assert.rejects(() => runtime.http.executeRead({ op: 'job.listV2', chamber: '山东省卒中学会' }), /多个有效管理\/分会身份/);
   await assert.rejects(() => runtime.http.executeRead({ op: 'user.memberList', shId: '806', branchId: '0', adminId: '1001', params: { shId: '999' } }), /不一致/);
@@ -494,7 +780,7 @@ test('C2, C4, C6: super credential updates sync a paged directory in the backgro
   const remoteOnly = '9223372036854775806';
   const runtime = createRuntime({
     ...temp, protectFn: temp.fakeProtect,
-    promptSuper: () => ({ token: 'fixture-directory-token', zToken: 'fixture-directory-z' }),
+    promptSuper: () => ({ token: 'fixture-directory-token' }),
     fetcher: async (url, init) => {
       const request = new URL(url);
       assert.equal(request.pathname, '/superAdmin/chamber/list');
@@ -510,7 +796,7 @@ test('C2, C4, C6: super credential updates sync a paged directory in the backgro
       return new Response(`{"errno":0,"data":{"total":"31","list":[{"id":${remoteOnly},"name":"北港数字产业协会","token":"fixture-row-private","mobile":"19900000000"}]}}`);
     },
   });
-  const local = { shId: '500', branchId: '0', adminId: '77', chamberName: '示例协会 0', token: 'fixture-admin-token', zToken: 'fixture-admin-z' };
+  const local = { shId: '500', branchId: '0', adminId: '77', chamberName: '示例协会 0', token: 'fixture-admin-token' };
   runtime.credStore.saveAdminSession(local);
   runtime.credStore.saveAdminSession({ ...local, branchId: '55', adminId: '78' });
   const handler = createApiHandler(runtime);
@@ -556,7 +842,7 @@ test('C2, C4: a superseded directory response cannot replace the current super a
   let nextToken = 'fixture-first-super';
   const runtime = createRuntime({
     ...temp, protectFn: temp.fakeProtect,
-    promptSuper: () => ({ token: nextToken, zToken: 'fixture-z' }),
+    promptSuper: () => ({ token: nextToken }),
     fetcher: async (_url, { headers }) => {
       if (headers.Authorization === 'Bearer fixture-first-super') {
         await delayedResponse;
@@ -641,11 +927,17 @@ test('C2, C3, C4, C6: login from the directory confirms a masked default, waits 
         getByText: () => ({ waitFor: () => sliderDone }),
         url: () => `https://www.shanghuiyi.com/console/#/${submitted ? 'home' : 'login'}`,
         isClosed: () => false,
-        async evaluate() {
-          return {
-            shId: selected.id, chamberName: selected.name, branchId: '0', adminId: '8123',
-            token: 'fixture-login-token', zToken: 'fixture-login-z', version: '5.10.0',
+        async evaluate(readPage) {
+          const storage = {
+            _XHY_AUTHORIZATION_: 'fixture-login-token', shId: selected.id,
+            _XHY_ADMIN_ID_: '8123', shortName: selected.name,
+            currentIdentity: JSON.stringify({ branchId: '0' }),
           };
+          return runInNewContext('(' + readPage + ')()', {
+            localStorage: { getItem: key => storage[key] ?? null },
+            document: { scripts: [{ src: '/console-vue/5.11.0.1202.2331/app.js' }] },
+            navigator: { userAgent: 'fixture-agent' },
+          });
         },
       };
       return {
@@ -655,7 +947,7 @@ test('C2, C3, C4, C6: login from the directory confirms a masked default, waits 
       };
     },
   });
-  runtime.credStore.saveSuperSession({ token: 'fixture-super', zToken: 'fixture-z' });
+  runtime.credStore.saveSuperSession({ token: 'fixture-super' });
   runtime.credStore.saveDefaultMobile(defaultMobile);
   runtime.credStore.saveChamberMobile('702', boundMobile);
   assert.equal(await runtime.chamberDirectory.sync(), true);
@@ -699,7 +991,7 @@ test('C4: conflicting association name and ID wait for a human choice before rea
       return Response.json({ errno: 0, data: {} });
     },
   });
-  const base = { branchId: '0', token: 'fixture-token', zToken: 'fixture-ztoken' };
+  const base = { branchId: '0', token: 'fixture-token' };
   runtime.credStore.saveAdminSession({ ...base, shId: '101', adminId: '11', chamberName: '甲协会' });
   runtime.credStore.saveAdminSession({ ...base, shId: '202', adminId: '22', chamberName: '乙甲协会' });
   const conflict = { chamber: '甲协会', shId: '202' };
@@ -790,7 +1082,7 @@ test('C5: write ledger blocks duplicates and retains pending, unknown, and expli
     return new Response(JSON.stringify({ errno: 0, data: { ok: true } }), { status: 200 });
   };
   const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher });
-  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '山东省卒中学会', adminName: '甲', token: 'tok-a', zToken: 'ztok-a', version: '5.10.0' });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '山东省卒中学会', adminName: '甲', token: 'tok-a', version: '5.10.0' });
 
   const first = await runtime.http.executeWrite({
     op: 'activity_user.updateNote',
@@ -853,8 +1145,8 @@ test('C6: never leaks secrets/SMS codes, blocks sensitive multipart paths, and r
       return new Response(JSON.stringify({ errno: 0, data: '889900' }), { status: 200 });
     },
   });
-  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '山东省卒中学会', adminName: '甲', token: 'SECRET_TOKEN_987654', zToken: 'SECRET_ZTOKEN_987654', version: '5.10.0', loginMobile: '13800138001' });
-  runtime.credStore.saveSuperSession({ token: 'SUPER_SECRET_TOKEN', zToken: 'SUPER_SECRET_ZTOKEN' });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '山东省卒中学会', adminName: '甲', token: 'SECRET_TOKEN_987654', version: '5.10.0', loginMobile: '13800138001' });
+  runtime.credStore.saveSuperSession({ token: 'SUPER_SECRET_TOKEN' });
   const tools = createXhyTools({ ...runtime, requestApproval: async () => 'allowed-once' });
 
   const authTool = tools.find(t => t.name === 'xhy_auth');
@@ -891,8 +1183,9 @@ test('C6: never leaks secrets/SMS codes, blocks sensitive multipart paths, and r
   const uploadStr = JSON.stringify(uploadRes);
   assert.ok(!uploadStr.includes('TMP_KEY_456') && !uploadStr.includes('TMP_TOK_789'));
 
-  const scrubbed = redact({ token: 'abc123456', nested: 'leak SECRET_TOKEN_987654 here', privateKey: 'PEM' }, ['SECRET_TOKEN_987654']);
+  const scrubbed = redact({ token: 'abc123456', zToken: 'SECRET_ZTOKEN_987654', nested: 'leak SECRET_TOKEN_987654 here', privateKey: 'PEM' }, ['SECRET_TOKEN_987654']);
   assert.equal(scrubbed.token, '[REDACTED]');
+  assert.equal(scrubbed.zToken, '[REDACTED]');
   assert.equal(scrubbed.privateKey, '[REDACTED]');
   assert.ok(!scrubbed.nested.includes('SECRET_TOKEN_987654'));
 });
@@ -912,8 +1205,8 @@ test('C7: reversible write requires host-verified snapshot/readReceipt and resto
     return new Response(JSON.stringify({ errno: 0, data: {} }), { status: 200 });
   };
   const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher });
-  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '山东省卒中学会', adminName: '甲', token: 'tok-a', zToken: 'ztok-a', version: '5.10.0' });
-  runtime.credStore.saveAdminSession({ shId: '225', branchId: '0', adminId: '2002', chamberName: '协会易内部测试', adminName: '乙', token: 'tok-b', zToken: 'ztok-b', version: '5.10.0' });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '山东省卒中学会', adminName: '甲', token: 'tok-a', version: '5.10.0' });
+  runtime.credStore.saveAdminSession({ shId: '225', branchId: '0', adminId: '2002', chamberName: '协会易内部测试', adminName: '乙', token: 'tok-b', version: '5.10.0' });
 
   // R04: forged beforeSnapshot cannot bypass C7/C8; without host snapshot/readReceipt it demands approval.
   let approvalAsked = false;
@@ -978,7 +1271,7 @@ test('C8: rejects op/path conflicts before network and enforces real DSH allowed
     return new Response(JSON.stringify({ errno: 0, data: { done: true } }), { status: 200 });
   };
   const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher });
-  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '山东省卒中学会', adminName: '甲', token: 'tok-a', zToken: 'ztok-a', version: '5.10.0' });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '山东省卒中学会', adminName: '甲', token: 'tok-a', version: '5.10.0' });
 
   // R02: read op with conflicting write path/method MUST fail before network.
   await assert.rejects(() => runtime.http.executeRead({ op: 'job.listV2', path: '/activity/delete', method: 'POST', chamber: '山东省卒中学会' }), /冲突/);
@@ -1010,4 +1303,118 @@ test('C8: rejects op/path conflicts before network and enforces real DSH allowed
   assert.equal(dispatched, 1);
 
   assert.equal(signParams({ shId: '216', page: 1, size: 100, keyword: '', memberType: 2, searchCondition: [] }, 1789881252901, 'KKFSn7jU').sign, '80716e67124acf6d9aec7710b7967194');
+});
+
+test('C4, C8: imported candidates cannot dispatch and reviewed reads use the confirmed association scope', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const requests = [];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      requests.push({ url: new URL(url), method: init.method });
+      return Response.json({ errno: 0, data: { list: [] } });
+    },
+  });
+  runtime.credStore.saveAdminSession({
+    shId: '806', branchId: '0', adminId: '1001', chamberName: '协会易内部测试', token: 'tok-demo-admin',
+  });
+  runtime.credStore.saveAdminSession({
+    shId: '806', branchId: '10', adminId: '1002', chamberName: '协会易内部测试', token: 'tok-demo-branch',
+  });
+  let approvals = 0;
+  const tools = createXhyTools({
+    ...runtime, requestApproval: async () => { approvals++; return 'allowed-once'; },
+  });
+  const find = tools.find(tool => tool.name === 'xhy_find');
+  const read = tools.find(tool => tool.name === 'xhy_read');
+  const write = tools.find(tool => tool.name === 'xhy_write');
+  const candidate = runtime.catalog.find({ query: 'POST /admin/cert/classificationFields' }).items[0];
+  assert.ok(candidate?.discoveryOnly);
+  const discovered = await find.execute({ query: 'POST /admin/cert/classificationFields' });
+  assert.equal(discovered.split('\n')[1]?.split('\t')[0], candidate.id);
+  assert.match(await find.execute({ ops: [candidate.id] }), /仅供发现/);
+  const target = { shId: '806', branchId: '0', adminId: '1001' };
+
+  await assert.rejects(() => write.execute({ op: candidate.id, ...target }), { code: 'CATALOG_DISCOVERY_ONLY' });
+  for (const path of ['/cert/classificationFields', '/admin/cert/classificationFields/']) {
+    await assert.rejects(() => write.execute({ path, method: 'POST', ...target }),
+      { code: 'CATALOG_DISCOVERY_ONLY' });
+  }
+  await assert.rejects(() => write.execute({
+    service: 'super', path: '/admin/cert/classificationFields', method: 'POST', ...target,
+  }), { code: 'CATALOG_DISCOVERY_ONLY' });
+  await assert.rejects(() => read.execute({
+    op: 'requestOptionUrl', path: '/admin/activity_user/companySignStat', ...target,
+  }), { code: 'CATALOG_DISCOVERY_ONLY' });
+  await assert.rejects(() => read.execute({
+    op: 'activityVote.list', shId: '806', branchId: '10', adminId: '1002', params: { activityId: '88' },
+  }), { code: 'ASSOCIATION_SCOPE_REQUIRED' });
+  assert.equal(approvals, 0);
+  assert.deepEqual(requests, []);
+
+  const result = await read.execute({
+    path: '/admin/cert/classificationFields', method: 'GET', params: { classificationId: '15' }, ...target,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].method, 'GET');
+  assert.equal(requests[0].url.pathname, '/admin/cert/classificationFields');
+  assert.equal(requests[0].url.searchParams.get('classificationId'), '15');
+  assert.equal(requests[0].url.searchParams.get('shId'), '806');
+});
+
+test('C4, C8: catalog migrations and backend writes are enforced by operation ID and concrete path', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const requested = [];
+  let approvals = 0;
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      requested.push([new URL(url).pathname, init.method]);
+      return Response.json({ errno: 0, data: [] });
+    },
+  });
+  runtime.credStore.saveAdminSession({
+    shId: '806', branchId: '0', adminId: '1001', chamberName: '协会易内部测试', token: 'tok-demo-admin',
+  });
+  const tools = createXhyTools({
+    ...runtime, requestApproval: async () => { approvals++; return 'denied'; },
+  });
+  const find = tools.find(tool => tool.name === 'xhy_find');
+  const read = tools.find(tool => tool.name === 'xhy_read');
+  const write = tools.find(tool => tool.name === 'xhy_write');
+  const target = { shId: '806', branchId: '0', adminId: '1001' };
+  const exec = { agent: 'catalog-regression', callId: 'catalog-approval' };
+
+  const obsolete = JSON.parse(await find.execute({ ops: ['expert.exportExpert'] })).items[0];
+  assert.equal(obsolete.supersededBy, 'expert.exportExpert.post');
+  assert.equal(runtime.catalog.find({ query: '从业类型列表' }).items[0].id, 'practitionerType.typeList');
+  for (const args of [{ op: 'expert.exportExpert' }, { method: 'GET', path: '/admin/expert/exportExpert' }]) {
+    await assert.rejects(() => write.execute({ ...args, ...target }, exec), { code: 'CATALOG_SUPERSEDED' });
+  }
+  await assert.rejects(() => write.execute({
+    method: 'POST', path: '/admin/fieldSearch/saveQuery', ...target,
+  }, exec), { code: 'CATALOG_SUPERSEDED' });
+  await assert.rejects(() => read.execute({ path: '/admin/message/42/detail', ...target }),
+    { code: 'CATALOG_DISCOVERY_ONLY' });
+
+  for (const args of [
+    { op: 'forum.topic.top' },
+    { path: '/admin/forum/topic/top' },
+    { op: 'mms.my.userInfo' },
+    { op: 'declaration.expert.expertStatExport' },
+  ]) {
+    await assert.rejects(() => read.execute({ ...args, ...target }), { code: 'NOT_READ_OPERATION' });
+  }
+  assert.equal(approvals, 0);
+  assert.deepEqual(requested, []);
+
+  const denied = await write.execute({ op: 'forum.topic.top', params: { id: '42' }, ...target }, exec);
+  assert.equal(denied.ok, false);
+  assert.equal(approvals, 1);
+  assert.deepEqual(requested, []);
+
+  const result = await read.execute({ op: 'practitionerType.typeList', ...target });
+  assert.equal(result.ok, true);
+  assert.deepEqual(requested, [['/admin/practitionerType/typeList', 'GET']]);
 });

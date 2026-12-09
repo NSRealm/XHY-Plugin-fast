@@ -3,8 +3,9 @@ import path from 'node:path';
 import { isHostApproved } from './approval.mjs';
 import { parseLosslessJson, redact } from './dpapi.mjs';
 import { buildSignedRequest, scopeAdminParams } from './sign.mjs';
-import { publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
+import { DEFAULT_CONSOLE_VERSION, publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
+import { pathMatchesEntry } from './catalog.mjs';
 
 function getByPath(obj, dotPath) {
   if (!dotPath) return obj;
@@ -76,14 +77,15 @@ function assertNotInternalSecretPath(routePath) {
   }
 }
 
-function pathMatchesEntry(entry, givenPath) {
-  if (!entry.path || !givenPath) return true;
-  if (entry.path === givenPath) return true;
-  if (entry.pathKind === 'template' || entry.path.includes('{')) {
-    const escaped = entry.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\{[^}]+\\\}/g, '[^/]+');
-    return new RegExp('^' + escaped + '$').test(givenPath);
+// C8: keep discovery candidates outside the execution and approval path.
+function assertCatalogExecutable(entry) {
+  if (entry?.supersededBy) {
+    throw Object.assign(new Error('此接口已迁移，请查看操作「' + entry.supersededBy + '」。'), { code: 'CATALOG_SUPERSEDED' });
   }
-  return false;
+  if (entry?.discoveryOnly) {
+    const reason = entry.discoveryReason || '需核实请求契约和副作用后开放执行';
+    throw Object.assign(new Error('此接口仅供发现，' + reason + '。'), { code: 'CATALOG_DISCOVERY_ONLY' });
+  }
 }
 
 export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch, onEvent = () => {} }) {
@@ -111,7 +113,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
       if (service === 'super-admin-path' && (!unifiedShId || !/^\d+$/.test(unifiedShId))) {
         throw Object.assign(new Error('超管字段接口必须明确指定唯一数字 shId（或 chamber）。'), { code: 'TARGET_REQUIRED' });
       }
-      const consoleVersion = unifiedShId ? credStore.resolveConsoleVersion(unifiedShId) : '5.10.0.1110.1820';
+      const consoleVersion = unifiedShId ? credStore.resolveConsoleVersion(unifiedShId) : DEFAULT_CONSOLE_VERSION;
       return {
         service,
         authKind: service,
@@ -158,7 +160,11 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     }
   }
 
-  async function dispatchRaw({ service, authKind, method, encoding, routePath, params, files, session, consoleVersion, expectedShId, onExpired, timeoutMs = 45000, signal, internalUnredacted = false }) {
+  async function dispatchRaw({ service, authKind, method, encoding, routePath, params, files, session, consoleVersion, expectedShId, onExpired, timeoutMs = 45000, signal, internalUnredacted = false, associationOnly }) {
+    // C4: a contract with association-wide scope must not answer a branch-scoped request.
+    if (associationOnly && String(session.branchId) !== '0') {
+      throw Object.assign(new Error('该接口只核实了总会查询范围，请选择总会会话。'), { code: 'ASSOCIATION_SCOPE_REQUIRED' });
+    }
     const req = buildSignedRequest({ service, authKind, method, encoding, routePath, params, files, session, consoleVersion, expectedShId });
     let res;
     try {
@@ -203,11 +209,28 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     return internalUnredacted ? data : redact(data, sessionSecrets(session));
   }
 
+  // C4, C8: on carriers that can address /admin, also check its catalog before falling back to a raw request.
+  function findPathEntry(service, method, routePath) {
+    const entry = catalog.lookup({ path: routePath, service, method });
+    if (entry) return entry;
+    const reachesAdmin = service === 'super-admin-path' ||
+      (['super', 'mms'].includes(service) && routePath.startsWith('/admin/'));
+    if (reachesAdmin) {
+      const adminEntry = catalog.lookup({ path: routePath, service: 'admin', method });
+      assertCatalogExecutable(adminEntry);
+      if (adminEntry?.associationOnly) {
+        throw Object.assign(new Error('此接口要求普通后台总会会话。'), { code: 'ASSOCIATION_SCOPE_REQUIRED' });
+      }
+    }
+    return null;
+  }
+
   // C8: bind effect classification and dispatched request to the EXACT same verified spec; reject conflicts before network.
   function resolveOperationSpec({ op, path: routePath, service, method, encoding }) {
     if (op) {
       const entry = catalog.lookup({ op });
       if (!entry) throw Object.assign(new Error(`未找到操作「${op}」，请先用 xhy_find 搜索。`), { code: 'OP_NOT_FOUND' });
+      assertCatalogExecutable(entry);
       if (entry.kind === 'workflow') {
         throw Object.assign(new Error(`「${op}」是组合工作流，请改用 xhy_workflow(name="${op}") 执行。`), { code: 'USE_WORKFLOW' });
       }
@@ -226,22 +249,26 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
       if (!finalPath || finalPath.includes('{')) {
         throw Object.assign(new Error(`操作「${op}」为动态/模板路径（${entry.path || 'dynamic'}），请传入展开后的具体 path。`), { code: 'PATH_REQUIRED' });
       }
+      const pathEntry = findPathEntry(entry.service, entry.method, finalPath);
+      assertCatalogExecutable(pathEntry);
       return {
         entry,
         opId: entry.id,
         service: entry.service,
         method: entry.method,
         encoding: entry.encoding,
-        routePath: finalPath,
+        routePath: pathEntry?.path || finalPath,
         effect: entry.effect,
+        associationOnly: entry.associationOnly || pathEntry?.associationOnly,
       };
     }
 
     if (!routePath) throw new Error('必须提供 op 或 path。');
     const resolvedMethod = String(method || 'GET').toUpperCase();
     const resolvedService = service || 'admin';
-    const entry = catalog.lookup({ path: routePath, service: resolvedService, method: resolvedMethod });
+    const entry = findPathEntry(resolvedService, resolvedMethod, routePath);
     if (entry && entry.service === resolvedService && entry.method === resolvedMethod) {
+      assertCatalogExecutable(entry);
       if (encoding && encoding !== entry.encoding) {
         throw Object.assign(
           new Error(`路径「${routePath}」的编码(${encoding})与目录定义(${entry.encoding})冲突，已拦截。`),
@@ -254,8 +281,9 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
         service: entry.service,
         method: entry.method,
         encoding: entry.encoding,
-        routePath,
+        routePath: entry.path,
         effect: entry.effect,
+        associationOnly: entry.associationOnly,
       };
     }
     return {
@@ -468,6 +496,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
               consoleVersion: ctx.consoleVersion,
               expectedShId: ctx.expectedShId,
               onExpired: ctx.onExpired,
+              associationOnly: snapSpec.associationOnly,
             });
             beforeData = snapRes.data ?? null;
             snapshotSource = snapSpec.opId || snapSpec.routePath;

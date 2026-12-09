@@ -163,13 +163,14 @@ window.__ModuleLoader__.load({
     }
 
     function SessionCard({ session, disabled, opening, onLogin, onOpenSession }) {
-      const { chamberName, shId, adminName, expired, unlogged } = session;
+      const { chamberName, shId, adminName, expired, reauthRequired, unlogged } = session;
       const name = chamberName || `协会 ${shId}`;
       const details = [adminName, chamberName && `协会 ${shId}`].filter(Boolean).join(' · ');
-      const canOpen = !expired && !unlogged;
-      const status = unlogged ? '未登录' : expired ? '已过期' : '有效';
-      const action = unlogged ? '登录' : expired ? '重新登录' : '刷新登录';
-      const tone = unlogged ? undefined : expired ? 'warning' : 'success';
+      const needsLogin = expired || reauthRequired;
+      const canOpen = !needsLogin && !unlogged;
+      const status = unlogged ? '未登录' : reauthRequired ? '需重新登录' : expired ? '已过期' : '有效';
+      const action = unlogged ? '登录' : needsLogin ? '重新登录' : '刷新登录';
+      const tone = unlogged ? undefined : needsLogin ? 'warning' : 'success';
       return h('li', { className: 'xhy-workbench-card xhy-workbench-row xhy-workbench-session', 'data-can-open': canOpen || undefined },
         h('span', { className: 'xhy-workbench-avatar', 'aria-hidden': true }, Array.from(name)[0]),
         h('h3', null, name),
@@ -181,7 +182,7 @@ window.__ModuleLoader__.load({
           }, opening ? '开启中…' : '开启会话'),
           h(Badge, { tone }, status),
           h('button', {
-            type: 'button', className: 'xhy-workbench-button', 'data-variant': unlogged || expired ? 'accent' : undefined,
+            type: 'button', className: 'xhy-workbench-button', 'data-variant': unlogged || needsLogin ? 'accent' : undefined,
             disabled, onClick: () => void onLogin(session),
           }, action),
         ),
@@ -469,7 +470,7 @@ window.__ModuleLoader__.load({
         ),
         view === 'catalog' && h('section', { 'aria-label': '接口搜索', className: 'xhy-workbench-view' },
           h('form', { className: 'xhy-workbench-card xhy-workbench-overview', role: 'search', onSubmit: onSearch },
-            overview && h('span', { className: 'xhy-workbench-muted' }, `接口库 v${overview.frontendVersion} · ${overview.catalogTotal} 项`),
+            overview && h('span', { className: 'xhy-workbench-muted' }, `接口库 ${overview.catalogRelease || 'v' + overview.frontendVersion} · ${overview.catalogTotal} 项`),
             h('div', { className: 'xhy-workbench-search' },
               h('input', {
                 type: 'search', 'aria-label': '搜索协会易接口', placeholder: '如：高级会员、开票',

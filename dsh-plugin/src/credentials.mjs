@@ -12,6 +12,29 @@ import {
 
 const LOCK_SLEEP = new Int32Array(new SharedArrayBuffer(4));
 
+const WINDOWS_SHARED_LOCK_FLAGS = fs.constants.O_CREAT | fs.constants.O_RDWR | 0x10000000 | 0x0040;
+
+// C2: share the desktop client's Windows exclusive, delete-on-close lock.
+function withWindowsSharedLock(lockFile, fn) {
+  const deadline = performance.now() + 1500;
+  for (;;) {
+    let fd;
+    try {
+      const entry = fs.lstatSync(lockFile, { throwIfNoEntry: false });
+      if (entry && !entry.isFile()) throw new Error('凭证锁路径必须是普通文件。');
+      fd = fs.openSync(lockFile, WINDOWS_SHARED_LOCK_FLAGS, 0o600);
+    } catch (error) {
+      if (error.code !== 'EBUSY') throw error;
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) throw new Error('凭证存储正被其他操作占用，请稍后重试。');
+      Atomics.wait(LOCK_SLEEP, 0, 0, Math.min(50, remaining));
+      continue;
+    }
+    try { return fn(); }
+    finally { fs.closeSync(fd); }
+  }
+}
+
 function isDeadLock(file) {
   try {
     const o = JSON.parse(fs.readFileSync(file, 'utf8').trim());
@@ -20,9 +43,14 @@ function isDeadLock(file) {
   } catch { return null; }
 }
 
-function withFileLock(lockFile, dir, protectFn, fn) {
+function withFileLock(lockFile, dir, protectFn, fn, { shared = false } = {}) {
   fs.mkdirSync(dir, { recursive: true });
-  try { protectFn('acl', '', dir); } catch {}
+  if (shared) {
+    protectFn('acl', '', dir);
+    if (process.platform === 'win32') return withWindowsSharedLock(lockFile, fn);
+  } else {
+    try { protectFn('acl', '', dir); } catch {}
+  }
   const owner = { pid: process.pid, host: os.hostname(), token: crypto.randomUUID(), createdAt: new Date().toISOString() };
   let fd;
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -61,6 +89,50 @@ function writeDpapiJsonAtomic(filePath, obj, protectFn) {
   }
 }
 
+export const DEFAULT_CONSOLE_VERSION = '5.11.0.1202.2331';
+const ADMIN_FILENAME = /^\d+_\d+_\d+\.dpapi$/;
+const ADMIN_KEY = /^\d+_\d+_\d+$/;
+
+function adminSessionKey(session) {
+  const ids = [session?.shId, session?.branchId ?? '0', session?.adminId];
+  if (ids.some(id => (typeof id === 'number' && !Number.isSafeInteger(id)) || !/^\d+$/.test(String(id ?? '')))) return null;
+  return ids.join('_');
+}
+
+function requiresAdminReauth(session) {
+  return session?.reauthRequired === true || (typeof session?.zToken === 'string' && session.zToken.trim().length > 0);
+}
+
+export function assertAdminSessionUsable(session) {
+  if (requiresAdminReauth(session)) {
+    throw Object.assign(new Error('该协会的旧版会话需要重新登录，请调用 xhy_auth(action="login_admin")。'), {
+      code: 'SESSION_REAUTH_REQUIRED', identity: publicAdminIdentity(session),
+    });
+  }
+}
+
+function normalizeAdminSession(raw) {
+  if (raw?.schema !== 1 || typeof raw.token !== 'string' || !raw.token.trim() || !adminSessionKey(raw)) return null;
+  const { zToken, reauthRequired, ...session } = raw;
+  const normalized = {
+    ...session,
+    shId: String(raw.shId),
+    branchId: String(raw.branchId ?? '0'),
+    adminId: String(raw.adminId),
+    version: raw.version || DEFAULT_CONSOLE_VERSION,
+  };
+  if (raw.currentIdentity?.branchId != null && String(raw.currentIdentity.branchId) !== normalized.branchId) return null;
+  if (!requiresAdminReauth(raw)) return normalized;
+  // C2, C6: leave the legacy identity selectable for login without making its credentials usable.
+  const { token, cookies, ...identity } = normalized;
+  return { ...identity, reauthRequired: true };
+}
+
+function normalizeSuperSession(raw) {
+  if (raw?.schema !== 1 || typeof raw.token !== 'string' || !raw.token.trim()) return null;
+  return { schema: 1, token: raw.token, savedAt: raw.savedAt, expired: Boolean(raw.expired) };
+}
+
 export function maskMobile(mobile) {
   const s = String(mobile || '');
   return /^1\d{10}$/.test(s) ? `${s.slice(0, 3)}****${s.slice(-4)}` : '';
@@ -75,6 +147,7 @@ export function publicAdminIdentity(s) {
     chamberName: String(s.chamberName || ''),
     adminName: String(s.adminName || ''),
     expired: Boolean(s.expired),
+    ...(s.reauthRequired ? { reauthRequired: true } : {}),
     version: String(s.version || ''),
     savedAt: s.savedAt || '',
     hasLoginMobile: /^1\d{10}$/.test(String(s.loginMobile || '')),
@@ -107,56 +180,61 @@ function filterByChamberName(rows, query) {
 }
 
 function activeSessionsFirst(a, b) {
-  return a.expired === b.expired ? (b.savedAt || '').localeCompare(a.savedAt || '') : a.expired ? 1 : -1;
+  const inactiveA = Boolean(a.expired || a.reauthRequired);
+  const inactiveB = Boolean(b.expired || b.reauthRequired);
+  return inactiveA === inactiveB ? (b.savedAt || '').localeCompare(a.savedAt || '') : inactiveA ? 1 : -1;
 }
 
 export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivateDir = null, protectFn = dpapiProtect } = {}) {
   const chamberDir = path.join(credRoot, 'chamber-sessions');
+  const chamberRecords = path.join(chamberDir, 'sessions');
+  const ledgerFile = path.join(chamberDir, 'imported-identities.dpapi');
   const mmsDir = path.join(credRoot, 'mms-sessions');
   const superFile = path.join(credRoot, 'super-session.dpapi');
   const directoryFile = path.join(credRoot, 'workbench-association-directory.dpapi');
   const defaultMobileFile = path.join(credRoot, 'login-mobile.dpapi');
   const chamberMobilesFile = path.join(credRoot, 'chamber-mobiles.dpapi');
 
-  // C2: read existing three-part chamber-sessions/*.dpapi AND legacy single-file session.dpapi, merging & deduplicating by (shId, branchId, adminId).
-  function listAdminRaw() {
-    const candidates = [];
-    for (const dir of [chamberDir, path.join(chamberDir, 'sessions'), ...(legacyPrivateDir ? [path.join(legacyPrivateDir, 'sessions')] : [])]) {
-      if (!fs.existsSync(dir)) continue;
-      for (const name of fs.readdirSync(dir)) {
-        if (/^\d+_\d+_\d+\.dpapi$/.test(name)) {
-          candidates.push({ file: path.join(dir, name), tier: dir === chamberDir ? 0 : 1 });
-        }
-      }
-    }
-    const legacySingleFiles = [
-      path.join(chamberDir, 'session.dpapi'),
-      path.join(chamberDir, 'active-session.dpapi'),
-      path.join(credRoot, 'session.dpapi'),
-      ...(legacyPrivateDir ? [path.join(legacyPrivateDir, 'session.dpapi'), path.join(legacyPrivateDir, 'active-session.dpapi')] : []),
-    ];
-    for (const lf of legacySingleFiles) {
-      if (fs.existsSync(lf)) candidates.push({ file: lf, tier: 2 });
-    }
-    if (!candidates.length) return [];
+  function adminRecordNames(directory) {
+    try { return fs.readdirSync(directory).filter(name => ADMIN_FILENAME.test(name)); }
+    catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  }
 
-    const files = candidates.map(c => c.file);
-    const parsed = readDpapiJsonBatchCached(files, protectFn);
-    const dedup = new Map();
-    for (let i = 0; i < parsed.length; i++) {
-      const s = parsed[i];
-      if (!s || !s.shId || !s.adminId || !s.token || !s.zToken) continue;
-      const normalized = { ...s, shId: String(s.shId), branchId: String(s.branchId ?? '0'), adminId: String(s.adminId) };
-      const idKey = `${normalized.shId}_${normalized.branchId}_${normalized.adminId}`;
-      const cand = { file: files[i], tier: candidates[i].tier, session: normalized };
-      const prev = dedup.get(idKey);
-      if (!prev) {
-        dedup.set(idKey, cand);
-      } else if (cand.tier < prev.tier || (cand.tier === prev.tier && String(cand.session.savedAt || '') > String(prev.session.savedAt || ''))) {
-        dedup.set(idKey, cand);
+  function forgottenAdminKeys() {
+    if (!fs.existsSync(ledgerFile)) return new Set();
+    const ledger = readDpapiJsonCached(ledgerFile, protectFn);
+    if (ledger?.schema !== 1 || !Array.isArray(ledger.keys) || ledger.keys.some(key => !ADMIN_KEY.test(key))) {
+      throw new Error('共享会话的删除记录无效，无法读取根目录的历史会话。');
+    }
+    return new Set(ledger.keys);
+  }
+
+  function currentAdminFile(key) {
+    const canonical = path.join(chamberRecords, key + '.dpapi');
+    if (fs.existsSync(canonical)) return canonical;
+    const flat = path.join(chamberDir, key + '.dpapi');
+    return fs.existsSync(flat) && !forgottenAdminKeys().has(key) ? flat : null;
+  }
+
+  // C2: prefer shared sessions/ records. Only consider previously shared per-identity files as a fallback.
+  function listAdminRaw() {
+    const names = new Set(adminRecordNames(chamberRecords));
+    const files = [...names].map(name => path.join(chamberRecords, name));
+    const flat = adminRecordNames(chamberDir).filter(name => !names.has(name));
+    if (flat.length) {
+      const forgotten = forgottenAdminKeys();
+      for (const name of flat) {
+        if (!forgotten.has(path.basename(name, '.dpapi'))) files.push(path.join(chamberDir, name));
       }
     }
-    return [...dedup.values()].sort((a, b) => a.file.localeCompare(b.file));
+    const parsed = readDpapiJsonBatchCached(files, protectFn);
+    const rows = [];
+    for (let i = 0; i < files.length; i++) {
+      const session = normalizeAdminSession(parsed[i]);
+      if (!session || path.basename(files[i]) !== adminSessionKey(session) + '.dpapi') continue;
+      rows.push({ file: files[i], session });
+    }
+    return rows.sort((a, b) => a.file.localeCompare(b.file));
   }
 
   function listAdmin({ query = '', chamberQuery = '', shId = '', includeExpired = false, limit = 10 } = {}) {
@@ -232,8 +310,10 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
         candidates: matches.slice(0, 8).map(r => publicAdminIdentity(r.session)),
       });
     }
-    const valid = allowExpired ? matches : matches.filter(r => !r.session.expired);
+    const valid = allowExpired ? matches : matches.filter(r => !r.session.expired && !r.session.reauthRequired);
     if (!valid.length) {
+      const legacy = matches.find(r => r.session.reauthRequired);
+      if (legacy) assertAdminSessionUsable(legacy.session);
       const sample = matches[0].session;
       throw Object.assign(new Error(`协会「${sample.chamberName || sample.shId}」(shId=${sample.shId}) 会话已过期，请调用 xhy_auth(action="login_admin") 重新登录。`), {
         code: 'SESSION_EXPIRED',
@@ -249,45 +329,54 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     return valid[0];
   }
 
-  function saveAdminSession(session) {
-    const normalized = {
-      schema: 1,
-      ...session,
-      shId: String(session.shId),
-      branchId: String(session.branchId ?? '0'),
-      adminId: String(session.adminId),
-      expired: false,
-      savedAt: session.savedAt || new Date().toISOString(),
-    };
-    const file = path.join(chamberDir, `${normalized.shId}_${normalized.branchId}_${normalized.adminId}.dpapi`);
-    withFileLock(path.join(chamberDir, 'store.lock'), chamberDir, protectFn, () => {
-      writeDpapiJsonAtomic(file, normalized, protectFn);
-    });
-    if (/^1\d{10}$/.test(String(normalized.loginMobile || ''))) {
-      saveChamberMobile(normalized.shId, normalized.loginMobile);
-    }
-    return normalized;
+  function withAdminRecordLock(key, fn) {
+    fs.mkdirSync(chamberDir, { recursive: true });
+    protectFn('acl', '', chamberDir);
+    return withFileLock(path.join(chamberRecords, key + '.lock'), chamberRecords, protectFn, fn, { shared: true });
   }
 
-  // C2: expiring one association session never affects any other saved session (including legacy single-file sessions).
+  function loadCurrentAdminRecord(key) {
+    const file = currentAdminFile(key);
+    if (!file) return null;
+    invalidateDpapiCache(file);
+    const current = normalizeAdminSession(readDpapiJsonCached(file, protectFn));
+    return adminSessionKey(current) === key ? current : null;
+  }
+
+  function saveAdminSession(session) {
+    assertAdminSessionUsable(session);
+    const normalized = normalizeAdminSession({
+      ...session, schema: 1, expired: false, savedAt: session.savedAt || new Date().toISOString(),
+    });
+    if (!normalized) throw new Error('协会会话缺少有效的身份或 Authorization。');
+    const key = adminSessionKey(normalized);
+    const value = withAdminRecordLock(key, () => {
+      const previous = loadCurrentAdminRecord(key);
+      const count = Number.isSafeInteger(previous?.usageCount) && previous.usageCount >= 0 ? previous.usageCount : 0;
+      const lastUsedAt = Date.parse(previous?.lastUsedAt) > Date.parse(normalized.savedAt) ? previous.lastUsedAt : normalized.savedAt;
+      const saved = {
+        ...normalized,
+        usageCount: Math.min(Number.MAX_SAFE_INTEGER, count + 1),
+        lastUsedAt,
+      };
+      writeDpapiJsonAtomic(path.join(chamberRecords, key + '.dpapi'), saved, protectFn);
+      return saved;
+    });
+    if (/^1\d{10}$/.test(String(value.loginMobile || ''))) {
+      saveChamberMobile(value.shId, value.loginMobile);
+    }
+    return value;
+  }
+
+  // C2: a stale request can only expire the matching credential and cannot recreate a removed identity.
   function expireAdminSession(session) {
-    const file = path.join(chamberDir, `${session.shId}_${session.branchId ?? '0'}_${session.adminId}.dpapi`);
-    return withFileLock(path.join(chamberDir, 'store.lock'), chamberDir, protectFn, () => {
-      if (fs.existsSync(file)) {
-        const cur = readDpapiJsonCached(file, protectFn);
-        if (cur.token !== session.token || cur.zToken !== session.zToken) return false;
-        writeDpapiJsonAtomic(file, { ...cur, expired: true, lastCheckedAt: new Date().toISOString(), lastCheckStatus: 'expired' }, protectFn);
-        return true;
-      }
-      writeDpapiJsonAtomic(file, {
-        schema: 1,
-        ...session,
-        shId: String(session.shId),
-        branchId: String(session.branchId ?? '0'),
-        adminId: String(session.adminId),
-        expired: true,
-        lastCheckedAt: new Date().toISOString(),
-        lastCheckStatus: 'expired',
+    const key = adminSessionKey(session);
+    if (!key || !session.token || requiresAdminReauth(session) || !fs.existsSync(chamberDir)) return false;
+    return withAdminRecordLock(key, () => {
+      const current = loadCurrentAdminRecord(key);
+      if (!current || current.reauthRequired || current.token !== session.token) return false;
+      writeDpapiJsonAtomic(path.join(chamberRecords, key + '.dpapi'), {
+        ...current, expired: true, lastCheckedAt: new Date().toISOString(), lastCheckStatus: 'expired',
       }, protectFn);
       return true;
     });
@@ -297,43 +386,44 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     if (!fs.existsSync(superFile)) {
       throw Object.assign(new Error('尚未保存超管凭证，请调用 xhy_auth(action="prompt_super") 弹窗录入。'), { code: 'SUPER_NOT_FOUND' });
     }
-    const s = readDpapiJsonCached(superFile, protectFn);
-    if (s?.schema !== 1 || !s.token || !s.zToken) {
+    const session = normalizeSuperSession(readDpapiJsonCached(superFile, protectFn));
+    if (!session) {
       throw Object.assign(new Error('超管凭证无效，请调用 xhy_auth(action="prompt_super") 重新录入。'), { code: 'SUPER_INVALID' });
     }
-    if (s.expired) {
+    if (session.expired) {
       throw Object.assign(new Error('超管凭证已过期，请调用 xhy_auth(action="prompt_super") 弹窗更新。'), { code: 'SUPER_EXPIRED' });
     }
-    return s;
+    return session;
   }
 
-  function saveSuperSession({ token, zToken }) {
-    const cleanToken = String(token || '').replace(/^Bearer\s+/i, '').trim();
-    const cleanZ = String(zToken || '').trim();
-    if (!cleanToken || !cleanZ) throw new Error('超管 token 与 zToken 不能为空。');
-    const s = { schema: 1, token: cleanToken, zToken: cleanZ, savedAt: new Date().toISOString(), expired: false };
+  function saveSuperSession({ token }) {
+    const cleanToken = typeof token === 'string' ? token.replace(/^Bearer\s+/i, '').trim() : '';
+    if (!cleanToken) throw new Error('超管 Authorization 不能为空。');
+    const session = { schema: 1, token: cleanToken, savedAt: new Date().toISOString(), expired: false };
     withFileLock(path.join(credRoot, 'super-session.lock'), credRoot, protectFn, () => {
-      writeDpapiJsonAtomic(superFile, s, protectFn);
-    });
-    return { savedAt: s.savedAt, expired: false };
+      writeDpapiJsonAtomic(superFile, session, protectFn);
+    }, { shared: true });
+    return { savedAt: session.savedAt, expired: false };
   }
 
   function expireSuperSession(session) {
     if (!fs.existsSync(superFile)) return false;
     return withFileLock(path.join(credRoot, 'super-session.lock'), credRoot, protectFn, () => {
       if (!fs.existsSync(superFile)) return false;
-      const cur = readDpapiJsonCached(superFile, protectFn);
-      if (session && (cur.token !== session.token || cur.zToken !== session.zToken)) return false;
-      writeDpapiJsonAtomic(superFile, { ...cur, expired: true }, protectFn);
+      invalidateDpapiCache(superFile);
+      const current = normalizeSuperSession(readDpapiJsonCached(superFile, protectFn));
+      if (!current || (session && current.token !== session.token)) return false;
+      writeDpapiJsonAtomic(superFile, { ...current, expired: true }, protectFn);
       return true;
-    });
+    }, { shared: true });
   }
 
   function superStatus() {
     if (!fs.existsSync(superFile)) return { present: false, expired: true };
     try {
-      const s = readDpapiJsonCached(superFile, protectFn);
-      return { present: true, expired: Boolean(s.expired), savedAt: s.savedAt || '' };
+      const session = normalizeSuperSession(readDpapiJsonCached(superFile, protectFn));
+      if (session) return { present: true, expired: session.expired, savedAt: session.savedAt || '' };
+      return { present: true, expired: true, error: '超管凭证无效' };
     } catch {
       return { present: true, expired: true, error: '无法解密超管凭证' };
     }
@@ -351,11 +441,12 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
   // C4, C6: only replace the protected directory if the authorizing session is still current.
   function saveChamberDirectory(directory, session) {
     return withFileLock(path.join(credRoot, 'super-session.lock'), credRoot, protectFn, () => {
+      invalidateDpapiCache(superFile);
       const current = loadSuperSession();
-      if (current.token !== session.token || current.zToken !== session.zToken) return false;
+      if (current.token !== session.token) return false;
       writeDpapiJsonAtomic(directoryFile, directory, protectFn);
       return true;
-    });
+    }, { shared: true });
   }
 
   // C2: support both default login mobile and per-association login mobile.
@@ -371,7 +462,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     if (!/^1\d{10}$/.test(String(mobile || ''))) throw new Error('手机号必须为 11 位数字。');
     withFileLock(path.join(credRoot, 'login-mobile.lock'), credRoot, protectFn, () => {
       writeDpapiJsonAtomic(defaultMobileFile, { schema: 1, mobile: String(mobile) }, protectFn);
-    });
+    }, { shared: true });
     return maskMobile(mobile);
   }
 
@@ -511,8 +602,8 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
 
   function resolveConsoleVersion(shId) {
     if (process.env.XHY_SUPER_CONSOLE_VERSION) return process.env.XHY_SUPER_CONSOLE_VERSION;
-    const matched = listAdminRaw().find(r => r.session.shId === String(shId) && !r.session.expired && r.session.version);
-    return matched?.session?.version || '5.10.0.1110.1820';
+    const matched = listAdminRaw().find(r => r.session.shId === String(shId) && !r.session.expired && !r.session.reauthRequired && r.session.version);
+    return matched?.session?.version || DEFAULT_CONSOLE_VERSION;
   }
 
   return {

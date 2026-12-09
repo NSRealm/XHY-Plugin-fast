@@ -76,7 +76,7 @@ export function dpapiBatch(operations) {
 
 export function readDpapiJsonCached(filePath, protectFn = dpapiProtect) {
   const stat = fs.statSync(filePath);
-  const stamp = `${stat.mtimeMs}:${stat.size}`;
+  const stamp = `${stat.ino}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}`;
   const cached = decryptCache.get(filePath);
   if (cached && cached.stamp === stamp) return cached.data;
   const cipher = fs.readFileSync(filePath, 'utf8').trim();
@@ -92,7 +92,7 @@ export function readDpapiJsonBatchCached(filePaths, protectFn = dpapiProtect) {
   for (let i = 0; i < filePaths.length; i++) {
     const fp = filePaths[i];
     const stat = fs.statSync(fp);
-    const stamp = `${stat.mtimeMs}:${stat.size}`;
+    const stamp = `${stat.ino}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}`;
     const cached = decryptCache.get(fp);
     if (cached && cached.stamp === stamp) {
       results[i] = cached.data;
@@ -133,7 +133,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $form = New-Object System.Windows.Forms.Form
 $form.Text = '更新协会易超管授权凭证'
-$form.Size = New-Object System.Drawing.Size(460, 230)
+$form.Size = New-Object System.Drawing.Size(460, 165)
 $form.StartPosition = 'CenterScreen'
 $form.TopMost = $true
 $form.FormBorderStyle = 'FixedDialog'
@@ -141,7 +141,7 @@ $form.MaximizeBox = $false
 $form.MinimizeBox = $false
 
 $lbl1 = New-Object System.Windows.Forms.Label
-$lbl1.Text = 'Authorization Token (不含 Bearer 也可):'
+$lbl1.Text = 'Authorization（可含 Bearer）'
 $lbl1.Location = New-Object System.Drawing.Point(16, 18)
 $lbl1.Size = New-Object System.Drawing.Size(410, 20)
 $form.Controls.Add($lbl1)
@@ -152,21 +152,9 @@ $tbToken.Size = New-Object System.Drawing.Size(410, 24)
 $tbToken.UseSystemPasswordChar = $true
 $form.Controls.Add($tbToken)
 
-$lbl2 = New-Object System.Windows.Forms.Label
-$lbl2.Text = 'Z-TOKEN:'
-$lbl2.Location = New-Object System.Drawing.Point(16, 78)
-$lbl2.Size = New-Object System.Drawing.Size(410, 20)
-$form.Controls.Add($lbl2)
-
-$tbZToken = New-Object System.Windows.Forms.TextBox
-$tbZToken.Location = New-Object System.Drawing.Point(16, 100)
-$tbZToken.Size = New-Object System.Drawing.Size(410, 24)
-$tbZToken.UseSystemPasswordChar = $true
-$form.Controls.Add($tbZToken)
-
 $ok = New-Object System.Windows.Forms.Button
 $ok.Text = '加密保存'
-$ok.Location = New-Object System.Drawing.Point(246, 146)
+$ok.Location = New-Object System.Drawing.Point(246, 81)
 $ok.Size = New-Object System.Drawing.Size(86, 30)
 $ok.DialogResult = [System.Windows.Forms.DialogResult]::OK
 $form.AcceptButton = $ok
@@ -174,14 +162,14 @@ $form.Controls.Add($ok)
 
 $cancel = New-Object System.Windows.Forms.Button
 $cancel.Text = '取消'
-$cancel.Location = New-Object System.Drawing.Point(340, 146)
+$cancel.Location = New-Object System.Drawing.Point(340, 81)
 $cancel.Size = New-Object System.Drawing.Size(86, 30)
 $cancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
 $form.CancelButton = $cancel
 $form.Controls.Add($cancel)
 
 if ($form.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { exit 2 }
-$payload = @{ token = $tbToken.Text.Trim(); zToken = $tbZToken.Text.Trim() } | ConvertTo-Json -Compress
+$payload = @{ token = $tbToken.Text.Trim() } | ConvertTo-Json -Compress
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 [Console]::Out.Write($payload)
 `;
@@ -191,7 +179,7 @@ $payload = @{ token = $tbToken.Text.Trim(); zToken = $tbZToken.Text.Trim() } | C
       timeout: 300000,
     });
     const parsed = JSON.parse(out.trim());
-    if (!parsed?.token || !parsed?.zToken) throw new Error('超管 token 与 zToken 不能为空。');
+    if (!parsed?.token) throw new Error('超管 Authorization 不能为空。');
     return parsed;
   } catch (err) {
     if (err?.status === 2) throw Object.assign(new Error('技术支持已取消输入超管凭证。'), { code: 'USER_CANCELLED' });

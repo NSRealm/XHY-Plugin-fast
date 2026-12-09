@@ -4,7 +4,7 @@ const PAGE_SIZE = 1000;
 const MAX_ENTRIES = 10000;
 
 function credentialScope(session) {
-  return createHash('sha256').update(JSON.stringify([session.token, session.zToken])).digest('hex');
+  return createHash('sha256').update(session.token).digest('hex');
 }
 
 function invalidDirectory() {

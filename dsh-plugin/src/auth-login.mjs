@@ -19,7 +19,6 @@ export async function fetchSuperSmsCode(mobile, superSession, { fetcher = fetch,
         Accept: 'application/json',
         'Content-Type': 'application/x-www-form-urlencoded',
         Authorization: 'Bearer ' + superSession.token,
-        'z-token': superSession.zToken,
         Origin: ADMIN_ORIGIN,
         Referer: `${ADMIN_ORIGIN}/super/`,
         ...signParams(params),
@@ -55,10 +54,9 @@ async function captureAdminPage(page) {
     const get = k => localStorage.getItem(k);
     const parse = k => { try { return JSON.parse(get(k)); } catch { return null; } };
     const token = get('_XHY_AUTHORIZATION_');
-    const zToken = get('_XHY_Z_TOKEN_');
     const shId = get('shId');
     const adminId = get('_XHY_ADMIN_ID_');
-    if (!token || !zToken || !shId || !adminId) return null;
+    if (!token || !shId || !adminId) return null;
     const currentIdentity = parse('currentIdentity');
     if (!currentIdentity) return null;
     const asset = Array.from(document.scripts).map(s => s.src).find(s => s.includes('/console-vue/')) || '';
@@ -67,7 +65,6 @@ async function captureAdminPage(page) {
     return {
       schema: 1,
       token,
-      zToken,
       shId: String(shId),
       adminId: String(adminId),
       version,
