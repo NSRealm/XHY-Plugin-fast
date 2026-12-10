@@ -64,7 +64,7 @@ export function safePath(p) {
 }
 
 // C4: bind shId and branchId strictly to the resolved session so cross-association contamination cannot occur.
-export function scopeAdminParams(input, session) {
+export function scopeAdminParams(input, session, injectIdentity = true) {
   if (!input || typeof input !== 'object') throw new Error('参数必须是对象或对象数组。');
   const copy = JSON.parse(JSON.stringify(input));
   const apply = p => {
@@ -72,14 +72,14 @@ export function scopeAdminParams(input, session) {
     if (Object.hasOwn(p, 'shId') && String(p.shId) !== String(session.shId)) {
       throw new Error(`参数 shId(${p.shId}) 与当前目标协会(${session.shId})不一致，已拦截。`);
     }
-    p.shId = session.shId;
+    if (injectIdentity) p.shId = session.shId;
     const branchId = String(session.branchId ?? '0');
     if (!/^\d+$/.test(branchId)) throw new Error('会话 branchId 格式无效。');
     if (BigInt(branchId) > 0n) {
       if (Object.hasOwn(p, 'branchId') && String(p.branchId) !== branchId) {
         throw new Error(`参数 branchId(${p.branchId}) 与当前分会身份(${branchId})不一致，已拦截。`);
       }
-      p.branchId = BigInt(branchId) <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(branchId) : branchId;
+      if (injectIdentity) p.branchId = BigInt(branchId) <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(branchId) : branchId;
     }
     return p;
   };
@@ -138,7 +138,7 @@ function buildMultipartBody(fields, files) {
   return { boundary, body: Buffer.concat(chunks) };
 }
 
-export function buildSignedRequest({ service = 'admin', authKind, method = 'GET', encoding, routePath, params = {}, files, session, consoleVersion, expectedShId }) {
+export function buildSignedRequest({ service = 'admin', authKind, method = 'GET', encoding, routePath, params = {}, urlParams, files, multipartFieldsOnly, session, consoleVersion, expectedShId }) {
   safePath(routePath);
   const upperMethod = String(method).toUpperCase();
   const enc = encoding || (upperMethod === 'GET' ? 'query' : 'form');
@@ -158,7 +158,6 @@ export function buildSignedRequest({ service = 'admin', authKind, method = 'GET'
     headers.Authorization = 'Bearer ' + session.token;
     headers.Origin = ADMIN_ORIGIN;
     headers.Referer = ADMIN_ORIGIN + '/super/';
-    Object.assign(headers, signParams(scopedParams));
   } else if (resolvedAuth === 'super-admin-path') {
     // C4: super-admin field endpoints require explicit shId consistent with outer target shId.
     const paramShId = params?.shId !== undefined && params?.shId !== '' ? String(params.shId) : '';
@@ -173,7 +172,6 @@ export function buildSignedRequest({ service = 'admin', authKind, method = 'GET'
     headers['X-CONSOLE-VERSION'] = consoleVersion || DEFAULT_CONSOLE_VERSION;
     headers.Origin = ADMIN_ORIGIN;
     headers.Referer = ADMIN_ORIGIN + '/console/';
-    Object.assign(headers, signParams(scopedParams));
   } else if (resolvedAuth === 'mms') {
     scopedParams = scopeMmsParams(params, session);
     headers.Authorization = 'Bearer ' + session.token;
@@ -181,16 +179,14 @@ export function buildSignedRequest({ service = 'admin', authKind, method = 'GET'
     headers.Origin = MMS_ORIGIN;
     headers.Referer = MMS_ORIGIN + '/';
     if (session.userAgent) headers['User-Agent'] = session.userAgent;
-    Object.assign(headers, signParams(scopedParams));
   } else {
     assertAdminSessionUsable(session);
-    scopedParams = scopeAdminParams(params, session);
+    scopedParams = scopeAdminParams(params, session, !(urlParams && Array.isArray(params)));
     headers.Authorization = 'Bearer ' + session.token;
     headers['X-CONSOLE-VERSION'] = session.version || consoleVersion || DEFAULT_CONSOLE_VERSION;
     headers.Origin = ADMIN_ORIGIN;
     headers.Referer = ADMIN_ORIGIN + '/console/';
     if (session.userAgent) headers['User-Agent'] = session.userAgent;
-    Object.assign(headers, signParams(scopedParams));
     const now = Date.now() / 1000;
     const cookies = (session.cookies || []).filter(c =>
       (c.expires === -1 || c.expires > now) &&
@@ -200,8 +196,13 @@ export function buildSignedRequest({ service = 'admin', authKind, method = 'GET'
     if (cookies.length) headers.Cookie = cookies.map(c => `${c.name}=${c.value}`).join('; ');
   }
 
+  const signData = urlParams && !Array.isArray(scopedParams)
+    ? Object.fromEntries(Object.entries(scopedParams).filter(([name]) => !Object.hasOwn(urlParams, name)))
+    : scopedParams;
+  Object.assign(headers, signParams(signData));
   let body;
   if (enc === 'json') {
+    if (urlParams) url.search = encodeParams(urlParams);
     headers['Content-Type'] = 'application/json';
     body = JSON.stringify(scopedParams);
   } else if (enc === 'form') {
@@ -210,7 +211,7 @@ export function buildSignedRequest({ service = 'admin', authKind, method = 'GET'
     body = encodeParams(scopedParams);
   } else if (enc === 'multipart') {
     if (Array.isArray(scopedParams)) throw new Error('multipart 编码不支持顶层数组参数。');
-    if (!files || typeof files !== 'object' || !Object.keys(files).length) {
+    if (!multipartFieldsOnly && (!files || typeof files !== 'object' || !Object.keys(files).length)) {
       throw new Error('multipart 请求必须通过 files 参数提供至少一个本地上传文件，例如 files: { file: "C:/path/to/data.xlsx" }。');
     }
     const mp = buildMultipartBody(scopedParams, files);

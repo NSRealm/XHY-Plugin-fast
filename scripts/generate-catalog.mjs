@@ -26,6 +26,8 @@ const REVIEWED_QUERIES = new Map([
     '(p?: { page?: number, limit?: number })'],
   ['1bf6fab851adcb11e8d7536167eabc21bdfbf00212db0f6924d9f3d5ab50d3cc',
     '(p?: { certType?: number, auditStatus?: number, searchText?: string, page?: number, size?: number })'],
+  ['49fbe5e511c54aa9fce1294f27327cbb0a399ceb93b612a6cacac7f5764a552d',
+    '(p: { changeId: number | string })'],
   ['8218eb4b2af1f66d47e2fe8afbc53aebfae55487a8cd164c4e2d577693595244',
     '(p?: { subjectType?: number })'],
 ]);
@@ -111,10 +113,13 @@ function reconcileExecution(entries, backend) {
     if (entry.kind !== 'endpoint' || entry.supersededBy) continue;
     const routes = backend.match(entry);
     if (!routes.length) {
-      entry.discoveryOnly = true;
       entry.effect = 'unknown';
       entry.verified = false;
-      entry.discoveryReason = '当前冻结后端契约缺少对应请求';
+      // C8: retain explicitly enabled frontend requests in the confirmed-write flow.
+      if (entry.discoveryOnly || !entry.frontendRequest) {
+        entry.discoveryOnly = true;
+        entry.discoveryReason = '当前冻结后端契约缺少对应请求';
+      }
       delete entry.backendRouteIds;
       delete entry.effectRouteIds;
       continue;
@@ -135,7 +140,9 @@ function reconcileExecution(entries, backend) {
     if (entry.encoding === 'json' && contracts.length === 1) {
       const inputs = Object.values(contracts[0].request.inputs);
       const query = inputs.filter(input => ['query', 'queryOrForm'].includes(input.in));
-      if (inputs.some(input => input.in === 'body') && query.some(input => input.clientRequired)) {
+      const documentedQuery = entry.frontendRequest?.queryFields;
+      if (inputs.some(input => input.in === 'body') &&
+        query.some(input => input.clientRequired && !documentedQuery?.includes(input.name))) {
         entry.discoveryOnly = true;
         entry.discoveryReason = '请求需要独立的 URL 查询参数和 JSON 请求体';
         entry.queryFields = query.map(input => input.name);
@@ -233,7 +240,7 @@ function generateCatalog(catalog, source) {
   return {
     total: entries.length, enriched: matched.size, added, deferred,
     superseded: entries.filter(entry => entry.supersededBy).length,
-    unmatched: entries.filter(entry => entry.discoveryReason === '当前冻结后端契约缺少对应请求').length,
+    unmatched: entries.filter(entry => entry.kind === 'endpoint' && !entry.supersededBy && !entry.backendRouteIds?.length).length,
     writeEvidence: entries.filter(entry => entry.effectReview === 'backendMutation').length,
     delegatedWrites: entries.filter(entry => entry.effectRouteIds?.some(id => !entry.backendRouteIds?.includes(id))).length,
     aliasConflicts: entries.filter(entry => entry.effectReview === 'aliasConflict').length,

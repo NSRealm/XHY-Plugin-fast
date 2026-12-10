@@ -41,10 +41,11 @@ function indexRow(entry) {
 }
 
 function detail(entry) {
-  const { id, summary, kind, domain, effect, verified, sig, tips, discoveryOnly, discoveryReason, supersededBy } = entry;
+  const { id, summary, kind, domain, effect, verified, sig, tips, discoveryOnly, discoveryReason, supersededBy, authOnly } = entry;
   const hints = [];
   if (supersededBy) hints.push('已迁移，请按替代 ID 重新取详情。');
   else if (discoveryOnly) hints.push('仅供发现，执行工具会拦截此接口。');
+  else if (authOnly) hints.push('通过 xhy_auth 管理后台登录，登录票据由登录流程处理。');
   else {
     if (kind === 'workflow') hints.push('通过 xhy_workflow 传 name 调用。');
     else if (effect === 'read') hints.push('通过 xhy_read 传 op 查询。');
@@ -52,17 +53,27 @@ function detail(entry) {
     if (effect === 'reversible') hints.push('可逆写入前先留存改前快照。');
     else if (effect !== 'read') hints.push('实际执行前须由用户明确确认。');
   }
-  if (sig === '(p?: Record<string, any>)') hints.push('目录尚未列明具体参数。');
+  if (sig === '(p?: Record<string, any>)' && !entry.backendRequest && !entry.frontendRequest) hints.push('目录尚未列明具体参数。');
 
   const result = { id, summary, kind, domain, effect, verified, sig, tips, discoveryOnly, discoveryReason, supersededBy, hints };
   if (kind !== 'endpoint') return result;
 
-  const { service, method, encoding, pathKind, path, queryFields, associationOnly } = entry;
-  if (!path) hints.push('需先核实具体路径。');
+  const { service, method, encoding, pathKind, path, associationOnly, frontendRequest, backendRequest, executionService, multipartFieldsOnly } = entry;
+  const queryFields = frontendRequest?.queryFields || entry.queryFields;
+  if (!path && frontendRequest?.pathVariants?.length > 1) hints.push('请从 pathVariants 选择与本次操作对应的 path。');
+  else if (!path && !frontendRequest?.pathVariants?.length) hints.push('请提供前端配置中的具体 path。');
+  if (frontendRequest) hints.push('frontendRequest 记录冻结前端的请求方式及观察到的传参。');
+  if (backendRequest) hints.push('backendRequest.inputs 记录后端入参，body 描述整个请求体，context 由后端注入。');
+  if (executionService) hints.push(`使用本次协会会话请求 ${method} ${catalogRequestPath(executionService, path)}。`);
+  if (queryFields?.length && !discoveryOnly) {
+    const body = frontendRequest?.bodyType === 'array' ? 'JSON 数组请求体' : 'JSON 请求体';
+    hints.push(`query 传 URL 参数，params 传${body}。`);
+  }
+  if (multipartFieldsOnly) hints.push('multipart 文本字段通过 params 提供。');
   const placeholders = pathKind === 'template' && path
     ? [...new Set(Array.from(path.matchAll(/\{([^{}]+)\}/g), match => match[1]))]
     : undefined;
-  return { ...result, service, method, encoding, pathKind, path, placeholders, queryFields, associationOnly };
+  return { ...result, service, method, encoding, pathKind, path, placeholders, queryFields, associationOnly, authOnly, executionService, frontendRequest, backendRequest };
 }
 
 const SYNONYMS = [
@@ -83,6 +94,12 @@ const SYNONYMS = [
   ['报名', ['参会', 'activity_user', 'registration']],
   ['签到', ['checkin', 'checkRecord', 'activity_user']],
   ['官网', ['站点', 'site', 'webSetting', 'infoApp']],
+  ['建站', ['官网', '官网搭建', 'site', 'inspect', 'public_update', 'custom_module_save', 'preview']],
+  ['搭建官网', ['官网搭建', '建站', 'site', 'inspect', 'public_update', 'custom_module_save', 'preview']],
+  ['自定义模块', ['自定义动态模块', 'showType', '100', 'custom_module_save', 'site']],
+  ['页头', ['顶部', 'headSetting', 'updateHeadSetting', 'public_update']],
+  ['页尾', ['底部', 'footSetting', 'updateFootSetting', 'public_update']],
+  ['预览图', ['截图', '预览', '验收', 'preview', 'site']],
   ['证书部署', ['ssl', 'https', 'addHttps', 'deploy']],
   ['部署', ['deploy', 'ssl']],
   ['备注', ['updateNote', 'note', 'remark']],
@@ -126,7 +143,8 @@ function expandQuery(query) {
 }
 
 const ACTION_CUES = [
-  ['export', /导出|导出来|导成表/],
+  // C1: queries about export tasks should rank the task lookup ahead of new exports.
+  ['export', /导出(?!任务\s*的?\s*(?:列表|记录|状态|进度|结果))|导成表/],
   ['sync', /同步|补齐/],
   ['save', /保存|存下来/],
   ['read', /查询|查一查|查看|看看|哪些|多少|给我看/],
@@ -142,9 +160,12 @@ export function catalogRequestPath(service, routePath) {
 }
 
 export function pathMatchesEntry(entry, path) {
-  if (!entry.path || !path) return true;
-  const expected = catalogRequestPath(entry.service, entry.path);
+  if (!path) return true;
   const provided = catalogRequestPath(entry.service, path);
+  const variants = entry.frontendRequest?.pathVariants;
+  if (variants?.length) return variants.some(variant => catalogRequestPath(entry.service, variant.path) === provided);
+  if (!entry.path) return true;
+  const expected = catalogRequestPath(entry.service, entry.path);
   if (expected === provided) return true;
   if (!expected.includes('{')) return false;
   const pattern = expected.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{[^}]+\}/g, '[^/]+');
@@ -157,8 +178,8 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
   const raw = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
   const catalogRev = sha256(bytes);
   const entries = raw.entries || [];
-  // C8: a gated template is discoverable, but passing a concrete path must still hit its gate.
-  const gatedTemplates = entries.filter(e => e.discoveryOnly && e.path?.includes('{'));
+  // C4, C8: concrete paths must retain the execution rules of their templates and known variants.
+  const routePatterns = entries.filter(e => e.path?.includes('{') || e.frontendRequest?.pathVariants?.length);
   const byId = new Map();
   const byPath = new Map();
   const docTokens = [];
@@ -215,9 +236,13 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
 
     if (request) {
       const method = request[1].toUpperCase();
-      const items = filteredIdx.map(i => entries[i]).filter(e => (
-        e.method === method && e.path &&
+      const candidates = filteredIdx.map(i => entries[i]).filter(e => e.method === method);
+      const exact = candidates.filter(e => (
+        e.path &&
         catalogRequestPath(e.service, e.path) === catalogRequestPath(e.service, request[2])
+      ));
+      const items = exact.length ? exact : candidates.filter(e => (
+        (e.path?.includes('{') || e.frontendRequest?.pathVariants?.length) && pathMatchesEntry(e, request[2])
       ));
       return { totalMatched: items.length, items: items.slice(0, k) };
     }
@@ -272,7 +297,7 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
       if (method) {
         const verb = String(method).toUpperCase();
         return list.find(e => e.method === verb) ||
-          gatedTemplates.find(e => e.service === service && e.method === verb && pathMatchesEntry(e, routePath)) ||
+          routePatterns.find(e => e.service === service && e.method === verb && pathMatchesEntry(e, routePath)) ||
           null;
       }
       if (list.length) return list[0];
@@ -291,6 +316,7 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
       const e = result.items[i];
       const tag = e.supersededBy ? '已迁移至 ' + e.supersededBy
         : e.discoveryOnly ? '仅供发现'
+        : e.authOnly ? 'xhy_auth'
         : e.effect === 'read' ? 'read'
         : e.effect === 'reversible' ? 'reversible(auto+snapshot)'
         : e.effect === 'irreversible' ? 'irreversible(confirm)' : 'unknown(confirm)';

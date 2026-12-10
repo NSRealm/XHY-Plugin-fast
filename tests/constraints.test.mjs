@@ -76,6 +76,93 @@ test('C1: packaged Chinese descriptions lead discovery to the requested endpoint
     ['修改活动报名人员的排序号', 'signUp.updateSort'],
     ['查这场活动设置了哪些报名收费项目。', 'signUp.feeList'],
     ['查询分会会员人数统计', 'dashboard.memberCount'],
+    ['按参会者列表的单位筛选条件导出报名统计', 'activity_user.exportCompanySignStat'],
+    ['查看文章智能审校任务详情', 'infoApp.article.proofread.taskDetail'],
+    ['查询活动报名时必须选择的日程', 'activity.needChosenAgenda'],
+    ['按报名事项查询活动专家名单', 'signUp.signUpExpertList'],
+    ['保存专家抽签事项', 'expertExtract.save'],
+    ['保存抽签事项并执行专家抽签', 'expertExtract.saveAndExtract'],
+    ['创建继续教育考试', 'continueEducation.createExamination'],
+    ['创建在线考试', 'examination.create'],
+    ['预检批量导入的问卷题目', 'questionnaire.preBatchAdd'],
+    ['查询表单统计报表配置列表', 'form.formStatList'],
+    ['查询表单统计数据', 'form.getFormStat'],
+    ['这场活动一共多少人报名', 'activity_user.number'],
+    ['查询一场活动各单位的报名人数统计', 'activity_user.companySignStat'],
+    ['设置表单字段校验唯一开关', 'form.setCheckUnique'],
+    ['初始化会员诚信评审模板指标', 'honesty.initIndicators'],
+    ['按总会职务同步活动身份标签', 'activityTag.syncJob'],
+    ['查询异步导出任务列表', 'home.exportTaskList'],
+    ['查看导出任务的进度', 'home.exportTaskList'],
+    ['提交专家评分导出任务', 'declaration.expert.expertScoreExport'],
+    ['查询微信支付流水', 'pay_notify.wxPayRecordList'],
+    ['获取信息查询项目的排序字段', 'infoApp.infoQuery.sortFields'],
+    ['查询官网全局配置', 'infoApp.web.globalSetting'],
+    ['更新官网全局配置', 'infoApp.web.updateGlobalSetting'],
+    ['批量修改相册发布终端', 'album.updateTerm'],
+    ['在小程序首页展示视频相册', 'album.ToMinaHome'],
+    ['查询管理端首页待办事项数量', 'home.remind'],
+    ['查询商会入驻审核列表', 'chamber_audit.GetChamberAuditList'],
+    ['查询商会入驻企业列表', 'chamber_audit.userList'],
+    ['查询短信发送记录', 'sms.record_list'],
+    ['查询会员证书变更审核详情', 'cert.auditDetail'],
+    ['在后台调整证书编号规则排序', 'noRule.move'],
+    ['查询其他协会公开文章', 'infoApp.article.recentNews'],
+    ['复制其他协会公开文章', 'infoApp.article.copyNews'],
+    ['引用友商文章到本协会栏目', 'infoApp.article.copyNews'],
+    ['查看企业微信绑定信息', 'wechatWork.getWechatWork'],
+    ['绑定企业微信通讯录密钥', 'wechatWork.updateContactSecret'],
+    ['查询对公转账记录', 'pay_notify.offlinePayRecords'],
+    ['审核对公转账（线下支付）记录', 'pay_notify.updateOfflinePay'],
+    ['批量复核对公转账或现场支付', 'pay_notify.batchAuditOfflinePay'],
+    ['查询支付订单的发票草稿信息', 'pay_notify.invoice.getDetailByPayId'],
+    ['查询微信支付对账列表', 'pay_notify.wxReconcile.list'],
+    ['查询微信支付对账详情', 'pay_notify.wxReconcile.detail'],
+    ['检查指定账单日期是否已导入微信支付对账', 'pay_notify.wxReconcile.checkDate'],
+    ['查询培训报名人员', 'training.trainingUsers'],
+    ['查询回执通知对象列表', 'receiptMessage.userList'],
+    ['查询当前协会管理员列表', 'chamber_admin.adminList'],
+    ['调整同一桌位内的宴会宾客排序', 'banquet.user.move'],
+    ['导出项目申报专家评语', 'declaration.expertCommentExport'],
+    ['为申报记录分配专家评审工作组', 'declaration.expert.assignGroup'],
+    ['为项目申报评审轮次分配专家评审组', 'declaration.expert.assignRoundGroup'],
+    ['查询指定申报记录已分配的评审专家', 'declaration.expert.getRoundsByRecordId'],
+    ['查询项目申报终评表决票数', 'declaration.finalVote.page'],
+    ['查询问卷题目', 'questionnaire.questionsList'],
+    ['问卷设为私密', 'questionnaire.publish'],
+    ['查询表单已删除的标签页', 'form.getDefaultPagesDeleted'],
+    ['修改单个表单字段答案', 'form.updateSingleFieldAns'],
+    ['只改答卷单个字段答案', 'form.updateSingleFieldAnsWithoutBiz'],
+    ['开始现场表决', 'vote.updateProceed'],
+    ['获取议事表决分组码', 'vote.freshVoteCode'],
+    ['给活动报名人员签退', 'activity_user.updateCheckStatus'],
+    ['查询活动抽奖中奖名单', 'prize_user.resultList'],
+    ['设置活动照片墙的照片时间范围', 'activity.live.updatePhotoTime'],
+    ['上移活动日程', 'activity.agenda_move_type_'],
+    ['查询报名请求及缴费金额', 'signUp.requestOrder'],
+    ['查询活动看板报名缴费统计', 'activity.board.pay'],
+    ['查询活动看板报名缴费订单明细', 'activity.board.payOrders'],
+    ['查询该报名事项的环节码可选环节', 'signUp.getCheckAgendas'],
+    ['获取活动直播弹幕', 'activityLive.getDataByType_2'],
+    ['审核企业入驻申请', 'apply_user.audit'],
+    ['审核商会入驻申请', 'chamber_audit.audit'],
+    ['忽略入会申请', 'apply_user.audit'],
+    ['启用会员职务', 'job.forbid'],
+    ['按手机号核验报名会员身份', 'activity_user.isMember'],
+    ['搜索会员风采可选会员', 'member_guide.getJobList'],
+    ['提交劳务代开申请', 'invoiceAgency.applyAgency'],
+    ['查询会费缴纳记录列表', 'memberShip.list'],
+    ['查询会员可补录的会费套餐', 'memberShip.paymentOptions'],
+    ['查询退会可退款的会费订单', 'user.departRefund.orderList'],
+    ['直接切换总会届次', 'organization.changeSession'],
+    ['批量逻辑删除会员学时明细', 'classHour.delete'],
+    ['查询指定公众号关联的小程序列表', 'api.getMiniApp'],
+    ['查询离任专家列表', 'expert.list_2'],
+    ['查询流程模板列表', 'process.template.list'],
+    ['预览同步未走到阶段的阶段配置差异', 'stage.instance.syncPreview'],
+    ['执行阶段配置同步', 'stage.instance.sync'],
+    ['查询阶段实例操作流水', 'stage.instance.log'],
+    ['导出会员活动参与次数统计', 'stat.memberActivityStatExport'],
   ];
   for (const [query, id] of cases) {
     const result = await find.execute({ query, limit: 1 });
@@ -138,7 +225,9 @@ test('C1: xhy_find delivers complete, same-version domain tables and separate ca
   assert.match(missing.error, /未找到/);
   assert.deepEqual(template.placeholders, ['id']);
   assert.equal(dynamic.pathKind, 'dynamic');
-  assert.match(dynamic.hints.join(' '), /需先核实具体路径/);
+  assert.match(dynamic.hints.join(' '), /请提供前端配置中的具体 path/);
+  assert.equal(dynamic.frontendRequest.path, null);
+  assert.deepEqual(dynamic.frontendRequest.observedCalls[0].fields, ['shId']);
   assert.equal(migrated.supersededBy, 'expert.exportExpert.post');
   assert.equal(gated.discoveryOnly, true);
   assert.ok(gated.discoveryReason);
@@ -147,6 +236,45 @@ test('C1: xhy_find delivers complete, same-version domain tables and separate ca
   assert.match(workflow.hints.join(' '), /传 name/);
   assert.match(await find.execute({ ops, catalogRev: 'old-revision' }), new RegExp(`当前 catalogRev=${revision}`));
   assert.match(await find.execute({ mode: 'index' }), /全文注入或核验不可用/);
+
+  const withFrontendRequest = entries.filter(entry => entry.frontendRequest);
+  const requests = JSON.parse(await find.execute({ ops: withFrontendRequest.map(entry => entry.id) })).items;
+  assert.equal(requests.length, withFrontendRequest.length);
+  assert.ok(requests.every(item => item.frontendRequest.method === item.method));
+  assert.deepEqual(requests.filter(item => item.discoveryOnly).map(item => item.id).sort(),
+    ['declaration.getExpertsByRecordId', 'declaration.removeExpertToRecord',
+      'practitioner.addRegistrationType', 'practitioner.deleteRegistrationType', 'practitioner.updateRegistrationType']);
+  const byId = new Map(requests.map(item => [item.id, item]));
+  const frontendRequest = id => byId.get(id).frontendRequest;
+  assert.equal(frontendRequest('roleResource.resources').evidence, 'callSite');
+  assert.equal(frontendRequest('roleResource.resources').path, '/admin/roleResource/resources');
+  assert.equal(frontendRequest('user.getBeforeGuestUserList').evidence, 'apiDefinition');
+  assert.equal(frontendRequest('cert-auto-node.cert.certDetail').path, '/server/cert/certDetail');
+  assert.deepEqual(frontendRequest('adminBenefit.publishProvider').queryFields, ['shId']);
+  assert.equal(frontendRequest('adminBenefit.publishProvider').encoding, 'json');
+  assert.deepEqual(frontendRequest('addrelease').pathVariants.map(variant => variant.path),
+    ['/admin/infoApp/homeSlide/add', '/admin/infoApp/homeSlide/update']);
+  assert.deepEqual(frontendRequest('activity.agenda_move_type_').pathVariants.map(variant => variant.path),
+    ['/admin/activity/agenda_moveUp', '/admin/activity/agenda_moveDown']);
+
+  const executors = byId.get('activityVote.executors');
+  assert.equal(executors.backendRequest.path, '/admin/activityVote/executors');
+  assert.ok(executors.backendRequest.inputs.some(input => input.in === 'query' && input.name === 'taskId' && input.clientRequired));
+  assert.ok(executors.backendRequest.inputs.some(input => input.in === 'context' && input.name === 'shId' && !input.clientRequired));
+  assert.doesNotMatch(executors.hints.join(' '), /目录尚未列明具体参数/);
+  const launch = byId.get('activityVote.launch');
+  assert.equal(launch.encoding, 'json');
+  assert.ok(launch.backendRequest.inputs.find(input => input.in === 'body').wireSchema.properties.endTime);
+  const seal = byId.get('document.seal.upload');
+  assert.equal(seal.encoding, 'multipart');
+  assert.deepEqual(seal.frontendRequest.observedCalls[0].fields, ['file', 'sealName']);
+  assert.ok(seal.backendRequest.inputs.some(input => input.in === 'part' && input.name === 'file' && input.clientRequired));
+  const message = byId.get('message._id_.detail');
+  assert.deepEqual(message.placeholders, ['id']);
+  assert.ok(message.backendRequest.inputs.some(input => input.in === 'path' && input.name === 'id' && input.clientRequired));
+  assert.equal(executors.effect, 'read');
+  assert.equal(launch.effect, 'unknown');
+  assert.ok(requests.filter(item => item.backendRequest).every(item => item.backendRequest.method === item.method));
 
   const full = catalog.getFullIndex();
   assert.equal(full.count, entries.length);
@@ -1188,6 +1316,7 @@ test('C6: never leaks secrets/SMS codes, blocks sensitive multipart paths, and r
   assert.equal(scrubbed.zToken, '[REDACTED]');
   assert.equal(scrubbed.privateKey, '[REDACTED]');
   assert.ok(!scrubbed.nested.includes('SECRET_TOKEN_987654'));
+  assert.deepEqual(redact({ contactSecret: null, permanentCode: '' }), { contactSecret: null, permanentCode: '' });
 });
 
 test('C7: reversible write requires host-verified snapshot/readReceipt and restore captures real pre-restore value', async () => {
@@ -1334,20 +1463,45 @@ test('C4, C8: imported candidates cannot dispatch and reviewed reads use the con
   assert.equal(discovered.split('\n')[1]?.split('\t')[0], candidate.id);
   assert.match(await find.execute({ ops: [candidate.id] }), /仅供发现/);
   const target = { shId: '806', branchId: '0', adminId: '1001' };
+  const branchTarget = { shId: '806', branchId: '10', adminId: '1002' };
 
   await assert.rejects(() => write.execute({ op: candidate.id, ...target }), { code: 'CATALOG_DISCOVERY_ONLY' });
   for (const path of ['/cert/classificationFields', '/admin/cert/classificationFields/']) {
     await assert.rejects(() => write.execute({ path, method: 'POST', ...target }),
       { code: 'CATALOG_DISCOVERY_ONLY' });
   }
+  for (const [op, path, method] of [
+    ['declaration.getHistoryRelationList', '/admin/declaration/getHistoryRelationList', 'POST'],
+    ['declaration.getExpertsByRecordId', '/admin/declaration/getExpertsByRecordId', 'GET'],
+    ['declaration.removeExpertToRecord', '/admin/declaration/removeExpertToRecord', 'POST'],
+    ['practitioner.addRegistrationType', '/admin/practitioner/addRegistrationType', 'POST'],
+    ['practitioner.updateRegistrationType', '/admin/practitioner/updateRegistrationType', 'POST'],
+    ['practitioner.deleteRegistrationType', '/admin/practitioner/deleteRegistrationType', 'POST'],
+    ['practitioner.modifyRecords', '/admin/practitioner/modifyRecords', 'GET'],
+  ]) {
+    await assert.rejects(() => read.execute({ op, ...target }), { code: 'CATALOG_DISCOVERY_ONLY' });
+    await assert.rejects(() => write.execute({ path, method, ...target }), { code: 'CATALOG_DISCOVERY_ONLY' });
+  }
   await assert.rejects(() => write.execute({
     service: 'super', path: '/admin/cert/classificationFields', method: 'POST', ...target,
   }), { code: 'CATALOG_DISCOVERY_ONLY' });
   await assert.rejects(() => read.execute({
-    op: 'requestOptionUrl', path: '/admin/activity_user/companySignStat', ...target,
-  }), { code: 'CATALOG_DISCOVERY_ONLY' });
+    op: 'requestOptionUrl', path: '/admin/activity_checkImg/getcollectcode_preserve', ...target,
+  }), { code: 'NOT_READ_OPERATION' });
   await assert.rejects(() => read.execute({
     op: 'activityVote.list', shId: '806', branchId: '10', adminId: '1002', params: { activityId: '88' },
+  }), { code: 'ASSOCIATION_SCOPE_REQUIRED' });
+  await assert.rejects(() => read.execute({
+    op: 'cert.auditDetail', shId: '806', branchId: '10', adminId: '1002', params: { changeId: '42' },
+  }), { code: 'ASSOCIATION_SCOPE_REQUIRED' });
+  await assert.rejects(() => read.execute({
+    path: '/admin/pay_notify/wxReconcile/detail', params: { reconcileId: '42' }, ...branchTarget,
+  }), { code: 'ASSOCIATION_SCOPE_REQUIRED' });
+  await assert.rejects(() => read.execute({
+    op: 'training.trainingUsers', params: { courseId: '42' }, ...branchTarget,
+  }), { code: 'ASSOCIATION_SCOPE_REQUIRED' });
+  await assert.rejects(() => read.execute({
+    op: 'stage.instance.syncPreview', params: { instanceId: '42' }, ...branchTarget,
   }), { code: 'ASSOCIATION_SCOPE_REQUIRED' });
   assert.equal(approvals, 0);
   assert.deepEqual(requests, []);
@@ -1361,6 +1515,30 @@ test('C4, C8: imported candidates cannot dispatch and reviewed reads use the con
   assert.equal(requests[0].url.pathname, '/admin/cert/classificationFields');
   assert.equal(requests[0].url.searchParams.get('classificationId'), '15');
   assert.equal(requests[0].url.searchParams.get('shId'), '806');
+
+  const audit = await read.execute({ op: 'cert.auditDetail', params: { changeId: '42' }, ...target });
+  assert.equal(audit.ok, true);
+  assert.equal(requests.at(-1).method, 'GET');
+  assert.equal(requests.at(-1).url.pathname, '/admin/cert/auditDetail');
+  assert.equal(requests.at(-1).url.searchParams.get('changeId'), '42');
+  assert.equal(requests.at(-1).url.searchParams.get('shId'), '806');
+
+  const offlinePay = await read.execute({
+    op: 'pay_notify.offlinePayRecords', params: { page: 2, limit: 10 }, ...branchTarget,
+  });
+  assert.equal(offlinePay.ok, true);
+  assert.equal(requests.at(-1).method, 'GET');
+  assert.equal(requests.at(-1).url.pathname, '/admin/pay_notify/offlinePayRecords');
+  assert.equal(requests.at(-1).url.searchParams.get('shId'), '806');
+  assert.equal(requests.at(-1).url.searchParams.get('branchId'), '10');
+
+  const membership = await read.execute({ op: 'memberShip.list', params: { page: 1 }, ...branchTarget });
+  assert.equal(membership.ok, true);
+  assert.equal(requests.at(-1).method, 'GET');
+  assert.equal(requests.at(-1).url.pathname, '/admin/memberShip/list');
+  assert.equal(requests.at(-1).url.searchParams.get('shId'), '806');
+  assert.equal(requests.at(-1).url.searchParams.get('branchId'), '10');
+  assert.equal(approvals, 0);
 });
 
 test('C4, C8: catalog migrations and backend writes are enforced by operation ID and concrete path', async () => {
@@ -1395,8 +1573,6 @@ test('C4, C8: catalog migrations and backend writes are enforced by operation ID
   await assert.rejects(() => write.execute({
     method: 'POST', path: '/admin/fieldSearch/saveQuery', ...target,
   }, exec), { code: 'CATALOG_SUPERSEDED' });
-  await assert.rejects(() => read.execute({ path: '/admin/message/42/detail', ...target }),
-    { code: 'CATALOG_DISCOVERY_ONLY' });
 
   for (const args of [
     { op: 'forum.topic.top' },
@@ -1416,5 +1592,662 @@ test('C4, C8: catalog migrations and backend writes are enforced by operation ID
 
   const result = await read.execute({ op: 'practitionerType.typeList', ...target });
   assert.equal(result.ok, true);
-  assert.deepEqual(requested, [['/admin/practitionerType/typeList', 'GET']]);
+  assert.equal((await read.execute({ path: '/admin/message/42/detail', ...target })).ok, true);
+  assert.deepEqual(requested, [['/admin/practitionerType/typeList', 'GET'], ['/admin/message/42/detail', 'GET']]);
+});
+
+test('C1, C4, C5, C6, C8: enabled operations follow their frontend request, identity, and approval', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const requests = [];
+  const approvalReasons = [];
+  const contactSecret = 'fixture-wecom-directory-secret';
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      const parsed = new URL(url);
+      requests.push({ url: parsed, ...init });
+      if (parsed.pathname === '/admin/sms/record_list') {
+        return Response.json({ errno: 0, data: {
+          count: 1,
+          list: [{ id: '42', result: 1, content: '验证码：synthetic-otp' }],
+        } });
+      }
+      if (parsed.pathname === '/admin/wechatWork/getWechatWork') {
+        return Response.json({ errno: 0, data: {
+          corpId: 'fixture-corp', contactSecret, permanentCode: 'fixture-permanent-authorization',
+        } });
+      }
+      if (parsed.pathname === '/admin/wechatWork/updateContactSecret') {
+        return Response.json({ errno: 0, data: { contactSecret, echo: 'fixture ' + contactSecret } });
+      }
+      if (parsed.pathname === '/admin/chamber/getMBPayInfo') {
+        return Response.json({ errno: 0, data: {
+          mainAccount: { mchId: 'fixture-main', mchKey: 'fixture-main-secret' },
+          subAccounts: [{ mchId: 'fixture-child', payCert: 'fixture-payment-certificate' }],
+        } });
+      }
+      if (parsed.pathname === '/admin/vote/42/detail') {
+        return Response.json({ errno: 0, data: { id: '42', shId: 806, status: 1 } });
+      }
+      if (parsed.pathname === '/admin/vote/43/detail') {
+        return Response.json({ errno: 0, data: null });
+      }
+      return Response.json({ errno: 0, data: { pwd: 'p7', echo: 'fixture p7' } });
+    },
+  });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '协会易内部测试', token: 'tok-demo-admin' });
+  const tools = createXhyTools({ ...runtime, requestApproval: async request => {
+    approvalReasons.push(request.reason);
+    return 'allowed-once';
+  } });
+  const read = tools.find(tool => tool.name === 'xhy_read');
+  const write = tools.find(tool => tool.name === 'xhy_write');
+  const target = { shId: '806', branchId: '0', adminId: '1001' };
+  const exec = { agent: 'catalog-regression', callId: 'opened-operations' };
+
+  for (const args of [
+    { op: 'external.qrStatus._ticket_', path: '/qrStatus/fixture' },
+    { service: 'external', method: 'POST', path: '/qrStatus/fixture' },
+    { method: 'POST', path: '/admin/qr/qrStatus/fixture' },
+  ]) {
+    await assert.rejects(() => write.execute({ ...args, ...target }, exec), { code: 'SECRET_ENDPOINT_BLOCKED' });
+  }
+  await assert.rejects(() => write.execute({ op: 'addrelease', path: '/admin/user/update', ...target }, exec), { code: 'OP_CONFLICT' });
+  await assert.rejects(() => write.execute({ op: 'adminBenefit.publishProvider', query: { shId: '999' }, ...target }, exec), { code: 'OP_CONFLICT' });
+  await assert.rejects(() => write.execute({ op: 'examination.updateExaminationSetting', params: [], ...target }, exec), { code: 'QUERY_PARAM_REQUIRED' });
+  await assert.rejects(() => write.execute({ op: 'file.manage.create', files: { file: 'fixture.xlsx' }, ...target }, exec), { code: 'OP_CONFLICT' });
+  await assert.rejects(() => write.execute({
+    op: 'activity.agenda_move_type_', path: '/admin/activity/agenda_moveSideways', params: { id: '42' }, ...target,
+  }, exec), { code: 'OP_CONFLICT' });
+  for (const [op, params] of [
+    ['wechatWork.syncExternalUsers', {}], ['wechatWork.getTempAuthCodeUrl', {}], ['infoApp.article.copyNews', {}],
+    ['pay_notify.wxReconcile.delete', { reconcileId: '42' }], ['user.manage.company.excelTemplate', {}],
+    ['questionnaire.publish', { id: '42', publishStatus: 2 }],
+    ['declaration.expertCommentExport', { declarationId: '42' }],
+    ['activity_user.updateCheckStatus', { id: '42', checkStatus: 2 }],
+    ['activity_user.batchUpdateCheckStatus', { ids: '42,43' }],
+    ['activityLive.getDataByType_2', { activityId: '12', type: 2 }],
+    ['point.excelExport', { type: 1 }],
+    ['stat.memberActivityStatExport', { year: 2025 }],
+    ['expert.excelTemplate', {}],
+    ['stage.instance.sync', { instanceId: '42' }],
+    ['receiptMessage.notifyAgain', { receiptId: '42' }],
+  ]) {
+    const approvalRequired = await write.execute({ op, params, ...target });
+    assert.equal(approvalRequired.approvalRequired, true, op);
+  }
+  const imageParams = { memberCertId: '42', answer: [{ answer: 'https://example.invalid/cert.jpg' }] };
+  const imageApproval = await write.execute({
+    ...target, op: 'cert.updateMemberCertImg', params: imageParams,
+    snapshot: { op: 'cert.certDetail', params: { memberCertId: '42' } },
+  });
+  assert.equal(imageApproval.approvalRequired, true);
+  for (const op of ['memberOffer.getCurrentOfferNo', 'dailyAnswer.getSignUpCode', 'form.setCheckUnique',
+    'honesty.initIndicators', 'activityTag.syncJob', 'forum.reply.list', 'infoApp.article.exportArticles',
+    'album.updateTerm', 'chamber.get_wxacode', 'infoApp.wxMaterial.syncMaterials', 'wechatWork.getTempAuthCodeUrl',
+    'infoApp.article.copyNews', 'pay_notify.updateOfflinePay', 'pay_notify.wxReconcile.delete',
+    'pay_notify.wxReconcile.importBill', 'user.manage.company.excelTemplate', 'activityLive.getDataByType_2',
+    'point.excelExport', 'stat.memberActivityStatExport', 'expert.excelTemplate', 'stage.instance.sync',
+    'receiptMessage.notifyAgain']) {
+    await assert.rejects(() => read.execute({ op, ...target }), { code: 'NOT_READ_OPERATION' });
+  }
+  await assert.rejects(() => read.execute({
+    op: 'vote._id_.deleteVoteUser', path: '/admin/vote/42/deleteVoteUser', ...target,
+  }), { code: 'NOT_READ_OPERATION' });
+  assert.deepEqual(requests, []);
+  assert.deepEqual(approvalReasons, []);
+
+  assert.equal((await read.execute({ op: 'pay_notify.autoInvoiceData', params: { notifyId: '42' }, ...target })).ok, true);
+  assert.equal(requests.at(-1).method, 'GET');
+  assert.equal(requests.at(-1).url.pathname, '/admin/pay_notify/autoInvoiceData');
+  assert.equal(requests.at(-1).url.searchParams.get('notifyId'), '42');
+  assert.equal((await read.execute({ op: 'pay_notify.wxPayRecordList', params: { page: 2, limit: 5 }, ...target })).ok, true);
+  assert.equal(requests.at(-1).method, 'GET');
+  assert.equal(requests.at(-1).url.pathname, '/admin/pay_notify/wxPayRecordList');
+  assert.equal(requests.at(-1).url.searchParams.get('limit'), '5');
+  assert.equal((await read.execute({ op: 'infoApp.infoQuery.sortFields', params: { subjectId: '42' }, ...target })).ok, true);
+  assert.equal(requests.at(-1).method, 'GET');
+  assert.equal(requests.at(-1).url.pathname, '/admin/infoApp/infoQuery/sortFields');
+  assert.equal(requests.at(-1).url.searchParams.get('subjectId'), '42');
+  for (const [op, route, params] of [
+    ['home.remind', '/admin/home/remind', {}],
+    ['chamber_audit.GetChamberAuditList', '/admin/chamber_audit/GetChamberAuditList', { status: 0 }],
+    ['chamber_audit.detail', '/admin/chamber_audit/detail', { id: '42' }],
+    ['chamber_audit.userList', '/admin/chamber_audit/userList', {}],
+    ['sms.recharge_list', '/admin/sms/recharge_list', { page: 1, limit: 10 }],
+    ['comment.auditList', '/admin/comment/auditList', {}],
+    ['pay_notify.wxReconcile.list', '/admin/pay_notify/wxReconcile/list', { page: 1, limit: 10 }],
+    ['pay_notify.wxReconcile.detail', '/admin/pay_notify/wxReconcile/detail', { reconcileId: '42' }],
+    ['pay_notify.wxReconcile.checkDate', '/admin/pay_notify/wxReconcile/checkDate', { billDate: '2026-12-01' }],
+    ['form.getDefaultPagesDeleted', '/admin/form/getDefaultPagesDeleted', { formId: '42' }],
+    ['activity.board.payOrders', '/admin/activity/board/payOrders', { activityId: '42', boardPayPreset: 'invoiced' }],
+    ['signUp.materialReceives', '/admin/signUp/materialReceives', { materialId: '42' }],
+    ['memberShip.paymentOptions', '/admin/memberShip/paymentOptions', { memberId: '42' }],
+    ['memberDepartApply.detail', '/admin/memberDepartApply/detail', { applyId: '42' }],
+    ['api.getMiniApp', '/admin/api/getMiniApp', { appId: 'wx-fixture-account' }],
+    ['stage.instance.syncPreview', '/admin/stage/instance/syncPreview', { instanceId: '42' }],
+    ['stage.instance.log', '/admin/stage/instance/log', { instanceId: '42', page: 2, size: 10 }],
+  ]) {
+    assert.equal((await read.execute({ op, params, ...target })).ok, true, op);
+    assert.equal(requests.at(-1).method, 'GET');
+    assert.equal(requests.at(-1).url.pathname, route);
+    for (const [key, value] of Object.entries(params)) {
+      assert.equal(requests.at(-1).url.searchParams.get(key), String(value), op);
+    }
+  }
+  for (const [op, route, params] of [
+    ['training.trainingUsers', '/admin/training/trainingUsers', { courseId: '42', page: 1, size: 10 }],
+    ['continueEducation.signUserList', '/admin/continueEducation/signUserList', { educationId: '42' }],
+    ['examination.examinationUsers', '/admin/examination/examinationUsers', { examinationId: '42' }],
+    ['declaration.finalVote.page', '/admin/declaration/finalVote/page', { declareId: '42', nodeId: '10', voteGroupId: '11' }],
+    ['questionnaire.getLatestCommit', '/admin/questionnaire/getLatestCommit', { questionnaireId: '42', userId: '17' }],
+    ['expert.list_2', '/admin/expert/list', { status: 1, page: 1, size: 10 }],
+  ]) {
+    assert.equal((await read.execute({ op, params, ...target })).ok, true, op);
+    assert.equal(requests.at(-1).method, 'POST');
+    assert.equal(requests.at(-1).url.pathname, route);
+    assert.deepEqual(JSON.parse(requests.at(-1).body), { ...params, shId: '806' });
+  }
+  assert.equal((await read.execute({
+    op: 'dynamicFieldShow.selectedFields', params: { formId: '42', location: 2 }, ...target,
+  })).ok, true);
+  assert.equal(requests.at(-1).method, 'POST');
+  assert.equal(requests.at(-1).url.pathname, '/admin/dynamicFieldShow/selectedFields');
+  const fieldForm = new URLSearchParams(requests.at(-1).body);
+  assert.equal(fieldForm.get('formId'), '42');
+  assert.equal(fieldForm.get('location'), '2');
+  const payAccounts = await read.execute({ op: 'chamber.getMBPayInfo', ...target });
+  assert.deepEqual(payAccounts.data, {
+    mainAccount: { mchId: 'fixture-main', mchKey: '[REDACTED]' },
+    subAccounts: [{ mchId: 'fixture-child', payCert: '[REDACTED]' }],
+  });
+  for (const selector of [{ op: 'sms.record_list' }, { path: '/admin/sms/record_list' }]) {
+    const sms = await read.execute({ ...selector, ...target });
+    assert.equal(sms.ok, true);
+    assert.deepEqual(sms.data, { count: 1, list: [{ id: '42', result: 1, content: '[REDACTED]' }] });
+  }
+  const wecom = await read.execute({ op: 'wechatWork.getWechatWork', ...target });
+  assert.equal(wecom.ok, true);
+  assert.deepEqual(wecom.data, { corpId: 'fixture-corp', contactSecret: '[REDACTED]', permanentCode: '[REDACTED]' });
+  const recent = await read.execute({
+    op: 'infoApp.article.recentNews', params: { page: 1, size: 10, otherShId: '12' }, ...target,
+  });
+  assert.equal(recent.ok, true);
+  assert.equal(requests.at(-1).url.searchParams.get('otherShId'), '12');
+  assert.equal(requests.at(-1).url.searchParams.get('shId'), '806');
+  assert.deepEqual(approvalReasons, []);
+  assert.equal((await read.execute({ op: 'cert-auto-node.cert.certDetail', params: { memberCertId: '42' }, ...target })).ok, true);
+  assert.equal(requests.at(-1).url.pathname, '/admin/cert/certDetail');
+  assert.equal(requests.at(-1).url.searchParams.get('shId'), '806');
+  assert.equal((await read.execute({ op: 'requestOptionUrl', path: '/admin/activity_user/companySignStat', params: { activityId: '42' }, ...target })).ok, true);
+  assert.equal(requests.at(-1).url.pathname, '/admin/activity_user/companySignStat');
+  assert.equal(runtime.catalog.find({ query: 'GET /admin/message/42/detail' }).items[0].id, 'message._id_.detail');
+
+  const json = { ...target, op: 'adminBenefit.publishProvider', params: { shId: '806', providerId: '12' } };
+  assert.equal((await write.execute(json, exec)).ok, true);
+  const request = requests.at(-1);
+  assert.equal(request.url.searchParams.get('shId'), '806');
+  assert.deepEqual(JSON.parse(request.body), { shId: '806', providerId: '12' });
+  assert.equal(request.headers.sign, signParams({ providerId: '12' }, request.headers.signTimeStamp).sign);
+  await assert.rejects(() => write.execute({ ...json, params: { providerId: '12' }, query: { shId: '806' } }, exec), { code: 'DUPLICATE_WRITE_BLOCKED' });
+
+  const array = [{ type: 1, score: 2 }];
+  await write.execute({ ...target, op: 'examination.updateExaminationSetting', query: { examinationId: '12' }, params: array }, exec);
+  assert.equal(requests.at(-1).url.searchParams.get('examinationId'), '12');
+  assert.deepEqual(JSON.parse(requests.at(-1).body), array);
+
+  await write.execute({ ...target, op: 'pay_notify.batchAuditOfflinePay', params: { notifyIds: [1, 2], payStatus: -3 } }, exec);
+  assert.match(requests.at(-1).headers['Content-Type'], /multipart\/form-data/);
+  assert.match(requests.at(-1).body.toString(), /name="notifyIds"\r\n\r\n1,2\r\n/);
+  assert.doesNotMatch(requests.at(-1).body.toString(), /filename=/);
+
+  await write.execute({ ...target, op: 'addrelease', path: '/admin/infoApp/homeSlide/update', params: { id: '42' } }, exec);
+  assert.equal(requests.at(-1).url.pathname, '/admin/infoApp/homeSlide/update');
+
+  await write.execute({ ...target, op: 'album.updateTerm', params: { albumIds: '11,12', term: 2 } }, exec);
+  assert.equal(requests.at(-1).url.pathname, '/admin/album/updateTerm');
+  const albumForm = new URLSearchParams(requests.at(-1).body);
+  assert.equal(albumForm.get('albumIds'), '11,12');
+  assert.equal(albumForm.get('term'), '2');
+
+  await write.execute({
+    ...target, op: 'infoApp.article.copyNews', params: { articleId: '42', categoryIds: '2,3', publishStatus: 0 },
+  }, exec);
+  assert.equal(requests.at(-1).url.pathname, '/admin/infoApp/article/copyNews');
+  const articleForm = new URLSearchParams(requests.at(-1).body);
+  assert.equal(articleForm.get('categoryIds'), '2,3');
+  assert.equal(articleForm.get('publishStatus'), '0');
+  assert.equal(articleForm.get('shId'), '806');
+
+  await write.execute({ ...target, op: 'questionnaire.publish', params: { id: '42', publishStatus: 2 } }, exec);
+  assert.equal(requests.at(-1).url.pathname, '/admin/questionnaire/publish');
+  const publishForm = new URLSearchParams(requests.at(-1).body);
+  assert.equal(publishForm.get('id'), '42');
+  assert.equal(publishForm.get('publishStatus'), '2');
+
+  await write.execute({
+    ...target, op: 'activity_user.updateCheckStatus', params: { id: '42', checkStatus: 2 },
+  }, exec);
+  assert.equal(requests.at(-1).url.pathname, '/admin/activity_user/updateCheckStatus');
+  assert.equal(new URLSearchParams(requests.at(-1).body).get('checkStatus'), '2');
+
+  await write.execute({
+    ...target, op: 'activity.agenda_move_type_', path: '/admin/activity/agenda_moveUp', params: { id: '42' },
+  }, exec);
+  assert.equal(requests.at(-1).url.pathname, '/admin/activity/agenda_moveUp');
+  assert.equal(new URLSearchParams(requests.at(-1).body).get('id'), '42');
+
+  const liveStatus = await write.execute({
+    ...target, op: 'activityLive.getDataByType_3', params: { activityId: '12', type: 4, voteId: '42' },
+  }, exec);
+  assert.equal(liveStatus.ok, true);
+  assert.equal(requests.at(-2).url.pathname, '/admin/vote/42/detail');
+  assert.equal(requests.at(-2).url.searchParams.get('shId'), '806');
+  assert.equal(requests.at(-1).url.pathname, '/admin/activityLive/getDataByType');
+  assert.equal(requests.at(-1).url.searchParams.get('voteId'), '42');
+  const countBeforeUnknownVote = requests.length;
+  await assert.rejects(() => write.execute({
+    ...target, path: '/admin/activityLive/getDataByType', params: { activityId: '12', type: 4, voteId: '43' },
+  }, exec), { code: 'OP_CONFLICT' });
+  assert.deepEqual(requests.slice(countBeforeUnknownVote).map(request => request.url.pathname), ['/admin/vote/43/detail']);
+
+  const memberAudit = { memberApply: { id: '42', auditStatus: 2, reason: '测试理由' }, nodeId: '43' };
+  await write.execute({ ...target, op: 'apply_user.audit', params: memberAudit }, exec);
+  assert.equal(requests.at(-1).url.pathname, '/admin/apply_user/audit');
+  assert.deepEqual(JSON.parse(requests.at(-1).body), { ...memberAudit, shId: '806' });
+
+  await write.execute({ ...target, op: 'job.forbid', params: { id: '42', isForbid: 0 } }, exec);
+  assert.equal(requests.at(-1).url.pathname, '/admin/job/forbid');
+  assert.equal(new URLSearchParams(requests.at(-1).body).get('isForbid'), '0');
+
+  await write.execute({ ...target, op: 'point.deletePoint', params: [{ id: '42' }] }, exec);
+  assert.equal(requests.at(-1).url.pathname, '/admin/point/deletePoint');
+  assert.deepEqual(JSON.parse(requests.at(-1).body), [{ id: '42', shId: '806' }]);
+
+  await write.execute({ ...target, op: 'cert.updateMemberCertImg', params: imageParams }, exec);
+  assert.equal(requests.at(-1).url.pathname, '/admin/cert/updateMemberCertImg');
+  assert.deepEqual(JSON.parse(requests.at(-1).body), { ...imageParams, shId: '806' });
+
+  const bound = await write.execute({
+    ...target, op: 'wechatWork.updateContactSecret', params: { contactSecret }, reason: 'fixture ' + contactSecret,
+  }, exec);
+  assert.equal(new URLSearchParams(requests.at(-1).body).get('contactSecret'), contactSecret);
+  assert.deepEqual(bound.data, { contactSecret: '[REDACTED]', echo: 'fixture [REDACTED]' });
+  assert.ok(approvalReasons.every(reason => !reason.includes(contactSecret)));
+
+  const reset = await write.execute({ ...target, op: 'user.manage.user.resetPwd', params: { userId: '42', pwd: 'p7' }, reason: 'fixture p7' }, exec);
+  assert.equal(reset.data.pwd, '[REDACTED]');
+  assert.equal(reset.data.echo, 'fixture [REDACTED]');
+  assert.ok(approvalReasons.every(reason => !reason.includes('p7')));
+});
+
+test('C1, C4, C5, C6, C7, C8: website workflows inspect, safely update public settings/nav, and capture scoped preview screenshots', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const state = {
+    global: {
+      appletCodeSwitch: 3, articleShowType: 1, floatImage: '', floatLink: '', menuAside: 1, menuStyleType: 1,
+      themeColor: '#38809F', openGrayStyle: false, allowCopy: true, viewDisplay: true, showForeword: true,
+      toppingColor: false, titleBackImg: '', titleStyle: 1, globalBgImg: '', floatType: 1, flipSpeed: 2,
+      themeWidth: 1200, moduleStyle: '{"verticalSpacing":10}',
+    },
+    head: {
+      logo: 'https://file.xiehuiyi.com/logo.png', showWeather: false, showMemberCount: false, navType: 1,
+      bgImg: '', headHeight: 50, navFont: 'Microsoft YaHei', navFontSize: 14, navSingleWidth: '',
+      navWidth: 1, pcWebShowLogin: false, canUserApply: false, bgColor: '', fontColor: '', pcWebShowSearch: false,
+    },
+    foot: null,
+    navBars: [{ id: '10', categorySn: '1001', categoryName: '首页动态', parentSn: '0', children: [] }],
+  };
+  const httpLog = [];
+  const approvals = [];
+
+  const mockFetcher = async (url, init) => {
+    const parsed = new URL(url);
+    httpLog.push({ method: init.method, path: parsed.pathname, query: Object.fromEntries(parsed.searchParams), body: init.body });
+    if (parsed.pathname === '/admin/infoApp/web/domainSites') {
+      return new Response(JSON.stringify({ errno: 0, data: [{ id: '1133', name: '测试协会官网', domain: 'www.demo-assoc.org' }] }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/globalSetting') {
+      return new Response(JSON.stringify({ errno: 0, data: state.global }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/headSetting') {
+      return new Response(JSON.stringify({ errno: 0, data: state.head }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/footSetting') {
+      return new Response(JSON.stringify(state.foot === null ? { errno: 0 } : { errno: 0, data: state.foot }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/navBars') {
+      return new Response(JSON.stringify({ errno: 0, data: state.navBars }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/getModules') {
+      const parentId = parsed.searchParams.get('parentId');
+      const rows = parentId === '0'
+        ? [{ id: '201', parentId: '0', showType: 0, settings: { title: '容器' } }, { id: '202', parentId: '0', showType: 19, settings: { html: '<p>hi</p>' } }]
+        : [{ id: '203', parentId: '201', showType: 3, settings: { categorySn: '1001' } }];
+      return new Response(JSON.stringify({ errno: 0, data: rows }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/category/articleCategories') {
+      return new Response(JSON.stringify({ errno: 0, data: [{ id: '10', categorySn: '1001', categoryName: '学会动态', parentSn: '0' }] }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/category/parent_list') {
+      const parentSn = parsed.searchParams.get('parentSn');
+      const list = parentSn === '1001' ? [{ id: '11', categorySn: '1002', categoryName: '通知公告', parentSn: '1001' }] : [];
+      return new Response(JSON.stringify({ errno: 0, data: { count: list.length, list } }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/homeSlide/list') {
+      return new Response(JSON.stringify({ errno: 0, data: { count: 1, list: [{ id: '301', slideTitle: '主图', slideType: 1 }] } }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/updateGlobalSetting') {
+      const body = JSON.parse(init.body);
+      const { shId, siteId, ...rest } = body;
+      state.global = rest;
+      return new Response(JSON.stringify({ errno: 0, data: true }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/updateFootSetting') {
+      const body = JSON.parse(init.body);
+      const { shId, siteId, ...rest } = body;
+      state.foot = rest;
+      return new Response(JSON.stringify({ errno: 0, data: true }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/saveNavBars') {
+      const body = new URLSearchParams(init.body);
+      const parsedNav = JSON.parse(body.get('navBars'));
+      state.navBars = parsedNav.map(n => ({ id: '10', categorySn: String(n.categorySn), parentSn: '0', children: n.children.map(c => ({ id: '11', categorySn: String(c.categorySn), parentSn: String(n.categorySn), children: [] })) }));
+      return new Response(JSON.stringify({ errno: 0, data: true }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ errno: 0, data: {} }), { status: 200 });
+  };
+
+  const visitedPages = [];
+  const fakeBrowser = async () => ({
+    async newContext({ viewport }) {
+      return {
+        async newPage() {
+          let currentUrl = '';
+          return {
+            on() {},
+            async goto(url) {
+              currentUrl = url;
+              visitedPages.push({ url, width: viewport.width });
+              return { status: () => 200 };
+            },
+            url: () => currentUrl,
+            async waitForTimeout() {},
+            async evaluate(fn) {
+              if (String(fn).includes('scrollTo')) return;
+              const isHome = currentUrl.includes('/?siteId=1133');
+              return {
+                title: isHome ? '测试协会官网' : '内页',
+                textLength: 420,
+                scrollWidth: viewport.width === 390 ? 412 : viewport.width,
+                clientWidth: viewport.width,
+                scrollHeight: 1800,
+                brokenImages: isHome && viewport.width === 1440 ? ['https://file.xiehuiyi.com/broken.png'] : [],
+                headerCount: 1,
+                footerCount: 1,
+                links: isHome ? [
+                  { href: 'https://tencent.xiehuiyi.com/category/1001?siteId=1133', text: '学会动态' },
+                  { href: 'https://tencent.xiehuiyi.com/article/1001_0_0_999.html?siteId=1133', text: '示例文章' },
+                  { href: 'https://other.example.com/evil', text: '外链' },
+                ] : [],
+              };
+            },
+            async screenshot({ path: outPath }) {
+              fs.writeFileSync(outPath, Buffer.from('PNG-MOCK'));
+            },
+          };
+        },
+        async close() {},
+      };
+    },
+    async close() {},
+  });
+
+  const rt = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: mockFetcher, launchBrowser: fakeBrowser });
+  rt.credStore.saveAdminSession({ shId: '989', branchId: '0', adminId: '5001', chamberName: '测试协会', adminName: '管理员', token: 'tok-site', version: '5.10.0' });
+  const tools = createXhyTools({
+    ...rt,
+    requestApproval: async req => { approvals.push(req.reason); return 'allowed-once'; },
+  });
+  const findTool = tools.find(t => t.name === 'xhy_find');
+  const wfTool = tools.find(t => t.name === 'xhy_workflow');
+  const exec = { agent: { id: 'site-agent' }, callId: 'site-call' };
+
+  // C1: site workflows and corrected endpoint contracts are self-contained and discoverable.
+  assert.match(await findTool.execute({ query: '官网搭建' }), /workflow\.site\.inspect/);
+  assert.match(await findTool.execute({ query: '公共配置接管' }), /workflow\.site\.public_update/);
+  assert.match(await findTool.execute({ query: '官网截图' }), /workflow\.site\.preview/);
+  const contractDetails = JSON.parse(await findTool.execute({
+    ops: ['infoApp.web.addModule', 'infoApp.web.updateModule', 'infoApp.web.updateModuleStatus', 'infoApp.web.saveNavBars'],
+  })).items;
+  assert.match(contractDetails[0].sig, /showType.*settings/);
+  assert.match(contractDetails[1].sig, /\bid: string/);
+  assert.doesNotMatch(contractDetails[2].sig, /online:/);
+  assert.match(contractDetails[3].sig, /navBars: string/);
+
+  // C1, C4: inspect auto-selects single site, expands container children + category paths, and blocks wrong siteId.
+  const inspected = await wfTool.execute({ name: 'workflow.site.inspect', params: { chamber: '测试协会' } }, exec);
+  assertLosslessJson(inspected);
+  assert.equal(inspected.ok, true);
+  assert.equal(inspected.site.id, '1133');
+  assert.equal(inspected.modules.length, 3);
+  assert.deepEqual(inspected.categories.map(c => c.path.join('/')), ['学会动态', '学会动态/通知公告']);
+  assert.equal(inspected.publicSettings.foot, null);
+  assert.equal(inspected.previewUrls.defaultPreviewUrl, 'https://tencent.xiehuiyi.com/?siteId=1133');
+  assert.equal(inspected.previewUrls.customDomainUrl, 'https://www.demo-assoc.org/');
+  assert.ok(inspected.guide.stagedBuildFlow.length >= 5);
+  assert.ok(inspected.guide.visualDesign.antiClutter && inspected.guide.visualDesign.typography);
+  assert.ok(inspected.guide.visualChecklist.length >= 4);
+
+  await assert.rejects(
+    () => wfTool.execute({ name: 'workflow.site.inspect', params: { chamber: '测试协会', siteId: '9999' } }, exec),
+    { code: 'SCOPE_MISMATCH' },
+  );
+
+  // C5, C7: updating existing global setting merges cleanly without losing fields, runs autonomously with snapshot, and blocks duplicates.
+  const updGlobal = await wfTool.execute({
+    name: 'workflow.site.public_update',
+    params: { chamber: '测试协会', siteId: '1133', section: 'global', patch: { themeColor: '#1B5E20' } },
+  }, exec);
+  assertLosslessJson(updGlobal);
+  assert.equal(updGlobal.ok, true);
+  assert.equal(updGlobal.verified, true);
+  assert.equal(updGlobal.current.themeColor, '#1B5E20');
+  assert.equal(updGlobal.current.themeWidth, 1200);
+  assert.ok(updGlobal.snapshotId);
+  assert.equal(approvals.length, 0);
+  await assert.rejects(
+    () => wfTool.execute({
+      name: 'workflow.site.public_update',
+      params: { chamber: '测试协会', siteId: '1133', section: 'global', patch: { themeColor: '#1B5E20' } },
+    }, exec),
+    { code: 'DUPLICATE_WRITE_BLOCKED' },
+  );
+
+  // C8: initializing null footSetting rejects without initialize:true and requires explicit approval with initialize:true.
+  await assert.rejects(
+    () => wfTool.execute({
+      name: 'workflow.site.public_update',
+      params: { chamber: '测试协会', siteId: '1133', section: 'foot', patch: { copyright: '测试协会版权所有' } },
+    }, exec),
+    { code: 'PUBLIC_SETTING_NULL' },
+  );
+  const initFoot = await wfTool.execute({
+    name: 'workflow.site.public_update',
+    params: { chamber: '测试协会', siteId: '1133', section: 'foot', initialize: true, patch: { copyright: '测试协会版权所有' } },
+  }, exec);
+  assert.equal(initFoot.ok, true);
+  assert.equal(initFoot.initializedFromNull, true);
+  assert.equal(initFoot.verified, true);
+  assert.equal(approvals.length, 1);
+
+  // C7: navigation update serializes JSON string to saveNavBars and verifies readback.
+  const updNav = await wfTool.execute({
+    name: 'workflow.site.public_update',
+    params: { chamber: '测试协会', siteId: '1133', section: 'navigation', navBars: [{ categorySn: '1001', children: [{ categorySn: '1002', children: [] }] }] },
+  }, exec);
+  assert.equal(updNav.ok, true);
+  assert.equal(updNav.verified, true);
+  const navReq = httpLog.find(r => r.path === '/admin/infoApp/web/saveNavBars');
+  assert.equal(new URLSearchParams(navReq.body).get('navBars'), '[{"categorySn":1001,"children":[{"categorySn":1002,"children":[]}]}]');
+
+  // C4, C6: preview blocks off-site and protected admin URLs, auto-discovers inner pages, saves PNG screenshots, and reports issues.
+  await assert.rejects(
+    () => wfTool.execute({
+      name: 'workflow.site.preview',
+      params: { chamber: '测试协会', siteId: '1133', pages: [{ key: 'bad', url: 'https://tencent.xiehuiyi.com/admin/secret?siteId=1133' }] },
+    }, exec),
+    /超出目标站点公开范围/,
+  );
+  const prev = await wfTool.execute({
+    name: 'workflow.site.preview',
+    params: { chamber: '测试协会', siteId: '1133', widths: [1440, 390] },
+  }, exec);
+  assertLosslessJson(prev);
+  assert.equal(prev.ok, true);
+  assert.ok(visitedPages.some(v => v.url.includes('/category/1001?siteId=1133')));
+  assert.ok(visitedPages.some(v => v.url.includes('/article/1001_0_0_999.html?siteId=1133')));
+  assert.ok(visitedPages.every(v => !v.url.includes('other.example.com')));
+  assert.ok(prev.screenshots.length >= 9);
+  assert.ok(prev.screenshots.some(s => s.pageKey === 'home' && s.width === 1440 && s.view === 'top'));
+  assert.ok(prev.screenshots.every(s => fs.existsSync(s.path)));
+  assert.ok(prev.issues.some(i => i.includes('断图')));
+  assert.ok(prev.issues.some(i => i.includes('水平溢出')));
+});
+
+test('C1, C4, C6, C7, C8: custom module (showType=100) validates template/datasources, uploads fullInput to COS, clamps container width, and verifies readback', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const topModules = [];
+  const childModules = [{ id: '401', parentId: '201', showType: 100, settings: { widthType: 2, moduleWidth: '50%', html: 'https://console.shanghuiyidisk.com/shy/989/fullInput/old.txt', xhyDataSources: [] } }];
+  let cosPutCount = 0;
+  let approvalDecision = 'denied';
+  const approvals = [];
+
+  class FakeCOS {
+    constructor(opts) {
+      this.opts = opts;
+    }
+    putObject(params, cb) {
+      cosPutCount += 1;
+      cb(null, { statusCode: 200, Location: `${params.Bucket}.cos.${params.Region}.myqcloud.com/${params.Key}` });
+    }
+  }
+
+  const mockFetcher = async (url, init) => {
+    const parsed = new URL(url);
+    if (parsed.pathname === '/admin/infoApp/web/domainSites') {
+      return new Response(JSON.stringify({ errno: 0, data: [{ id: '1133', name: '测试协会官网', domain: '' }] }), { status: 200 });
+    }
+    if (parsed.pathname === '/resource/cos/authV2') {
+      const form = new URLSearchParams(init.body);
+      const fileName = form.get('fileName') || 'fullInput-1.txt';
+      return new Response(JSON.stringify({
+        errno: 0,
+        data: {
+          key: `shy/989/fullInput/${fileName}`,
+          credentials: { tmpSecretId: 'SECRET_ID_100', tmpSecretKey: 'SECRET_KEY_100', sessionToken: 'SECRET_TOKEN_100' },
+        },
+      }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/getModules') {
+      const parentId = parsed.searchParams.get('parentId');
+      return new Response(JSON.stringify({ errno: 0, data: parentId === '0' ? topModules : childModules }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/addModule') {
+      const body = JSON.parse(init.body);
+      topModules.push({ id: '501', parentId: String(body.parentId), showType: body.showType, settings: body.settings });
+      return new Response(JSON.stringify({ errno: 0, data: { id: '501' } }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/updateModule') {
+      const body = JSON.parse(init.body);
+      const target = childModules.find(m => m.id === String(body.id));
+      if (target) {
+        target.showType = body.showType;
+        target.settings = body.settings;
+      }
+      return new Response(JSON.stringify({ errno: 0, data: true }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ errno: 0, data: {} }), { status: 200 });
+  };
+
+  const rt = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: mockFetcher, COS: FakeCOS });
+  rt.credStore.saveAdminSession({ shId: '989', branchId: '0', adminId: '5001', chamberName: '测试协会', adminName: '管理员', token: 'tok-100', version: '5.10.0' });
+  const tools = createXhyTools({
+    ...rt,
+    requestApproval: async req => { approvals.push(req.reason); return approvalDecision; },
+  });
+  const findTool = tools.find(t => t.name === 'xhy_find');
+  const wfTool = tools.find(t => t.name === 'xhy_workflow');
+  const exec = { agent: { id: 'site-100' }, callId: 'c100' };
+
+  assert.match(await findTool.execute({ query: '自定义模块' }), /workflow\.site\.custom_module_save/);
+
+  // C1: invalid templates and datasources fail fast before any COS upload or approval.
+  await assert.rejects(() => wfTool.execute({
+    name: 'workflow.site.custom_module_save',
+    params: { chamber: '测试协会', siteId: '1133', html: '<section><script>alert(1)</script></section>' },
+  }, exec), /<script>/);
+  await assert.rejects(() => wfTool.execute({
+    name: 'workflow.site.custom_module_save',
+    params: { chamber: '测试协会', siteId: '1133', html: '<a onclick="x()">hi</a>' },
+  }, exec), /on\*/);
+  await assert.rejects(() => wfTool.execute({
+    name: 'workflow.site.custom_module_save',
+    params: { chamber: '测试协会', siteId: '1133', html: '<p>{{ item.title</p>' },
+  }, exec), /配平/);
+  await assert.rejects(() => wfTool.execute({
+    name: 'workflow.site.custom_module_save',
+    params: { chamber: '测试协会', siteId: '1133', html: '<p>ok</p>', xhyDataSources: [{ key: 'news', url: 'pcWeb/article/list' }] },
+  }, exec), /必须以 \/ 开头/);
+  assert.equal(cosPutCount, 0);
+  assert.equal(approvals.length, 0);
+
+  // C8: denied create approval performs zero COS uploads and zero writes.
+  const deniedRes = await wfTool.execute({
+    name: 'workflow.site.custom_module_save',
+    params: { chamber: '测试协会', siteId: '1133', widthType: 1, html: '<section>{{ xhyDataSources.news.length }}</section>', xhyDataSources: [{ key: 'news', url: '/pcWeb/article/list?sn=1001' }] },
+  }, exec);
+  assert.equal(deniedRes.ok, false);
+  assert.equal(deniedRes.cancelled, true);
+  assert.equal(cosPutCount, 0);
+  assert.equal(topModules.length, 0);
+
+  // C6, C8: approved top-level create uploads fullInput .txt, saves showType=100 with full-width settings, verifies readback, and leaks no STS credentials.
+  approvalDecision = 'allowed-once';
+  const created = await wfTool.execute({
+    name: 'workflow.site.custom_module_save',
+    params: {
+      chamber: '测试协会', siteId: '1133', widthType: 1, moduleWidth: '50%',
+      html: '<section><style>.x{color:red}</style><div x-for="(item, idx) in xhyDataSources.news">{{ item.title }}</div></section>',
+      xhyDataSources: [{ key: 'news', url: '/pcWeb/article/list?sn=1001' }],
+    },
+  }, exec);
+  assertLosslessJson(created);
+  assert.equal(created.ok, true);
+  assert.equal(created.action, 'create');
+  assert.equal(created.moduleId, '501');
+  assert.equal(created.showType, 100);
+  assert.equal(created.verified, true);
+  assert.equal(created.settings.widthType, 1);
+  assert.equal(created.settings.moduleWidth, '100%');
+  assert.match(created.htmlUrl, /^https:\/\/console\.shanghuiyidisk\.com\/shy\/989\/fullInput\/fullInput-\d+\.txt$/);
+  assert.ok(!JSON.stringify(created).includes('SECRET_'));
+  assert.equal(cosPutCount, 1);
+
+  // C7: container child update clamps widthType to 2 and runs autonomously with pre-change snapshot (no extra approval).
+  const approvalCountBeforeUpdate = approvals.length;
+  const updated = await wfTool.execute({
+    name: 'workflow.site.custom_module_save',
+    params: {
+      chamber: '测试协会', siteId: '1133', id: '401', parentId: '201', widthType: 1, moduleWidth: '50%',
+      html: '<section class="card">更新后的子模块</section>',
+    },
+  }, exec);
+  assert.equal(updated.ok, true);
+  assert.equal(updated.action, 'update');
+  assert.equal(updated.verified, true);
+  assert.equal(updated.settings.widthType, 2);
+  assert.equal(updated.settings.moduleWidth, '50%');
+  assert.ok(updated.snapshotId);
+  assert.equal(approvals.length, approvalCountBeforeUpdate);
 });

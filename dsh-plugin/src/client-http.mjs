@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isHostApproved } from './approval.mjs';
 import { parseLosslessJson, redact } from './dpapi.mjs';
-import { buildSignedRequest, scopeAdminParams } from './sign.mjs';
+import { buildSignedRequest, safePath, scopeAdminParams } from './sign.mjs';
 import { DEFAULT_CONSOLE_VERSION, publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
-import { pathMatchesEntry } from './catalog.mjs';
+import { catalogRequestPath, pathMatchesEntry } from './catalog.mjs';
 
 function getByPath(obj, dotPath) {
   if (!dotPath) return obj;
@@ -69,7 +69,7 @@ function sessionSecrets(session) {
 }
 
 // C6: block raw tool access to SMS code, login token, and STS credential endpoints; consume only inside xhy_auth / xhy_workflow.
-const INTERNAL_SECRET_PATH_RE = /(?:^|\/)(?:superAdmin\/smsCode|smsCode|verifyCode|chamber_admin\/login(?:ByVerifyCode)?|cos\/authV2)(?:$|\/)/i;
+const INTERNAL_SECRET_PATH_RE = /(?:^|\/)(?:superAdmin\/smsCode|smsCode|verifyCode|chamber_admin\/login(?:ByVerifyCode)?|cos\/authV2|qr\/(?:qrCode|minaCode|qrStatus|v2\/(?:ticket|status)))(?:$|\/)/i;
 
 function assertNotInternalSecretPath(routePath) {
   if (INTERNAL_SECRET_PATH_RE.test(String(routePath || ''))) {
@@ -86,6 +86,45 @@ function assertCatalogExecutable(entry) {
     const reason = entry.discoveryReason || '需核实请求契约和副作用后开放执行';
     throw Object.assign(new Error('此接口仅供发现，' + reason + '。'), { code: 'CATALOG_DISCOVERY_ONLY' });
   }
+  // C6: keep login tickets and session issuance inside the authentication flow.
+  if (entry?.authOnly) {
+    throw Object.assign(new Error('此接口由 xhy_auth 的后台登录流程处理。'), { code: 'SECRET_ENDPOINT_BLOCKED' });
+  }
+}
+
+function normalizeParams(entry, params) {
+  const fields = entry?.frontendRequest?.commaSeparatedFields;
+  if (!fields?.length) return params;
+  const normalized = { ...params };
+  for (const field of fields) {
+    if (Array.isArray(normalized[field])) normalized[field] = normalized[field].join(',');
+  }
+  return normalized;
+}
+
+// C1, C4: separate declared URL fields from JSON and bind identity before requesting approval.
+function resolveUrlParams(spec, query, params, ctx) {
+  const fields = spec.entry?.frontendRequest?.queryFields;
+  if (query !== undefined && (!query || typeof query !== 'object' || Array.isArray(query) ||
+    Object.keys(query).some(name => !fields?.includes(name)))) {
+    throw Object.assign(new Error('query 只能传此接口详情中列出的 URL 参数。'), { code: 'OP_CONFLICT' });
+  }
+  if (!fields?.length) return undefined;
+  const result = {};
+  for (const name of fields) {
+    const bodyValue = Array.isArray(params) ? undefined : params[name];
+    const queryValue = query?.[name];
+    const identityValue = name === 'shId' ? ctx.target.shId : undefined;
+    const provided = [queryValue, bodyValue, identityValue].filter(value => value !== undefined);
+    if (provided.some(value => value === null || typeof value === 'object' || String(value) !== String(provided[0]))) {
+      throw Object.assign(new Error(`URL 参数 ${name} 与请求体或当前协会身份不一致。`), { code: 'OP_CONFLICT' });
+    }
+    if (!provided.length || String(provided[0]).trim() === '') {
+      throw Object.assign(new Error(`请在 query 中提供接口所需的 ${name}。`), { code: 'QUERY_PARAM_REQUIRED' });
+    }
+    result[name] = String(provided[0]);
+  }
+  return result;
 }
 
 export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch, onEvent = () => {} }) {
@@ -160,12 +199,38 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     }
   }
 
-  async function dispatchRaw({ service, authKind, method, encoding, routePath, params, files, session, consoleVersion, expectedShId, onExpired, timeoutMs = 45000, signal, internalUnredacted = false, associationOnly }) {
+  async function dispatchRaw({ service, authKind, method, encoding, routePath, params, urlParams, files, multipartFieldsOnly, session, consoleVersion, expectedShId, onExpired, timeoutMs = 45000, signal, internalUnredacted = false, associationOnly }) {
     // C4: a contract with association-wide scope must not answer a branch-scoped request.
     if (associationOnly && String(session.branchId) !== '0') {
       throw Object.assign(new Error('该接口只核实了总会查询范围，请选择总会会话。'), { code: 'ASSOCIATION_SCOPE_REQUIRED' });
     }
-    const req = buildSignedRequest({ service, authKind, method, encoding, routePath, params, files, session, consoleVersion, expectedShId });
+    const req = buildSignedRequest({ service, authKind, method, encoding, routePath, params, urlParams, files, multipartFieldsOnly, session, consoleVersion, expectedShId });
+    const requestUrl = new URL(req.url);
+    if (req.init.method === 'GET' && /^\/admin\/+activityLive\/+getDataByType\/*$/i.test(requestUrl.pathname)) {
+      const type = requestUrl.searchParams.get('type');
+      if (!/^[1-4]$/.test(type ?? '')) {
+        throw Object.assign(new Error('活动直播数据的 type 必须是 1、2、3 或 4。'), { code: 'OP_CONFLICT' });
+      }
+      const voteId = requestUrl.searchParams.get('voteId');
+      const unsafeNumber = typeof params?.voteId === 'number' && !Number.isSafeInteger(params.voteId);
+      if ((type === '3' || type === '4') && (!/^[1-9]\d*$/.test(voteId ?? '') || unsafeNumber)) {
+        throw Object.assign(new Error('查询直播表决结果或状态需要有效的 voteId。长编号请用字符串。'), { code: 'OP_CONFLICT' });
+      }
+      // C4: the live status branch lacks a tenant check. Verify the vote through scoped admin detail first.
+      if (type === '4') {
+        if ((authKind || service) !== 'admin') {
+          throw Object.assign(new Error('请使用普通后台总会会话查询直播表决状态。'), { code: 'ASSOCIATION_SCOPE_REQUIRED' });
+        }
+        const { data: vote } = await dispatchRaw({
+          service: 'admin', authKind, method: 'GET', encoding: 'query', routePath: `/vote/${voteId}/detail`,
+          params: {}, session, consoleVersion, expectedShId, onExpired, timeoutMs, signal, associationOnly: true,
+        });
+        if (String(vote?.id) !== voteId || String(vote?.shId) !== String(session.shId)) {
+          throw Object.assign(new Error('无法确认该表决属于当前协会。'), { code: 'OP_CONFLICT' });
+        }
+      }
+    }
+    const secrets = sessionSecrets(session);
     let res;
     try {
       const timeout = AbortSignal.timeout(timeoutMs);
@@ -203,10 +268,16 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
       throw Object.assign(new Error('服务端要求更新前端版本号，请重新登录目标协会刷新凭证。'), { code: 'VERSION_REQUIRED' });
     }
     if (!res.ok || !Object.hasOwn(data, 'errno') || Number(data.errno) !== 0) {
-      const msg = redact(String(data.errmsg || data.message || '接口返回错误'), sessionSecrets(session));
+      const msg = redact(String(data.errmsg || data.message || '接口返回错误'), secrets, params);
       throw Object.assign(new Error(`接口失败（HTTP ${res.status}，errno=${data.errno}）：${msg}`), { code: 'API_ERROR', errno: data.errno });
     }
-    return internalUnredacted ? data : redact(data, sessionSecrets(session));
+    // C6: SMS history stores rendered content, including password and verification messages.
+    if (/^\/(?:admin\/+)?sms\/+record_list\/*$/.test(routePath) && Array.isArray(data.data?.list)) {
+      for (const record of data.data.list) {
+        if (record?.content != null) record.content = '[REDACTED]';
+      }
+    }
+    return internalUnredacted ? data : redact(data, secrets, params);
   }
 
   // C4, C8: on carriers that can address /admin, also check its catalog before falling back to a raw request.
@@ -225,7 +296,26 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     return null;
   }
 
-  // C8: bind effect classification and dispatched request to the EXACT same verified spec; reject conflicts before network.
+  function boundOperation(entry, routePath, pathEntry = entry) {
+    const fixedPath = pathEntry?.path;
+    const service = entry.executionService || entry.service;
+    const canonical = service === 'admin' ? catalogRequestPath(service, routePath).slice('/admin'.length) || routePath : routePath;
+    const dynamicRead = entry.pathKind === 'dynamic' && !entry.frontendRequest?.pathVariants?.length &&
+      pathEntry?.effect === 'read' && pathEntry.verified;
+    return {
+      entry,
+      opId: entry.id,
+      service,
+      method: entry.method,
+      encoding: entry.encoding,
+      routePath: fixedPath && !fixedPath.includes('{') ? fixedPath : canonical,
+      effect: dynamicRead ? 'read' : entry.effect,
+      associationOnly: entry.associationOnly || pathEntry?.associationOnly,
+      multipartFieldsOnly: entry.multipartFieldsOnly,
+    };
+  }
+
+  // C4, C8: bind the operation's effect and request to its resolved path before network or approval.
   function resolveOperationSpec({ op, path: routePath, service, method, encoding }) {
     if (op) {
       const entry = catalog.lookup({ op });
@@ -245,25 +335,20 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
           { code: 'OP_CONFLICT' }
         );
       }
-      const finalPath = routePath || entry.path;
-      if (!finalPath || finalPath.includes('{')) {
+      const variants = entry.frontendRequest?.pathVariants;
+      const finalPath = routePath || entry.path || (variants?.length === 1 ? variants[0].path : undefined);
+      if (!finalPath || /[{}]/.test(finalPath)) {
         throw Object.assign(new Error(`操作「${op}」为动态/模板路径（${entry.path || 'dynamic'}），请传入展开后的具体 path。`), { code: 'PATH_REQUIRED' });
       }
-      const pathEntry = findPathEntry(entry.service, entry.method, finalPath);
+      safePath(finalPath);
+      const pathEntry = findPathEntry(entry.executionService || entry.service, entry.method, finalPath);
       assertCatalogExecutable(pathEntry);
-      return {
-        entry,
-        opId: entry.id,
-        service: entry.service,
-        method: entry.method,
-        encoding: entry.encoding,
-        routePath: pathEntry?.path || finalPath,
-        effect: entry.effect,
-        associationOnly: entry.associationOnly || pathEntry?.associationOnly,
-      };
+      return boundOperation(entry, finalPath, pathEntry);
     }
 
     if (!routePath) throw new Error('必须提供 op 或 path。');
+    safePath(routePath);
+    if (/[{}]/.test(routePath)) throw Object.assign(new Error('请传入替换了占位符的具体 path。'), { code: 'PATH_REQUIRED' });
     const resolvedMethod = String(method || 'GET').toUpperCase();
     const resolvedService = service || 'admin';
     const entry = findPathEntry(resolvedService, resolvedMethod, routePath);
@@ -275,16 +360,9 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
           { code: 'OP_CONFLICT' }
         );
       }
-      return {
-        entry,
-        opId: entry.id,
-        service: entry.service,
-        method: entry.method,
-        encoding: entry.encoding,
-        routePath: entry.path,
-        effect: entry.effect,
-        associationOnly: entry.associationOnly,
-      };
+      const carrierEntry = entry.executionService && findPathEntry(entry.executionService, entry.method, routePath);
+      assertCatalogExecutable(carrierEntry);
+      return boundOperation(entry, routePath, carrierEntry || entry);
     }
     return {
       entry: null,
@@ -306,6 +384,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
       throw Object.assign(new Error(`操作「${spec.opId || spec.routePath}」属性为 ${spec.effect}，不属于已确认只读接口，请通过 xhy_write 执行。`), { code: 'NOT_READ_OPERATION' });
     }
     const ctx = await resolveConfirmedContext({ service: spec.service, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, params }, chooseAssociation, defaultAssociation);
+    params = normalizeParams(spec.entry, params);
 
     if (!paginate) {
       const res = await dispatchRaw({ ...spec, params, ...ctx });
@@ -424,6 +503,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     method,
     encoding,
     params = {},
+    query,
     files,
     chamber,
     shId,
@@ -447,7 +527,14 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     assertNotInternalSecretPath(spec.routePath);
     const ctx = await resolveConfirmedContext({ service: spec.service, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, params }, chooseAssociation, defaultAssociation);
     // C4: a business parameter conflicting with the session selection must stop before snapshot reads or approval.
-    if (defaultAssociation && ctx.authKind === 'admin') scopeAdminParams(params, ctx.session);
+    if (ctx.authKind === 'admin') scopeAdminParams(params, ctx.session);
+    params = normalizeParams(spec.entry, params);
+    const urlParams = resolveUrlParams(spec, query, params, ctx);
+    const secrets = sessionSecrets(ctx.session);
+    const requestParams = urlParams ? { query: urlParams, body: params } : params;
+    if (spec.multipartFieldsOnly && Object.keys(files || {}).length) {
+      throw Object.assign(new Error('此接口通过 params 接收文本字段。请先上传文件，再传文件地址。'), { code: 'OP_CONFLICT' });
+    }
 
     let isReversible = spec.effect === 'reversible';
     let capturedSnapshot = null;
@@ -528,7 +615,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
           snapshotRequest,
           beforeData,
           restoreHint: restoreHint || spec.entry?.restoreHint,
-          secrets: sessionSecrets(ctx.session),
+          secrets,
         });
       }
     }
@@ -542,8 +629,8 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
         `操作类型: ${spec.effect === 'irreversible' ? '不可逆操作' : '未确认可逆性/无宿主核验改前快照'}`,
         `目标协会: ${targetLabel}`,
         `接口: ${spec.service} ${spec.method}(${spec.encoding}) ${spec.routePath}`,
-        reason ? `业务说明: ${reason}` : '',
-        `参数摘要: ${JSON.stringify(redact(params, sessionSecrets(ctx.session))).slice(0, 600)}`,
+        reason ? `业务说明: ${redact(reason, secrets, requestParams)}` : '',
+        `参数摘要: ${JSON.stringify(redact(requestParams, secrets, requestParams)).slice(0, 600)}`,
       ].filter(Boolean).join('\n');
 
       if (typeof requestApproval !== 'function') {
@@ -567,6 +654,10 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     }
 
     // C5: record write in persistent idempotency ledger BEFORE dispatch; block duplicates.
+    const keyParams = urlParams ? {
+      query: urlParams,
+      body: Array.isArray(params) ? params : Object.fromEntries(Object.entries(params).filter(([name]) => !Object.hasOwn(urlParams, name))),
+    } : params;
     const key = ledger.computeKey({
       idempotencyKey,
       service: spec.service,
@@ -575,12 +666,12 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
       adminId: ctx.target.adminId,
       method: spec.method,
       path: spec.routePath,
-      params: files ? { ...params, _files: files } : params,
+      params: files ? { ...keyParams, _files: files } : keyParams,
     });
     const entry = ledger.beginWrite({
       key,
       isExplicitKey: Boolean(idempotencyKey),
-      summary: reason || spec.entry?.summary || spec.routePath,
+      summary: redact(reason || spec.entry?.summary || spec.routePath, secrets, requestParams),
       target: ctx.target,
       opId: spec.opId,
       routePath: spec.routePath,
@@ -588,7 +679,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     onEvent({ type: 'write:start', writeId: entry.writeId, op: spec.opId || spec.routePath, target: ctx.target });
 
     try {
-      const res = await dispatchRaw({ ...spec, params, files, ...ctx });
+      const res = await dispatchRaw({ ...spec, params, urlParams, files, ...ctx });
       ledger.finishWrite(key, { status: 'completed', snapshotId: capturedSnapshot?.snapshotId || null });
       onEvent({ type: 'write:done', writeId: entry.writeId, status: 'completed' });
       return {

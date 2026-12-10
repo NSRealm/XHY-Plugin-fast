@@ -183,8 +183,12 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
           branchId: { type: 'string' },
           adminId: { type: 'string' },
           userId: { type: 'string' },
-          params: { type: 'object', additionalProperties: true, description: '写入文本/JSON 参数对象' },
-          files: { type: 'object', additionalProperties: true, description: 'multipart 接口必传本地文件映射，例如 { file: "D:/data.xlsx" }（禁止传凭证或私钥路径）' },
+          params: {
+            anyOf: [{ type: 'object', additionalProperties: true }, { type: 'array', items: { type: 'object', additionalProperties: true } }],
+            description: '按详情传文本字段或 JSON 请求体。',
+          },
+          query: { type: 'object', additionalProperties: true, description: '仅在详情列出 queryFields 时提供这些 URL 参数。' },
+          files: { type: 'object', additionalProperties: true, description: '需要文件的 multipart 接口使用本地文件映射，例如 { file: "D:/data.xlsx" }（禁止传凭证或私钥路径）。' },
           idempotencyKey: { type: 'string', description: '可选业务幂等键，防止重复提交' },
           snapshot: { type: 'object', additionalProperties: true, description: '可选改前只读查询定义 { op/path, method, encoding, params }，宿主在写入前实时读取并留底' },
           beforeReadId: { type: 'string', description: '可选：刚才 xhy_read 返回的宿主只读回执 ID（rr_...），同身份可逆修改可直接复用为改前快照' },
@@ -264,7 +268,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     },
     {
       name: 'xhy_workflow',
-      description: '执行高频多步组合工作流：workflow.member.stats（一键按等级/分支统计会员人数）、workflow.ssl.deploy（官网SSL校验与部署）、workflow.cos.upload（COS文件上传）、workflow.article.convert（微信文章离线转换）、workflow.wechat.crawl（公众号文章抓取）、workflow.snapshot.list / workflow.snapshot.restore（查看与还原改前快照）。',
+      description: '执行高频多步组合工作流：workflow.member.stats（一键按等级/分支统计会员人数）、workflow.site.inspect（官网搭建盘点与流程指引）、workflow.site.public_update（官网公共配置/导航安全更新与回查）、workflow.site.custom_module_save（官网自定义动态模块 showType=100 模板校验、正文上传与保存回查）、workflow.site.preview（官网首页/内页自动截图与巡检）、workflow.ssl.deploy（官网SSL校验与部署）、workflow.cos.upload（COS文件上传）、workflow.article.convert（微信文章离线转换）、workflow.wechat.crawl（公众号文章抓取）、workflow.snapshot.list / workflow.snapshot.restore（查看与还原改前快照）。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -275,7 +279,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
         },
       },
       output: outSpec,
-      isParallelSafe: args => ['workflow.member.stats', 'member.stats', 'workflow.snapshot.list', 'snapshot.list', 'workflow.article.convert', 'article.convert'].includes(args?.name),
+      isParallelSafe: args => ['workflow.member.stats', 'member.stats', 'workflow.snapshot.list', 'snapshot.list', 'workflow.article.convert', 'article.convert', 'workflow.site.inspect', 'site.inspect', 'workflow.site.preview', 'site.preview'].includes(args?.name),
       timeoutMs: 300000,
       execute: wrapObj(async (args, exec) => {
         exec?.signal?.throwIfAborted?.();

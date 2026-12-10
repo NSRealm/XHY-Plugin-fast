@@ -20,17 +20,27 @@ export function parseLosslessJson(text) {
 }
 
 // C6: redact credential keys and exact secret values from every output and error.
-const SECRET_KEY_RE = /^(authorization|z[-_]?token|cookie|password|secret|token|access[-_]?token|private[-_]?key|keybytes|smscode|verifycode|tmpsecretid|tmpsecretkey|sessiontoken|credentials)$/i;
+const SECRET_KEY_RE = /^(authorization|z[-_]?token|cookie|(?:user|initial|init|new|old)?(?:password|pwd)|secret|pollSecret|contact[-_]?secret|permanent[-_]?code|token|access[-_]?token|private[-_]?key|keybytes|mchKey|payCert|smscode|verifycode|tmpsecretid|tmpsecretkey|sessiontoken|credentials)$/i;
 
-export function redact(value, secrets = []) {
-  const secretList = (Array.isArray(secrets) ? secrets : [secrets])
+function credentialValues(value) {
+  if (Array.isArray(value)) return value.flatMap(credentialValues);
+  if (!value || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([name, item]) => (
+    SECRET_KEY_RE.test(name) && typeof item === 'string' ? [item] : credentialValues(item)
+  ));
+}
+
+export function redact(value, secrets = [], requestParams) {
+  const sessionValues = (Array.isArray(secrets) ? secrets : [secrets])
     .filter(v => typeof v === 'string' && v.length >= 6);
+  const secretList = [...new Set([...sessionValues, ...credentialValues(requestParams).filter(Boolean)])]
+    .sort((a, b) => b.length - a.length);
   function walk(node) {
     if (Array.isArray(node)) return node.map(walk);
     if (node && typeof node === 'object') {
       const out = {};
       for (const [k, v] of Object.entries(node)) {
-        out[k] = SECRET_KEY_RE.test(k) ? '[REDACTED]' : walk(v);
+        out[k] = SECRET_KEY_RE.test(k) && v != null && v !== '' ? '[REDACTED]' : walk(v);
       }
       return out;
     }

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { isHostApproved } from './approval.mjs';
 import { redact } from './dpapi.mjs';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
+import { createSiteWorkflows } from './site-workflows.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -68,7 +69,8 @@ function convertWechatArticlesLocal({ inputFile, outputDir, shId, categoryIds, p
   return { ok: true, count: articles.length, manifestPath, outputDir };
 }
 
-export function createWorkflowService({ http, ledger, fetcher = fetch, COS: injectedCOS }) {
+export function createWorkflowService({ http, ledger, fetcher = fetch, COS: injectedCOS, launchBrowser }) {
+  const site = createSiteWorkflows({ http, ledger, launchBrowser, COS: injectedCOS });
   async function memberStats({ chamber, shId, branchId, adminId, jobName = '', memberType = 0, includeAllLevels } = {}, chooseAssociation) {
     const wantAll = includeAllLevels === true || !String(jobName || '').trim();
     const jobsRes = await http.executeRead({ op: 'job.listV2', chamber, shId, branchId, adminId, params: {} }, chooseAssociation);
@@ -300,8 +302,20 @@ export function createWorkflowService({ http, ledger, fetcher = fetch, COS: inje
       return { ok: true, items: ledger.listSnapshots({ ...params, shId: params.shId || defaultAssociation?.shId }) };
     }
     if (name === 'workflow.snapshot.restore' || name === 'snapshot.restore') return restoreSnapshot({ ...params, requestApproval, signal });
+    if (name === 'workflow.site.inspect' || name === 'site.inspect') {
+      return site.inspect(params, chooseAssociation, defaultAssociation);
+    }
+    if (name === 'workflow.site.public_update' || name === 'site.public_update') {
+      return site.publicUpdate({ ...params, requestApproval, signal }, chooseAssociation, defaultAssociation);
+    }
+    if (name === 'workflow.site.custom_module_save' || name === 'site.custom_module_save') {
+      return site.customModuleSave({ ...params, requestApproval, signal }, chooseAssociation, defaultAssociation);
+    }
+    if (name === 'workflow.site.preview' || name === 'site.preview') {
+      return site.preview(params, chooseAssociation, defaultAssociation);
+    }
     throw new Error(`未知工作流：${name}`);
   }
 
-  return { run, memberStats, sslDeploy, cosUpload, convertWechatArticlesLocal };
+  return { run, memberStats, sslDeploy, cosUpload, convertWechatArticlesLocal, site };
 }

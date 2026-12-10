@@ -9,7 +9,7 @@ const MUTATIONS = new Set(['write', 'delete', 'publish']);
 
 export function wirePath(entry) {
   if (!entry.path) return null;
-  const prefix = SERVICE_PREFIX[entry.service];
+  const prefix = SERVICE_PREFIX[entry.executionService || entry.service];
   const full = prefix && !entry.path.startsWith(prefix + '/') ? prefix + entry.path : entry.path;
   return full.replace(/\/{2,}/g, '/').replace(/\/+$/, '');
 }
