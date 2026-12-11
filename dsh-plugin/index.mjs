@@ -137,4 +137,4 @@ export function apply(ctx, config = {}) {
   }
 }
 
-export { createXhyTools, createApiHandler };
+export { SYSTEM_NOTE, createXhyTools, createApiHandler };

@@ -1,17 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline';
+import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { apply, createApiHandler, createRuntime, createXhyTools } from '../dsh-plugin/index.mjs';
+import { isHostApproved } from '../dsh-plugin/src/approval.mjs';
 import { createCatalogIndex } from '../dsh-plugin/src/catalog.mjs';
 import { installCatalogDelivery } from '../dsh-plugin/src/catalog-delivery.mjs';
 import { redact } from '../dsh-plugin/src/dpapi.mjs';
 import { createWriteLedger } from '../dsh-plugin/src/ledger.mjs';
 import { buildSignedRequest, signParams } from '../dsh-plugin/src/sign.mjs';
+import { createMcpServer } from '../mcp/server.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -2230,4 +2235,251 @@ test('C1, C4, C6, C7, C8: custom module (showType=100) validates template/dataso
   assert.equal(updated.settings.moduleWidth, '50%');
   assert.ok(updated.snapshotId);
   assert.equal(approvals.length, approvalCountBeforeUpdate);
+});
+
+test('C1, C9: MCP stdio CLI boots cleanly, exposes self-contained 5 tools, and ships skill/bin metadata', { timeout: 15000 }, async () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkg.bin['shanghuiyi-admin-tools'], './mcp/cli.mjs');
+  assert.equal(pkg.bin['xhy-mcp'], './mcp/cli.mjs');
+  assert.equal(pkg.exports['./mcp'], './mcp/server.mjs');
+  assert.ok(pkg.files.includes('mcp'));
+  assert.ok(pkg.files.includes('skills'));
+  const skillText = fs.readFileSync(path.join(ROOT, 'skills', 'xhy-admin', 'SKILL.md'), 'utf8');
+  assert.match(skillText, /^---\r?\nname:\s*xhy-admin\r?\n/);
+  assert.match(skillText, /xhy_find/);
+  assert.match(skillText, /xhy_workflow/);
+
+  const { credRoot, stateDir } = makeTempEnv();
+  const child = spawn(process.execPath, [
+    path.join(ROOT, 'mcp', 'cli.mjs'),
+    '--cred-root', credRoot,
+    '--state-dir', stateDir,
+    '--no-desktop-approval',
+  ], { stdio: ['pipe', 'pipe', 'pipe'] });
+
+  const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+  const pending = new Map();
+  rl.on('line', line => {
+    const msg = JSON.parse(line);
+    const waiter = pending.get(msg.id);
+    if (waiter) {
+      pending.delete(msg.id);
+      waiter(msg);
+    }
+  });
+  const send = (id, method, params) => new Promise(resolve => {
+    pending.set(id, resolve);
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+  });
+
+  try {
+    const init = await send(1, 'initialize', {
+      protocolVersion: '2025-03-26',
+      capabilities: {},
+      clientInfo: { name: 'test-client', version: '1.0.0' },
+    });
+    assert.equal(init.result.protocolVersion, '2025-03-26');
+    assert.equal(init.result.serverInfo.name, pkg.name);
+    assert.equal(init.result.serverInfo.version, pkg.version);
+    assert.match(init.result.instructions, /xhy_find/);
+
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+    const pong = await send(2, 'ping', {});
+    assert.deepEqual(pong.result, {});
+
+    const list = await send(3, 'tools/list', {});
+    assert.deepEqual(
+      list.result.tools.map(t => t.name),
+      ['xhy_find', 'xhy_read', 'xhy_write', 'xhy_auth', 'xhy_workflow'],
+    );
+    const authTool = list.result.tools.find(t => t.name === 'xhy_auth');
+    assert.ok(authTool.inputSchema.properties.action.enum.includes('set_default'));
+    assert.ok(authTool.inputSchema.properties.action.enum.includes('clear_default'));
+
+    const findOverview = await send(4, 'tools/call', { name: 'xhy_find', arguments: {} });
+    assert.equal(findOverview.result.isError, false);
+    assert.match(findOverview.result.content[0].text, /activity/);
+
+    const unknownTool = await send(5, 'tools/call', { name: 'no_such_tool', arguments: {} });
+    assert.equal(unknownTool.error.code, -32602);
+  } finally {
+    child.stdin.end();
+    rl.close();
+    await new Promise(resolve => child.once('exit', resolve));
+  }
+});
+
+test('C4, C6, C7: MCP server enforces default association, conflict confirmation, secret redaction, and SSL approval', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const networkCalls = [];
+  const runtime = createRuntime({
+    credRoot,
+    stateDir,
+    protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      networkCalls.push({ url, headers: init?.headers || {} });
+      if (String(url).includes('/job/listV2')) {
+        const shId = new URL(url).searchParams.get('shId') || init?.headers?.shId || '';
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ errno: 0, data: [{ id: '1', name: `职务-${shId}` }] }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ errno: 500, errmsg: 'token=SECRET_ADMIN_TOKEN_901 leaked' }),
+      };
+    },
+  });
+
+  runtime.credStore.saveAdminSession({
+    shId: '901', branchId: '0', adminId: '101', chamberName: '甲测试协会', adminName: '张一',
+    token: 'SECRET_ADMIN_TOKEN_901', version: 'v1',
+  });
+  runtime.credStore.saveAdminSession({
+    shId: '902', branchId: '0', adminId: '102', chamberName: '乙测试协会', adminName: '李二',
+    token: 'SECRET_ADMIN_TOKEN_902', version: 'v1',
+  });
+
+  // Intercept workflow.ssl.deploy with the exact C7 approval gate so test needs no external OpenSSL binary.
+  const origRun = runtime.workflows.run;
+  let sslDeployed = 0;
+  runtime.workflows.run = async (req, chooseAssociation) => {
+    if (req.name === 'workflow.ssl.deploy') {
+      const decision = await req.requestApproval?.({ reason: '部署官网 HTTPS 证书（不可逆）', signal: req.signal });
+      if (!isHostApproved(decision)) return { ok: false, cancelled: true, message: '技术支持已取消 HTTPS 证书部署。' };
+      sslDeployed++;
+      return { ok: true, deployed: true };
+    }
+    return origRun(req, chooseAssociation);
+  };
+
+  function connectPair(capabilities = {}) {
+    const c2s = new PassThrough();
+    const s2c = new PassThrough();
+    const server = createMcpServer({ runtime, desktopApproval: false });
+    const transport = server.attachStreams({ input: c2s, output: s2c });
+    const rl = readline.createInterface({ input: s2c, crlfDelay: Infinity });
+    const pending = new Map();
+    const serverRequests = [];
+    let onServerRequest = null;
+
+    rl.on('line', line => {
+      const msg = JSON.parse(line);
+      if ('method' in msg && 'id' in msg) {
+        serverRequests.push(msg);
+        if (onServerRequest) {
+          const reply = onServerRequest(msg);
+          c2s.write(`${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: reply })}\n`);
+        }
+        return;
+      }
+      const waiter = pending.get(msg.id);
+      if (waiter) {
+        pending.delete(msg.id);
+        waiter(msg);
+      }
+    });
+
+    const rpc = (id, method, params) => new Promise(resolve => {
+      pending.set(id, resolve);
+      c2s.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+    });
+
+    return {
+      server,
+      serverRequests,
+      setServerRequestHandler(fn) { onServerRequest = fn; },
+      async init() {
+        return rpc(1, 'initialize', { protocolVersion: '2025-06-18', capabilities });
+      },
+      rpc,
+      async close() {
+        c2s.end();
+        rl.close();
+        await transport.closed;
+      },
+    };
+  }
+
+  // Case 1: Client WITHOUT elicitation capability.
+  const plain = connectPair({});
+  await plain.init();
+
+  // Session default binding + read without repeating shId + clear_default.
+  const bound = await plain.rpc(2, 'tools/call', { name: 'xhy_auth', arguments: { action: 'set_default', shId: '901' } });
+  assert.equal(bound.result.isError, false);
+  assert.equal(JSON.parse(bound.result.content[0].text).defaultAssociation.shId, '901');
+
+  const readDefault = await plain.rpc(3, 'tools/call', { name: 'xhy_read', arguments: { op: 'job.listV2', params: {} } });
+  assert.equal(readDefault.result.isError, false);
+  assert.equal(JSON.parse(readDefault.result.content[0].text).identity.shId, '901');
+
+  const cleared = await plain.rpc(4, 'tools/call', { name: 'xhy_auth', arguments: { action: 'clear_default' } });
+  assert.equal(JSON.parse(cleared.result.content[0].text).defaultAssociation, null);
+
+  // C4: conflicting chamber (901) + shId (902) returns candidates with zero network calls.
+  const callsBeforeConflict = networkCalls.length;
+  const conflict = await plain.rpc(5, 'tools/call', {
+    name: 'xhy_read',
+    arguments: { op: 'job.listV2', chamber: '甲测试协会', shId: '902', params: {} },
+  });
+  assert.equal(networkCalls.length, callsBeforeConflict);
+  assert.equal(conflict.result.isError, true);
+  const conflictBody = JSON.parse(conflict.result.content[0].text);
+  assert.equal(conflictBody.code, 'ASSOCIATION_CONFIRMATION_REQUIRED');
+  assert.equal(conflictBody.candidates.length, 2);
+
+  // C6: error response redacts session secret values.
+  const leaked = await plain.rpc(6, 'tools/call', {
+    name: 'xhy_read',
+    arguments: { path: '/unknown/err', service: 'admin', method: 'GET', shId: '901', params: {} },
+  });
+  assert.equal(leaked.result.isError, true);
+  assert.ok(!leaked.result.content[0].text.includes('SECRET_ADMIN_TOKEN_901'));
+
+  // C7: without elicitation and with desktopApproval=false, SSL deploy is blocked.
+  const blockedSsl = await plain.rpc(7, 'tools/call', {
+    name: 'xhy_workflow',
+    arguments: { name: 'workflow.ssl.deploy', params: { dryRun: false } },
+  });
+  assert.equal(JSON.parse(blockedSsl.result.content[0].text).cancelled, true);
+  assert.equal(sslDeployed, 0);
+  await plain.close();
+
+  // Case 2: Client WITH elicitation capability.
+  const rich = connectPair({ elicitation: {} });
+  await rich.init();
+
+  // C4: elicitation picks 乙测试协会（编号 902）and succeeds against 902.
+  rich.setServerRequestHandler(req => {
+    assert.equal(req.method, 'elicitation/create');
+    return { action: 'accept', content: { association: '乙测试协会（编号 902）' } };
+  });
+  const chosenRead = await rich.rpc(10, 'tools/call', {
+    name: 'xhy_read',
+    arguments: { op: 'job.listV2', chamber: '甲测试协会', shId: '902', params: {} },
+  });
+  assert.equal(chosenRead.result.isError, false);
+  assert.equal(JSON.parse(chosenRead.result.content[0].text).identity.shId, '902');
+
+  // C7: elicitation decline blocks SSL deploy; accept with approve=true allows it.
+  rich.setServerRequestHandler(() => ({ action: 'accept', content: { approve: false } }));
+  const deniedSsl = await rich.rpc(11, 'tools/call', {
+    name: 'xhy_workflow',
+    arguments: { name: 'workflow.ssl.deploy', params: { dryRun: false } },
+  });
+  assert.equal(JSON.parse(deniedSsl.result.content[0].text).cancelled, true);
+  assert.equal(sslDeployed, 0);
+
+  rich.setServerRequestHandler(() => ({ action: 'accept', content: { approve: true } }));
+  const allowedSsl = await rich.rpc(12, 'tools/call', {
+    name: 'xhy_workflow',
+    arguments: { name: 'workflow.ssl.deploy', params: { dryRun: false } },
+  });
+  assert.equal(JSON.parse(allowedSsl.result.content[0].text).deployed, true);
+  assert.equal(sslDeployed, 1);
+  await rich.close();
 });
