@@ -3,6 +3,18 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { Readable } from 'node:stream';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
+import {
+  buildDesignProjection,
+  classifyPageAudit,
+  collectNavCategorySns,
+  collectQueryableDescendants,
+  computeLeafMetrics,
+  evaluatePageAuditInBrowser,
+  extractArticleListSns,
+  readSafeHtmlFile,
+  runWithConcurrency,
+  validateScopedCss,
+} from './site-helpers.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -157,14 +169,14 @@ export const SITE_BUILD_GUIDE = Object.freeze({
     adjustExisting: '调整现有站点时基于当前盘点快照做最小差异改动，保留未涉及配置与模块；存量旧站的 showType=19 富文本做小改时原地修改即可，不强制迁移。',
   },
   stagedBuildFlow: [
-    '1. 范围盘点与方案：核对 shId/siteId、公共配置、导航树、全部模块与真实栏目内容。仅预览时停在设计说明，不发任何写请求。',
-    '2. 整体视觉设计：自主确定配色、版式、字体层级、模块组织与动效。新建自定义区块默认优先使用自定义动态模块（showType=100，通过 workflow.site.custom_module_save 自动校验模板、上传 fullInput 正文并回查）替代富文本模块（showType=19）；一级自定义模块可开 widthType=1 整屏铺开，也可配 xhyDataSources 接入 /pcWeb/... 动态展示列表。共享 CSS 放到会保留的模块，避免只写在待清理模块里。',
-    '3. 公共配置接管：通过 workflow.site.public_update 保存 global/head/navigation/foot；顶部背景图通过 workflow.cos.upload 上传后填入 head.bgImg（Logo 与导航保持真实功能层）。null 配置须显式 initialize:true；页头已初始化后再保存导航。',
-    '4. 清理重复模块：确认公共页头/导航/页尾回查通过后，再通过 xhy_write 调整、下线或删除临时顶部/底部模块（删容器前先删子模块；无公共字段的内容如友情链接或服务按钮先迁入保留模块再清理）。',
-    '5. 自动截图看图把关并交付：调用 workflow.site.preview 自动截取首页与内页（桌面/窄屏及页尾）预览图，先实际看图核验顶部不遮挡、无重复页头页脚、无断图与错位、内页一致；修掉明显问题并重新核验后，再交付预览链接、改动清单与未覆盖项。',
+    '1. 范围盘点与视觉取数：调用 workflow.site.inspect(view="design") 并发获取 visualContext、精简导航、栏目树与核心叶子有图率/标题/封面样本。仅预览时停在设计说明，不发任何写请求。',
+    '2. 整页视觉设计与批量落盘：依据真实指标自主确定整页设计系统（可在 :root 定义 --xhy-* 变量，选择器挂载模块根类名）与模块 HTML/CSS（优先使用 htmlFile 写本地草稿或传 html 源码），通过 workflow.site.compose_apply 一次性完成前置校验、并发上传、公共配置/导航与整页模块落盘。',
+    '3. 公共配置与局部微调：null 配置首次接管须显式 initialize:true；保存导航前须确保页头已初始化；单模块或单分区微调仍可用 workflow.site.custom_module_save / workflow.site.public_update。',
+    '4. 旧模块清理与回滚保障：compose_apply 的 replace_all 模式会在新模块回查就绪后按先子后父自动清理旧模块，并保留整页改前基线快照支持 workflow.snapshot.restore 整页还原。',
+    '5. 自动截图与 DOM/网络体检并交付：调用 workflow.site.preview 自动截取首页与内页（桌面/窄屏及页尾）预览图并产出 P0/P1 体检单，先实际看图并修掉 P0/P1 问题复拍确认后，再交付预览链接与改动清单。',
   ],
   moduleSelection: {
-    preferCustom100: '新建自定义视觉区、通栏 Banner、定制卡片、以及需定制排版的动态列表（配 xhyDataSources，如 /pcWeb/article/list?sn=...、/pcWeb/activity/list、/pcWeb/chamber/branchList）默认优先使用 showType=100，替代 showType=19。',
+    preferCustom100: '新建自定义视觉区、通栏 Banner、定制卡片、以及需定制排版的动态列表（配 xhyDataSources，如 /pcWeb/infoApp/article/list?categorySns=...、/pcWeb/activity/list、/pcWeb/chamber/branchList）默认优先使用 showType=100，替代 showType=19。',
     keepNativeWhenNeeded: '需要 JS 交互的模块（如 showType=1 首页轮播及其他轮播/查询/图表）、容器骨架（showType=0）、以及协会运营需在可视化表单里频繁调整参数的简单列表，仍选用对应原生模块。自定义页尾（foot.botType=5）走公共页尾配置，不属于首页模块。',
     custom100Syntax: '支持 {{ 表达式 }}、x-for="(item, idx) in 列表"、x-if="条件"、辅助函数 xhy$formatTime(时间, 格式) / xhy$thumb(图片, 宽度) 及 <style>；严禁 <script>、on* 事件属性、javascript: 链接、未闭合注释或未配平 {{ }}；动效用纯 CSS/SVG 实现。容器内子模块(parentId!=0)强制 widthType=2。',
   },
@@ -287,7 +299,7 @@ export function normalizeCustomDataSources(list = []) {
     if (!url) throw new Error(`${label} 缺少请求地址 url。`);
     const thirdParty = /^https?:\/\//i.test(url);
     if (!thirdParty && !url.startsWith('/')) {
-      throw new Error(`${label} 内部接口地址必须以 / 开头（如 /pcWeb/article/list?sn=11）。`);
+      throw new Error(`${label} 内部接口地址必须以 / 开头（如 /pcWeb/infoApp/article/list?categorySns=11）。`);
     }
     const method = thirdParty && String(ds?.method || '').toUpperCase() === 'POST' ? 'POST' : 'GET';
     let body = '';
@@ -387,7 +399,7 @@ export function buildPublicUpdatePayload(section, current, patch, target, { init
       params[key] = merged[key];
       continue;
     }
-    if (!Object.hasOwn(base, key) && !Object.hasOwn(normalized, key)) {
+    if ((!Object.hasOwn(base, key) || base[key] === null || base[key] === undefined) && !Object.hasOwn(normalized, key)) {
       const fallback = PUBLIC_DEFAULTS[section]?.[key];
       if (fallback !== undefined) merged[key] = fallback;
     }
@@ -513,10 +525,13 @@ async function launchHeadlessBrowser(injectedLaunch) {
   throw new Error(`无法启动本机无头浏览器截取官网预览图（已尝试 Edge/Chrome/内置 Chromium）：${lastError?.message || '未知错误'}`);
 }
 
-export function createSiteWorkflows({ http, ledger, launchBrowser, COS: injectedCOS }) {
+export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS: injectedCOS }) {
+  let uploadSeq = 0;
+
   async function uploadFullInputHtml(ctx, htmlText) {
     const bytes = Buffer.from(String(htmlText), 'utf8');
-    const fileName = `fullInput-${Date.now()}.txt`;
+    // C5: keep filename strictly numeric for compatibility while guaranteeing uniqueness across concurrent uploads.
+    const fileName = `fullInput-${Date.now()}${String(++uploadSeq).padStart(4, '0')}.txt`;
     // C6: request COS STS credentials directly with admin session and consume strictly in memory.
     const authRes = await http.dispatchRaw({
       service: 'resource',
@@ -590,6 +605,95 @@ export function createSiteWorkflows({ http, ledger, launchBrowser, COS: injected
     return matches[0];
   }
 
+  async function loadAllSiteModules(target, siteId) {
+    const modules = [];
+    const seenModules = new Set();
+    let complete = true;
+    async function walk(parentId, depth) {
+      if (depth > 8 || modules.length >= 300) {
+        complete = false;
+        return;
+      }
+      const res = await http.executeRead({
+        op: 'infoApp.web.getModules',
+        ...target,
+        params: { shId: target.shId, siteId: String(siteId), parentId: String(parentId) },
+      });
+      const rows = Array.isArray(res.data) ? res.data : [];
+      for (const row of rows) {
+        const modId = String(row.id ?? '');
+        if (!modId || seenModules.has(modId)) continue;
+        if (modules.length >= 300) {
+          complete = false;
+          break;
+        }
+        seenModules.add(modId);
+        const showType = Number(row.showType);
+        modules.push({ ...row, id: modId, parentId: String(parentId), showType });
+        if (showType === 0) await walk(modId, depth + 1);
+      }
+    }
+    await walk('0', 0);
+    return { modules, complete };
+  }
+
+  async function loadAllCategories(target) {
+    const categories = [];
+    const seenCategories = new Set();
+    let complete = true;
+    async function walkCategories(rows, parentSn, ancestors, depth) {
+      if (depth > 8) {
+        complete = false;
+        return;
+      }
+      const batch = [];
+      for (const row of rows) {
+        const sn = String(row?.categorySn ?? '');
+        if (!sn || seenCategories.has(sn)) continue;
+        if (categories.length + batch.length >= 300) {
+          complete = false;
+          break;
+        }
+        seenCategories.add(sn);
+        const fullPath = [...ancestors, String(row.categoryName || '')];
+        const node = { ...row, id: String(row.id ?? ''), categorySn: sn, parentSn: String(parentSn), path: fullPath };
+        categories.push(node);
+        batch.push({ sn, fullPath });
+      }
+      if (!batch.length || depth === 8) {
+        if (batch.length && depth === 8) complete = false;
+        return;
+      }
+      const childLists = await runWithConcurrency(batch, 6, async item => {
+        const childRes = await http.executeRead({
+          op: 'infoApp.category.parent_list',
+          ...target,
+          params: { shId: target.shId, parentSn: item.sn },
+        });
+        const childList = Array.isArray(childRes.data)
+          ? childRes.data
+          : (Array.isArray(childRes.data?.list) ? childRes.data.list : []);
+        if (!Array.isArray(childRes.data) && Number.isFinite(Number(childRes.data?.count)) && Number(childRes.data.count) > childList.length) {
+          complete = false;
+        }
+        return childList;
+      });
+      for (let i = 0; i < batch.length; i++) {
+        if (childLists[i].length) {
+          await walkCategories(childLists[i], batch[i].sn, batch[i].fullPath, depth + 1);
+        }
+      }
+    }
+    const rootCatRes = await http.executeRead({
+      op: 'infoApp.category.articleCategories',
+      ...target,
+      params: { shId: target.shId },
+    });
+    const rootRows = Array.isArray(rootCatRes.data) ? rootCatRes.data : [];
+    await walkCategories(rootRows, '0', [], 0);
+    return { categories, complete };
+  }
+
   async function inspect(params = {}, chooseAssociation, defaultAssociation) {
     const bound = withDefaultAssociation(params, defaultAssociation, 'admin');
     const { identity, target, sites } = await resolveSite(bound, chooseAssociation);
@@ -626,78 +730,15 @@ export function createSiteWorkflows({ http, ledger, launchBrowser, COS: injected
     ]);
 
     const coverage = { modules: true, categories: false, slides: false, content: 'not-requested' };
-    const modules = [];
-    const seenModules = new Set();
-    async function loadModules(parentId, depth) {
-      if (depth > 8 || modules.length >= 300) {
-        coverage.modules = false;
-        return;
-      }
-      const res = await http.executeRead({
-        op: 'infoApp.web.getModules',
-        ...target,
-        params: { shId: target.shId, siteId, parentId: String(parentId) },
-      });
-      const rows = Array.isArray(res.data) ? res.data : [];
-      for (const row of rows) {
-        const modId = String(row.id ?? '');
-        if (!modId || seenModules.has(modId)) continue;
-        if (modules.length >= 300) {
-          coverage.modules = false;
-          break;
-        }
-        seenModules.add(modId);
-        const showType = Number(row.showType);
-        modules.push({ ...row, id: modId, parentId: String(parentId), showType });
-        if (showType === 0) await loadModules(modId, depth + 1);
-      }
-    }
-    await loadModules('0', 0);
+    const modRes = await loadAllSiteModules(target, siteId);
+    const modules = modRes.modules;
+    coverage.modules = modRes.complete;
 
-    const categories = [];
-    const seenCategories = new Set();
-    if (bound.includeCategories !== false) {
-      coverage.categories = true;
-      async function loadCategories(rows, parentSn, ancestors, depth) {
-        if (depth > 8) {
-          coverage.categories = false;
-          return;
-        }
-        for (const row of rows) {
-          const sn = String(row?.categorySn ?? '');
-          if (!sn || seenCategories.has(sn)) continue;
-          if (categories.length >= 300) {
-            coverage.categories = false;
-            break;
-          }
-          seenCategories.add(sn);
-          const fullPath = [...ancestors, String(row.categoryName || '')];
-          categories.push({ ...row, id: String(row.id ?? ''), categorySn: sn, parentSn: String(parentSn), path: fullPath });
-          if (depth === 8) {
-            coverage.categories = false;
-            continue;
-          }
-          const childRes = await http.executeRead({
-            op: 'infoApp.category.parent_list',
-            ...target,
-            params: { shId: target.shId, parentSn: sn },
-          });
-          const childList = Array.isArray(childRes.data)
-            ? childRes.data
-            : (Array.isArray(childRes.data?.list) ? childRes.data.list : []);
-          if (!Array.isArray(childRes.data) && Number.isFinite(Number(childRes.data?.count)) && Number(childRes.data.count) > childList.length) {
-            coverage.categories = false;
-          }
-          if (childList.length) await loadCategories(childList, sn, fullPath, depth + 1);
-        }
-      }
-      const rootCatRes = await http.executeRead({
-        op: 'infoApp.category.articleCategories',
-        ...target,
-        params: { shId: target.shId },
-      });
-      const rootRows = Array.isArray(rootCatRes.data) ? rootCatRes.data : [];
-      await loadCategories(rootRows, '0', [], 0);
+    let categories = [];
+    if (bound.view === 'design' || bound.includeCategories !== false) {
+      const catRes = await loadAllCategories(target);
+      categories = catRes.categories;
+      coverage.categories = catRes.complete;
     }
 
     let slides = { scope: 'association', requested: false, rows: [], total: 0, complete: false };
@@ -719,6 +760,88 @@ export function createSiteWorkflows({ http, ledger, launchBrowser, COS: injected
       }
       slides = { scope: 'association', requested: true, total: total ?? slideRows.length, complete, rows: slideRows };
       coverage.slides = complete;
+    }
+
+    const navigation = Array.isArray(navRes.data) ? navRes.data : [];
+    const readReceipts = {
+      global: globalRes.readReceiptId,
+      head: headRes.readReceiptId,
+      foot: footRes.readReceiptId,
+      navigation: navRes.readReceiptId,
+    };
+
+    // C1: design view emits a compact (<10KB) design-oriented projection with leaf visual metrics while keeping aesthetic guardrails.
+    if (bound.view === 'design') {
+      const parentSet = new Set(categories.map(c => String(c.parentSn ?? '0')));
+      const navSet = collectNavCategorySns(navigation);
+      const explicitSns = Array.isArray(bound.sampleCategories) ? bound.sampleCategories.map(String) : [];
+      const explicitSet = new Set(explicitSns);
+      const rawMaxSampled = bound.maxSampledCategories === undefined ? 20 : Number(bound.maxSampledCategories);
+      const maxSampled = Math.max(0, Math.min(40, Number.isFinite(rawMaxSampled) ? Math.trunc(rawMaxSampled) : 20));
+      const rawSampleSize = bound.sampleSize === undefined ? 8 : Number(bound.sampleSize);
+      const sampleSize = Math.max(4, Math.min(12, Number.isFinite(rawSampleSize) ? Math.trunc(rawSampleSize) : 8));
+
+      const queryableLeaves = categories.filter(c => {
+        if (c.online === 0) return false;
+        const isListNum = c.isList !== undefined && c.isList !== null ? Number(c.isList) : null;
+        if (isListNum === 2 || isListNum === 0) return false;
+        return isListNum === 1 || !parentSet.has(c.categorySn);
+      });
+
+      const prioritized = [
+        ...queryableLeaves.filter(c => explicitSet.has(c.categorySn)),
+        ...queryableLeaves.filter(c => !explicitSet.has(c.categorySn) && navSet.has(c.categorySn)),
+        ...queryableLeaves.filter(c => !explicitSet.has(c.categorySn) && !navSet.has(c.categorySn)),
+      ].slice(0, maxSampled);
+
+      const sampledStats = new Map();
+      await runWithConcurrency(prioritized, 8, async cat => {
+        try {
+          const artRes = await http.executeRead({
+            op: 'infoApp.article.list',
+            ...target,
+            params: { shId: target.shId, categorySn: cat.categorySn, page: 1, size: sampleSize, publishStatus: 1 },
+          });
+          const list = Array.isArray(artRes.data?.list) ? artRes.data.list : [];
+          const total = Number(artRes.data?.count ?? list.length);
+          sampledStats.set(cat.categorySn, computeLeafMetrics(list, total));
+        } catch {
+          sampledStats.set(cat.categorySn, { articleCount: 0, layoutHint: 'empty' });
+        }
+      });
+
+      coverage.content = 'design-sampled';
+      coverage.sampledLeaves = sampledStats.size;
+      coverage.totalQueryableLeaves = queryableLeaves.length;
+
+      const designGuide = bound.includeGuide !== false
+        ? {
+          stagedBuildFlow: [
+            '1. 已完成 design 盘点：查看 visualContext、navigation、categoryTree（含 coverRate/layoutHint/样本标题封面）与 existingModules。',
+            '2. 整页设计后用 workflow.site.compose_apply 一次性批量落盘（支持 htmlFile、publicSettings、navigation 与 modules）。',
+            '3. 调用 workflow.site.preview 获取多视口截图与 P0/P1 体检单，先看图把关并修掉明显问题。',
+          ],
+          visualDesign: SITE_BUILD_GUIDE.visualDesign,
+          visualChecklist: SITE_BUILD_GUIDE.visualChecklist,
+        }
+        : undefined;
+
+      return buildDesignProjection({
+        identity,
+        site,
+        previewUrls: buildPreviewUrls(site, siteId),
+        globalSetting: globalRes.data ?? null,
+        headSetting: headRes.data ?? null,
+        footSetting: footRes.data ?? null,
+        navigation,
+        readReceipts,
+        modules,
+        categories,
+        slides,
+        sampledStats,
+        coverage,
+        guide: designGuide,
+      });
     }
 
     const content = [];
@@ -757,14 +880,9 @@ export function createSiteWorkflows({ http, ledger, launchBrowser, COS: injected
         global: globalRes.data ?? null,
         head: headRes.data ?? null,
         foot: footRes.data ?? null,
-        navigation: Array.isArray(navRes.data) ? navRes.data : [],
+        navigation,
       },
-      readReceipts: {
-        global: globalRes.readReceiptId,
-        head: headRes.readReceiptId,
-        foot: footRes.readReceiptId,
-        navigation: navRes.readReceiptId,
-      },
+      readReceipts,
       modules,
       categories,
       slides,
@@ -891,6 +1009,8 @@ export function createSiteWorkflows({ http, ledger, launchBrowser, COS: injected
 
     const screenshots = [];
     const checks = [];
+    const p0Issues = [];
+    const p1Issues = [];
     const issues = [];
     const browser = await launchHeadlessBrowser(launchBrowser);
 
@@ -900,11 +1020,39 @@ export function createSiteWorkflows({ http, ledger, launchBrowser, COS: injected
         const page = await context.newPage();
         const consoleErrors = [];
         const failedRequests = [];
+        const apiFailures = [];
+        const pendingApiChecks = [];
         page.on?.('console', msg => {
           if (msg.type?.() === 'error' && consoleErrors.length < 10) consoleErrors.push(String(msg.text?.() || ''));
         });
         page.on?.('requestfailed', req => {
           if (failedRequests.length < 10) failedRequests.push(`${req.url?.() || ''} (${req.failure?.()?.errorText || 'failed'})`);
+        });
+        page.on?.('response', res => {
+          const url = String(res?.url?.() || '');
+          if (!/\/pcWeb\//i.test(url) || apiFailures.length >= 15) return;
+          const status = Number(res?.status?.() ?? 200);
+          if (status >= 400) {
+            apiFailures.push({ url: url.slice(0, 160), status, level: 'P0' });
+            return;
+          }
+          if (typeof res?.json === 'function') {
+            pendingApiChecks.push((async () => {
+              try {
+                const body = await res.json();
+                if (body && typeof body === 'object') {
+                  if (Object.hasOwn(body, 'errno') && Number(body.errno) !== 0) {
+                    apiFailures.push({ url: url.slice(0, 160), status, errno: body.errno, errmsg: String(body.errmsg || '').slice(0, 80), level: 'P0' });
+                  } else if (/\/pcWeb\/(?:(?:infoApp\/)?article\/list|activity\/list|chamber\/branchList)\b/i.test(url)) {
+                    const list = Array.isArray(body?.data?.list) ? body.data.list : (Array.isArray(body?.data) ? body.data : null);
+                    if (Array.isArray(list) && list.length === 0) {
+                      apiFailures.push({ url: url.slice(0, 160), status, emptyList: true, level: 'P0' });
+                    }
+                  }
+                }
+              } catch {}
+            })());
+          }
         });
 
         let httpStatus = null;
@@ -923,37 +1071,27 @@ export function createSiteWorkflows({ http, ledger, launchBrowser, COS: injected
         if (waitMs > 0 && typeof page.waitForTimeout === 'function') {
           await page.waitForTimeout(waitMs);
         }
+        if (pendingApiChecks.length) await Promise.allSettled(pendingApiChecks);
 
-        let dom = { title: '', textLength: 0, scrollWidth: width, clientWidth: width, scrollHeight: 900, brokenImages: [], headerCount: 0, footerCount: 0, links: [] };
+        let dom = {
+          title: '',
+          textLength: 0,
+          scrollWidth: width,
+          clientWidth: width,
+          scrollHeight: 900,
+          brokenImages: [],
+          distortedImages: [],
+          overflowElements: [],
+          navWrap: { itemCount: 0, wrapped: false, topSpreadPx: 0 },
+          moduleAnomalies: [],
+          smallTextCount: 0,
+          smallTextSamples: [],
+          headerCount: 0,
+          footerCount: 0,
+          links: [],
+        };
         try {
-          dom = await page.evaluate(() => {
-            const imgs = Array.from(document.querySelectorAll('img'));
-            const brokenImages = imgs
-              .filter(img => img.src && !img.src.startsWith('data:') && img.complete && img.naturalWidth === 0)
-              .map(img => img.src)
-              .slice(0, 10);
-            const isVisible = el => {
-              const r = el.getBoundingClientRect();
-              return r.width > 0 && r.height > 0;
-            };
-            const headerCount = Array.from(document.querySelectorAll('header, .web-header, .site-header, .page-header')).filter(isVisible).length;
-            const footerCount = Array.from(document.querySelectorAll('footer, .web-footer, .site-footer, .page-footer')).filter(isVisible).length;
-            const links = Array.from(document.querySelectorAll('a[href]'))
-              .map(a => ({ href: a.href, text: (a.textContent || '').trim().slice(0, 40) }))
-              .filter(a => a.href && !a.href.startsWith('javascript:'))
-              .slice(0, 120);
-            return {
-              title: document.title || '',
-              textLength: (document.body?.innerText || '').trim().length,
-              scrollWidth: document.documentElement?.scrollWidth || window.innerWidth,
-              clientWidth: document.documentElement?.clientWidth || window.innerWidth,
-              scrollHeight: document.documentElement?.scrollHeight || window.innerHeight,
-              brokenImages,
-              headerCount,
-              footerCount,
-              links,
-            };
-          });
+          dom = await page.evaluate(evaluatePageAuditInBrowser);
         } catch {}
 
         if (width >= 1024) {
@@ -976,17 +1114,19 @@ export function createSiteWorkflows({ http, ledger, launchBrowser, COS: injected
           } catch {}
         }
 
-        const overflowPx = Math.max(0, Number(dom.scrollWidth || 0) - Number(dom.clientWidth || 0));
-        const pageIssues = [];
-        if (loadError) pageIssues.push(`加载失败: ${loadError}`);
-        if (httpStatus && httpStatus >= 400) pageIssues.push(`HTTP ${httpStatus}`);
-        if (!loadError && dom.textLength < 20) pageIssues.push('页面正文内容过少或空白');
-        if (dom.brokenImages?.length) pageIssues.push(`存在 ${dom.brokenImages.length} 张断图`);
-        if (overflowPx > 4) pageIssues.push(`存在 ${overflowPx}px 水平溢出`);
-        if (dom.headerCount > 1) pageIssues.push(`检测到 ${dom.headerCount} 个可见页头区域（请确认是否重复）`);
-        if (dom.footerCount > 1) pageIssues.push(`检测到 ${dom.footerCount} 个可见页尾区域（请确认是否重复）`);
-        if (consoleErrors.length) pageIssues.push(`存在 ${consoleErrors.length} 条控制台错误`);
-        for (const msg of pageIssues) issues.push(`[${pageSpec.key}@${width}px] ${msg}`);
+        const audit = classifyPageAudit({
+          pageSpec,
+          width,
+          httpStatus,
+          loadError,
+          dom,
+          consoleErrors,
+          failedRequests,
+          apiFailures,
+        });
+        p0Issues.push(...audit.taggedP0);
+        p1Issues.push(...audit.taggedP1);
+        issues.push(...audit.taggedP0, ...audit.taggedP1);
 
         checks.push({
           pageKey: pageSpec.key,
@@ -997,13 +1137,20 @@ export function createSiteWorkflows({ http, ledger, launchBrowser, COS: injected
           httpStatus,
           title: dom.title,
           textLength: dom.textLength,
-          horizontalOverflowPx: overflowPx,
+          horizontalOverflowPx: audit.overflowPx,
+          ...(dom.overflowElements?.length ? { overflowElements: dom.overflowElements } : {}),
           brokenImages: dom.brokenImages || [],
+          ...(dom.distortedImages?.length ? { distortedImages: dom.distortedImages } : {}),
+          ...(dom.navWrap?.itemCount ? { navWrap: dom.navWrap } : {}),
+          ...(dom.moduleAnomalies?.length ? { moduleAnomalies: dom.moduleAnomalies } : {}),
+          ...(dom.smallTextCount ? { smallTextCount: dom.smallTextCount, smallTextSamples: dom.smallTextSamples } : {}),
+          ...(apiFailures.length ? { apiFailures } : {}),
           headerCount: dom.headerCount,
           footerCount: dom.footerCount,
           consoleErrors,
           failedRequests,
-          issues: pageIssues,
+          findings: audit.findings,
+          issues: audit.pageIssues,
         });
 
         let discovered = [];
@@ -1015,10 +1162,10 @@ export function createSiteWorkflows({ http, ledger, launchBrowser, COS: injected
             try { safeUrl = validatePublicSiteUrl(link.href, previewUrls.allowedHosts, siteId); }
             catch { continue; }
             if (safeUrl === pageSpec.url) continue;
-            if (!articleLink && /\/article\//i.test(safeUrl)) {
-              articleLink = { key: 'article', kind: 'article', url: safeUrl };
-            } else if (!categoryLink && /\/(category|list|column|news)\b|categorySn=/i.test(safeUrl)) {
+            if (!categoryLink && /\/(?:category|list|column|news)\b|categorySn=|\/article\/\d+_\d+_\d+_0\.html/i.test(safeUrl)) {
               categoryLink = { key: 'category', kind: 'category', url: safeUrl };
+            } else if (!articleLink && /\/article\/\d+_\d+_\d+_[1-9]\d*\.html|\/article\//i.test(safeUrl) && !/\/article\/\d+_\d+_\d+_0\.html/i.test(safeUrl)) {
+              articleLink = { key: 'article', kind: 'article', url: safeUrl };
             }
             if (categoryLink && articleLink) break;
           }
@@ -1054,9 +1201,15 @@ export function createSiteWorkflows({ http, ledger, launchBrowser, COS: injected
       previewUrls,
       screenshotDir,
       screenshots,
+      auditSummary: {
+        p0Count: p0Issues.length,
+        p1Count: p1Issues.length,
+        p0: p0Issues,
+        p1: p1Issues,
+      },
       checks,
       issues,
-      nextStep: '请读取 screenshots 中的桌面首屏(top)、整页(full)、页尾(footer)与 390px 窄屏的首页及内页截图亲自看图把关，逐项对照视觉自检标准（首屏构图、3 级字号与对比度、零装饰噪音/无重复页头页尾、无断图/水平溢出/遮挡）；修掉明显问题并复拍确认后，再将 previewUrls 交付给技术支持。',
+      nextStep: '请读取 screenshots 中的桌面首屏(top)、整页(full)、页尾(footer)与 390px 窄屏的首页及内页截图亲自看图把关，结合 auditSummary 中的 P0/P1 体检项修掉明显问题并复拍确认后，再将 previewUrls 交付给技术支持。',
     };
   }
 
@@ -1158,5 +1311,763 @@ export function createSiteWorkflows({ http, ledger, launchBrowser, COS: injected
     };
   }
 
-  return { inspect, publicUpdate, customModuleSave, preview };
+  function moduleDepthMap(modulesList) {
+    const byId = new Map(modulesList.map(m => [String(m.id), m]));
+    const depthOf = m => {
+      let d = 0;
+      let cur = m;
+      const seen = new Set();
+      while (cur && String(cur.parentId ?? '0') !== '0' && d < 12) {
+        const pid = String(cur.parentId);
+        if (seen.has(pid)) break;
+        seen.add(pid);
+        d++;
+        cur = byId.get(pid);
+      }
+      return d;
+    };
+    return { byId, depthOf };
+  }
+
+  function sortModulesChildrenFirst(modulesList) {
+    const { depthOf } = moduleDepthMap(modulesList);
+    return [...modulesList].sort((a, b) => depthOf(b) - depthOf(a));
+  }
+
+  function sortModulesParentsFirst(modulesList) {
+    const { depthOf } = moduleDepthMap(modulesList);
+    return [...modulesList].sort((a, b) => depthOf(a) - depthOf(b));
+  }
+
+  // C1, C4, C5, C6, C7: batch site composition with preflight validation, baseline snapshot, concurrent COS upload, and ordered sync.
+  async function composeApply(params = {}, chooseAssociation, defaultAssociation) {
+    const bound = withDefaultAssociation(params, defaultAssociation, 'admin');
+    const siteId = requireNumericId(bound.siteId, 'siteId');
+    const mode = bound.mode === undefined ? 'replace_all' : String(bound.mode);
+    if (!['replace_all', 'upsert'].includes(mode)) {
+      throw new Error('mode 必须为 replace_all 或 upsert。');
+    }
+
+    const rawPublic = bound.publicSettings;
+    if (rawPublic !== undefined && (!rawPublic || typeof rawPublic !== 'object' || Array.isArray(rawPublic))) {
+      throw new Error('publicSettings 必须为对象（支持 global、head、foot 分区）。');
+    }
+    const rawModules = bound.modules === undefined ? [] : bound.modules;
+    if (!Array.isArray(rawModules)) {
+      throw new Error('modules 必须为数组。');
+    }
+    const rawKeepIds = bound.keepModuleIds === undefined ? [] : bound.keepModuleIds;
+    if (!Array.isArray(rawKeepIds)) {
+      throw new Error('keepModuleIds 必须为模块 ID 数组。');
+    }
+    const hasPublic = Boolean(rawPublic && Object.keys(rawPublic).length);
+    const hasNav = bound.navigation !== undefined;
+    if (!hasPublic && !hasNav && !rawModules.length && !(bound.modules !== undefined && bound.allowClearAllModules === true)) {
+      throw new Error('compose_apply 至少需要提供 publicSettings、navigation 或非空 modules 之一。');
+    }
+
+    const { identity, target, sites } = await resolveSite(bound, chooseAssociation);
+    const site = findUniqueSite(sites, siteId);
+    const previewUrls = buildPreviewUrls(site, siteId);
+    const siteParams = { shId: target.shId, siteId };
+
+    const hasDataSources = rawModules.some(m => Array.isArray(m?.xhyDataSources) && m.xhyDataSources.length > 0);
+    const [globalRes, headRes, footRes, navRes, modRes, catRes] = await Promise.all([
+      http.executeRead({ op: 'infoApp.web.globalSetting', ...target, params: siteParams }),
+      http.executeRead({ op: 'infoApp.web.headSetting', ...target, params: siteParams }),
+      http.executeRead({ op: 'infoApp.web.footSetting', ...target, params: siteParams }),
+      http.executeRead({ op: 'infoApp.web.navBars', ...target, params: siteParams }),
+      loadAllSiteModules(target, siteId),
+      hasDataSources ? loadAllCategories(target) : Promise.resolve({ categories: [], complete: true }),
+    ]);
+
+    const currentPublic = {
+      global: globalRes.data ?? null,
+      head: headRes.data ?? null,
+      foot: footRes.data ?? null,
+    };
+    const currentReceipts = {
+      global: globalRes.readReceiptId,
+      head: headRes.readReceiptId,
+      foot: footRes.readReceiptId,
+      navigation: navRes.readReceiptId,
+    };
+    const currentNav = Array.isArray(navRes.data) ? navRes.data : [];
+    const currentModules = modRes.modules;
+    const currentModMap = new Map(currentModules.map(m => [String(m.id), m]));
+
+    const catBySn = new Map(catRes.categories.map(c => [String(c.categorySn), c]));
+    const childrenByParent = new Map();
+    for (const c of catRes.categories) {
+      const p = String(c.parentSn ?? '0');
+      if (!childrenByParent.has(p)) childrenByParent.set(p, []);
+      childrenByParent.get(p).push(c);
+    }
+
+    const preflightErrors = [];
+    if (bound.modules !== undefined && rawModules.length === 0 && mode === 'replace_all' && currentModules.length > 0 && bound.allowClearAllModules !== true) {
+      preflightErrors.push({
+        field: 'modules',
+        code: 'EMPTY_MODULES_REPLACE_BLOCKED',
+        message: 'replace_all 模式下传入空 modules[] 会清空全部现有模块；如需清空请显式传 allowClearAllModules: true，仅更新公共配置/导航请省略 modules 或改用 mode="upsert"。',
+      });
+    }
+
+    const keepModuleIdSet = new Set();
+    for (const rawKeepId of rawKeepIds) {
+      try {
+        const kid = requireNumericId(rawKeepId, 'keepModuleIds');
+        if (!currentModMap.has(kid)) {
+          preflightErrors.push({ field: 'keepModuleIds', message: `keepModuleIds 中的模块 id=${kid} 在站点 ${siteId} 不存在。` });
+        } else {
+          keepModuleIdSet.add(kid);
+        }
+      } catch (err) {
+        preflightErrors.push({ field: 'keepModuleIds', message: err.message });
+      }
+    }
+
+    const plannedPublic = new Map();
+    if (hasPublic) {
+      for (const [section, rawSpec] of Object.entries(rawPublic)) {
+        if (!['global', 'head', 'foot'].includes(section)) {
+          preflightErrors.push({ field: `publicSettings.${section}`, message: `不支持的公共配置分区：${section}` });
+          continue;
+        }
+        if (!rawSpec || typeof rawSpec !== 'object' || Array.isArray(rawSpec)) {
+          preflightErrors.push({ field: `publicSettings.${section}`, message: `${section} 配置必须为对象` });
+          continue;
+        }
+        const hasPatchKey = Object.hasOwn(rawSpec, 'patch');
+        const patch = hasPatchKey ? rawSpec.patch : rawSpec;
+        const initialize = hasPatchKey ? rawSpec.initialize === true : false;
+        try {
+          const built = buildPublicUpdatePayload(section, currentPublic[section], patch, { shId: target.shId, siteId }, { initialize });
+          plannedPublic.set(section, built);
+        } catch (err) {
+          preflightErrors.push({ field: `publicSettings.${section}`, code: err.code || 'PUBLIC_PREFLIGHT_ERROR', message: err.message });
+        }
+      }
+    }
+
+    let desiredNavTree = null;
+    if (hasNav) {
+      const headReady = Boolean(currentPublic.head && typeof currentPublic.head === 'object') || plannedPublic.has('head');
+      if (!headReady) {
+        preflightErrors.push({
+          field: 'navigation',
+          code: 'HEAD_REQUIRED',
+          message: '当前站点尚未初始化页头（headSetting 为 null），请同时在 publicSettings.head 中传 initialize: true 后再保存导航。',
+        });
+      }
+      try {
+        desiredNavTree = normalizeNavTree(bound.navigation);
+      } catch (err) {
+        preflightErrors.push({ field: 'navigation', message: err.message });
+      }
+    }
+
+    const sharedCss = bound.sharedCss === undefined ? '' : String(bound.sharedCss || '').trim();
+    if (sharedCss) {
+      const wrappedCss = `<style>\n${sharedCss}\n</style><div class="xhy-shared-check"></div>`;
+      const tplCheck = validateCustomModuleTemplate(wrappedCss);
+      if (!tplCheck.ok) preflightErrors.push({ field: 'sharedCss', message: tplCheck.message });
+      const scopeCheck = validateScopedCss(wrappedCss);
+      if (!scopeCheck.ok) {
+        for (const msg of scopeCheck.issues) preflightErrors.push({ field: 'sharedCss', message: msg });
+      }
+    }
+
+    const preparedModules = [];
+    let sharedCssInjected = false;
+    for (let idx = 0; idx < rawModules.length; idx++) {
+      const m = rawModules[idx] || {};
+      const slotKey = String(m.slotKey || `module-${idx + 1}`);
+      let parentId = '0';
+      try {
+        parentId = m.parentId !== undefined && m.parentId !== null && String(m.parentId).trim() !== ''
+          ? requireNumericId(m.parentId, 'parentId')
+          : '0';
+      } catch (err) {
+        preflightErrors.push({ slotKey, field: 'parentId', message: err.message });
+      }
+      let moduleId = null;
+      if (m.id !== undefined && m.id !== null && String(m.id).trim() !== '') {
+        try {
+          moduleId = requireNumericId(m.id, 'id');
+          const existing = currentModMap.get(moduleId);
+          if (!existing || String(existing.parentId) !== parentId) {
+            preflightErrors.push({ slotKey, field: 'id', message: `在站点 ${siteId}（parentId=${parentId}）未找到模块 id=${moduleId}` });
+          }
+        } catch (err) {
+          preflightErrors.push({ slotKey, field: 'id', message: err.message });
+        }
+      }
+
+      let widthType = Number(m.widthType ?? 2) === 1 ? 1 : 2;
+      if (parentId !== '0') widthType = 2;
+      let moduleWidth = m.moduleWidth === undefined || m.moduleWidth === null || String(m.moduleWidth).trim() === ''
+        ? '100%'
+        : String(m.moduleWidth).trim();
+      if (typeof m.moduleWidth === 'number' || !/^(?:100|[1-9]?\d(?:\.\d+)?)%$/.test(moduleWidth)) {
+        preflightErrors.push({
+          slotKey,
+          field: 'moduleWidth',
+          message: `moduleWidth(${JSON.stringify(m.moduleWidth)}) 必须为百分比字符串（如 "100%" 或 "50%"），不能传像素或纯数字。`,
+        });
+      }
+      if (widthType === 1) moduleWidth = '100%';
+
+      let htmlText = '';
+      if (m.htmlFile && m.html) {
+        preflightErrors.push({ slotKey, field: 'html', message: 'html 与 htmlFile 不能同时传入，请二选一。' });
+      } else if (m.htmlFile) {
+        try {
+          htmlText = readSafeHtmlFile(m.htmlFile, { credRoot }).trim();
+        } catch (err) {
+          if (err?.code === 'SECRET_PATH_BLOCKED') throw err;
+          preflightErrors.push({ slotKey, field: 'htmlFile', message: err.message });
+        }
+      } else {
+        htmlText = String(m.html ?? '').trim();
+        if (!htmlText) {
+          preflightErrors.push({ slotKey, field: 'html', message: '必须提供模块正文 html 或 htmlFile。' });
+        }
+      }
+
+      const alreadyUrl = isCustomHtmlUrl(htmlText, target.shId);
+      if (htmlText && !alreadyUrl) {
+        if (/^https?:\/\/\S+$/i.test(htmlText)) {
+          preflightErrors.push({
+            slotKey,
+            field: 'html',
+            message: 'html 若传地址，必须为当前协会的 console.shanghuiyidisk.com/shy/<shId>/fullInput/...txt 地址。',
+          });
+        } else {
+          if (sharedCss && !sharedCssInjected) {
+            htmlText = `<style>\n${sharedCss}\n</style>\n${htmlText}`;
+            sharedCssInjected = true;
+          }
+          const tplCheck = validateCustomModuleTemplate(htmlText);
+          if (!tplCheck.ok) {
+            preflightErrors.push({ slotKey, field: 'template', message: tplCheck.message });
+          }
+          const scopeCheck = validateScopedCss(htmlText);
+          if (!scopeCheck.ok) {
+            for (const msg of scopeCheck.issues) {
+              preflightErrors.push({ slotKey, field: 'css', message: msg });
+            }
+          }
+        }
+      }
+
+      let xhyDataSources = [];
+      try {
+        xhyDataSources = normalizeCustomDataSources(m.xhyDataSources ?? []);
+        for (const ds of xhyDataSources) {
+          const parsedDs = extractArticleListSns(ds.url);
+          if (!parsedDs.isArticleList) continue;
+          if (parsedDs.invalidPath) {
+            preflightErrors.push({
+              slotKey,
+              field: 'xhyDataSources',
+              code: 'INVALID_DATASOURCE_PATH',
+              message: `数据源 ${ds.key} 路径 ${parsedDs.pathname} 不存在，请改用 /pcWeb/infoApp/article/list?categorySns=...`,
+            });
+          }
+          if (parsedDs.hasWrongParam) {
+            preflightErrors.push({
+              slotKey,
+              field: 'xhyDataSources',
+              code: 'INVALID_DATASOURCE_PARAM',
+              message: `数据源 ${ds.key} 请使用 categorySns= 参数（线上 /pcWeb/infoApp/article/list 不使用 sn= 或 categorySn=）。`,
+            });
+          }
+          if (!parsedDs.sns.length) {
+            preflightErrors.push({
+              slotKey,
+              field: 'xhyDataSources',
+              message: `数据源 ${ds.key} 缺少栏目编号参数 categorySns=。`,
+            });
+            continue;
+          }
+          for (const sn of parsedDs.sns) {
+            const cat = catBySn.get(sn);
+            if (!cat) {
+              preflightErrors.push({
+                slotKey,
+                field: 'xhyDataSources',
+                message: `数据源 ${ds.key} 引用的栏目编号 ${sn} 在当前协会中不存在。`,
+              });
+            } else if (cat.online === 0) {
+              preflightErrors.push({
+                slotKey,
+                field: 'xhyDataSources',
+                message: `数据源 ${ds.key} 引用的栏目「${cat.categoryName}」(${sn}) 已下线。`,
+              });
+            } else if (Number(cat.isList) === 2) {
+              const availableChildren = collectQueryableDescendants(childrenByParent, sn);
+              preflightErrors.push({
+                slotKey,
+                field: 'xhyDataSources',
+                code: 'CONTAINER_CATEGORY_NOT_QUERYABLE',
+                message: `数据源 ${ds.key} 绑定了父容器栏目「${cat.categoryName}」(${sn}, isList=2)，请改用其可查子栏目：${availableChildren.map(c => `${c.sn}(${c.name})`).join('、') || '无可用子栏目'}`,
+                availableChildren,
+              });
+            }
+          }
+        }
+      } catch (err) {
+        preflightErrors.push({ slotKey, field: 'xhyDataSources', message: err.message });
+      }
+
+      preparedModules.push({ slotKey, id: moduleId, parentId, widthType, moduleWidth, htmlText, alreadyUrl, xhyDataSources });
+    }
+
+    if (sharedCss && !sharedCssInjected && rawModules.length > 0) {
+      preflightErrors.push({ field: 'sharedCss', message: '传入了 sharedCss，但没有可用于注入的源码模块（全部为已有 fullInput URL）。' });
+    }
+
+    if (preflightErrors.length) {
+      return {
+        ok: false,
+        stage: 'preflight',
+        siteId,
+        identity,
+        errors: preflightErrors,
+        message: preflightErrors.map(e => (e.slotKey ? `[${e.slotKey}] ${e.message}` : e.message)).join('；'),
+      };
+    }
+
+    const adminCtx = await http.resolveConfirmedContext({ service: 'admin', ...target }, chooseAssociation);
+
+    // C7: persist one composite baseline snapshot before any upload or write mutation.
+    const baselineSnapshot = ledger.saveSnapshot({
+      target: adminCtx.target,
+      opId: 'workflow.site.compose_apply',
+      routePath: '/infoApp/web/composeApply',
+      method: 'WORKFLOW',
+      encoding: 'json',
+      writeParams: {
+        siteId,
+        mode,
+        publicSections: [...plannedPublic.keys()],
+        hasNavigation: desiredNavTree !== null,
+        moduleCount: preparedModules.length,
+      },
+      snapshotSource: 'workflow.site.compose_apply:baseline',
+      beforeData: {
+        kind: 'site_compose_baseline',
+        siteId,
+        publicSettings: {
+          ...currentPublic,
+          navigation: currentNav,
+        },
+        modules: currentModules,
+      },
+      restoreHint: '调用 workflow.snapshot.restore 传入本 snapshotId 可还原改前公共配置、导航与模块',
+    });
+
+    const uploadedUrls = await runWithConcurrency(preparedModules, 4, async mod => (
+      mod.alreadyUrl ? mod.htmlText : uploadFullInputHtml(adminCtx, mod.htmlText)
+    ));
+
+    const batchReason = bound.reason || `整页更新站点 ${siteId} 官网（${mode}）`;
+    const subKey = suffix => (bound.idempotencyKey ? `${String(bound.idempotencyKey).trim()}:${suffix}` : undefined);
+    const completedSteps = [];
+    const publicResults = {};
+    const moduleResults = [];
+    const deletedModuleIds = [];
+
+    try {
+      for (const section of ['global', 'head', 'foot']) {
+        const built = plannedPublic.get(section);
+        if (!built) continue;
+        const spec = PUBLIC_OP_MAP[section];
+        const writeRes = await http.executeWrite({
+          op: spec.writeOp,
+          ...target,
+          params: built.params,
+          ...(built.initializedFromNull ? {} : { beforeReadId: currentReceipts[section] }),
+          idempotencyKey: subKey(`public:${section}`),
+          reason: `${batchReason} - ${spec.label}`,
+          requestApproval: bound.requestApproval,
+          signal: bound.signal,
+        });
+        publicResults[section] = { writeId: writeRes.writeId, snapshotId: writeRes.snapshotId, initializedFromNull: built.initializedFromNull };
+        completedSteps.push(`public:${section}`);
+      }
+
+      if (desiredNavTree !== null) {
+        const navWriteRes = await http.executeWrite({
+          op: 'infoApp.web.saveNavBars',
+          ...target,
+          params: { shId: target.shId, siteId, navBars: JSON.stringify(wireNavTree(desiredNavTree)) },
+          beforeReadId: currentReceipts.navigation,
+          idempotencyKey: subKey('navigation'),
+          reason: `${batchReason} - 导航栏`,
+          requestApproval: bound.requestApproval,
+          signal: bound.signal,
+        });
+        publicResults.navigation = { writeId: navWriteRes.writeId, snapshotId: navWriteRes.snapshotId };
+        completedSteps.push('navigation');
+      }
+
+      const keptIds = new Set(keepModuleIdSet);
+      for (let i = 0; i < preparedModules.length; i++) {
+        const mod = preparedModules[i];
+        const htmlUrl = uploadedUrls[i];
+        const settings = {
+          widthType: mod.widthType,
+          moduleWidth: mod.moduleWidth,
+          html: htmlUrl,
+          xhyDataSources: mod.xhyDataSources,
+        };
+        const writeParams = mod.id
+          ? { shId: target.shId, siteId, id: mod.id, parentId: mod.parentId, showType: 100, settings }
+          : { shId: target.shId, siteId, parentId: mod.parentId, showType: 100, settings };
+        const writeRes = await http.executeWrite({
+          op: mod.id ? 'infoApp.web.updateModule' : 'infoApp.web.addModule',
+          ...target,
+          params: writeParams,
+          ...(mod.id ? {
+            snapshot: {
+              op: 'infoApp.web.getModules',
+              params: { shId: target.shId, siteId, parentId: mod.parentId },
+            },
+          } : {}),
+          idempotencyKey: subKey(`mod:${i}:${mod.slotKey}`),
+          reason: `${batchReason} - 模块 ${mod.slotKey}`,
+          requestApproval: bound.requestApproval,
+          signal: bound.signal,
+        });
+        if (mod.id) keptIds.add(mod.id);
+        const createdId = writeRes.data?.id !== undefined && writeRes.data?.id !== null ? String(writeRes.data.id) : null;
+        if (createdId) keptIds.add(createdId);
+        moduleResults.push({
+          slotKey: mod.slotKey,
+          action: mod.id ? 'update' : 'create',
+          parentId: mod.parentId,
+          moduleId: mod.id || createdId,
+          htmlUrl,
+          widthType: mod.widthType,
+          moduleWidth: mod.moduleWidth,
+          writeId: writeRes.writeId,
+          snapshotId: writeRes.snapshotId,
+        });
+        completedSteps.push(`module:${mod.slotKey}`);
+      }
+
+      const midModules = await loadAllSiteModules(target, siteId);
+      const matchedIds = new Set(moduleResults.map(mr => mr.moduleId).filter(Boolean));
+      for (const mr of moduleResults) {
+        if (!mr.moduleId) {
+          const hit = midModules.modules.find(r =>
+            !matchedIds.has(String(r.id)) &&
+            !currentModMap.has(String(r.id)) &&
+            Number(r.showType) === 100 &&
+            r.settings?.html === mr.htmlUrl,
+          );
+          if (hit) {
+            mr.moduleId = String(hit.id);
+            matchedIds.add(mr.moduleId);
+          }
+        }
+        if (mr.moduleId) keptIds.add(mr.moduleId);
+      }
+      // Preserve parent containers of any kept/updated modules so child-first cleanup never deletes an active parent.
+      for (const kid of [...keptIds]) {
+        let cur = currentModMap.get(String(kid));
+        const seenAnc = new Set();
+        while (cur && String(cur.parentId ?? '0') !== '0' && !seenAnc.has(String(cur.parentId))) {
+          const pid = String(cur.parentId);
+          seenAnc.add(pid);
+          keptIds.add(pid);
+          cur = currentModMap.get(pid);
+        }
+      }
+      const allNewPresent = moduleResults.every(mr =>
+        midModules.modules.some(r => String(r.id) === String(mr.moduleId) && r.settings?.html === mr.htmlUrl),
+      );
+
+      const shouldDeleteOld = mode === 'replace_all' && currentModules.length > 0 && (preparedModules.length > 0 || bound.allowClearAllModules === true);
+      if (shouldDeleteOld) {
+        if (!allNewPresent) {
+          throw new Error('新模块回查未全部确认就绪，已暂停清理旧模块以防页面缺失。');
+        }
+        const toDelete = sortModulesChildrenFirst(
+          currentModules.filter(m => !keptIds.has(String(m.id))),
+        );
+        for (const oldMod of toDelete) {
+          await http.executeWrite({
+            op: 'infoApp.web.deleteModule',
+            ...target,
+            params: { shId: target.shId, siteId, id: String(oldMod.id) },
+            snapshot: {
+              op: 'infoApp.web.getModules',
+              params: { shId: target.shId, siteId, parentId: String(oldMod.parentId ?? '0') },
+            },
+            idempotencyKey: subKey(`delete:${oldMod.id}`),
+            reason: `${batchReason} - 清理旧模块 ${oldMod.id}`,
+            requestApproval: bound.requestApproval,
+            signal: bound.signal,
+          });
+          deletedModuleIds.push(String(oldMod.id));
+          completedSteps.push(`delete:${oldMod.id}`);
+        }
+      }
+
+      const finalModRes = await loadAllSiteModules(target, siteId);
+      const finalNavRes = desiredNavTree !== null
+        ? await http.executeRead({ op: 'infoApp.web.navBars', ...target, params: siteParams })
+        : null;
+      const modulesVerified = moduleResults.every(mr =>
+        finalModRes.modules.some(r => String(r.id) === String(mr.moduleId) && r.settings?.html === mr.htmlUrl),
+      );
+      const navVerified = desiredNavTree === null
+        ? true
+        : sameNavTree(Array.isArray(finalNavRes?.data) ? finalNavRes.data : [], desiredNavTree);
+
+      // Verify sibling order matches declared order within each parentId group.
+      let orderVerified = true;
+      const declaredByParent = new Map();
+      for (const mr of moduleResults) {
+        const pid = String(mr.parentId ?? '0');
+        if (!declaredByParent.has(pid)) declaredByParent.set(pid, []);
+        if (mr.moduleId) declaredByParent.get(pid).push(String(mr.moduleId));
+      }
+      for (const [pid, expectedOrder] of declaredByParent) {
+        if (expectedOrder.length < 2) continue;
+        const expectedSet = new Set(expectedOrder);
+        const actualOrder = finalModRes.modules
+          .filter(m => String(m.parentId ?? '0') === pid && expectedSet.has(String(m.id)))
+          .map(m => String(m.id));
+        if (JSON.stringify(actualOrder) !== JSON.stringify(expectedOrder)) {
+          orderVerified = false;
+          break;
+        }
+      }
+
+      return {
+        ok: true,
+        siteId,
+        mode,
+        identity,
+        baselineSnapshotId: baselineSnapshot.snapshotId,
+        publicResults,
+        moduleResults,
+        deletedModuleIds,
+        keptModuleIds: [...keepModuleIdSet],
+        finalModuleCount: finalModRes.modules.length,
+        orderVerified,
+        ...(!orderVerified ? { orderWarning: '部分模块最终顺序与声明顺序不一致（通常发生在更新与新增混排时），可按需用 infoApp.web.move 调整排序。' } : {}),
+        verified: modulesVerified && navVerified,
+        previewUrls,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        stage: 'apply',
+        siteId,
+        identity,
+        code: err?.code || 'COMPOSE_APPLY_ERROR',
+        error: err?.message || String(err),
+        baselineSnapshotId: baselineSnapshot.snapshotId,
+        partialResult: {
+          completedSteps,
+          publicResults,
+          moduleResults,
+          deletedModuleIds,
+        },
+        previewUrls,
+      };
+    }
+  }
+
+  // C7: restore composite site_compose_baseline snapshot while preserving a fresh pre-restore baseline.
+  async function restoreComposeBaseline({ snapshotId, snap, requestApproval, signal }) {
+    const base = snap.beforeData;
+    const siteId = requireNumericId(base.siteId, 'siteId');
+    const target = {
+      shId: snap.target.shId,
+      branchId: snap.target.branchId,
+      adminId: snap.target.adminId,
+    };
+    const siteParams = { shId: target.shId, siteId };
+
+    const [globalRes, headRes, footRes, navRes, curModRes] = await Promise.all([
+      http.executeRead({ op: 'infoApp.web.globalSetting', ...target, params: siteParams }),
+      http.executeRead({ op: 'infoApp.web.headSetting', ...target, params: siteParams }),
+      http.executeRead({ op: 'infoApp.web.footSetting', ...target, params: siteParams }),
+      http.executeRead({ op: 'infoApp.web.navBars', ...target, params: siteParams }),
+      loadAllSiteModules(target, siteId),
+    ]);
+
+    const preRestoreSnap = ledger.saveSnapshot({
+      target: snap.target,
+      opId: 'workflow.site.compose_apply',
+      routePath: '/infoApp/web/composeApply',
+      method: 'WORKFLOW',
+      encoding: 'json',
+      writeParams: { restoreFromSnapshotId: snapshotId, siteId },
+      snapshotSource: `pre-restore:${snapshotId}`,
+      beforeData: {
+        kind: 'site_compose_baseline',
+        siteId,
+        publicSettings: {
+          global: globalRes.data ?? null,
+          head: headRes.data ?? null,
+          foot: footRes.data ?? null,
+          navigation: Array.isArray(navRes.data) ? navRes.data : [],
+        },
+        modules: curModRes.modules,
+      },
+      restoreHint: '还原前的当前整页状态快照',
+    });
+
+    const skippedNullSections = [];
+    const curPublic = { global: globalRes.data ?? null, head: headRes.data ?? null, foot: footRes.data ?? null };
+    const curReceipts = { global: globalRes.readReceiptId, head: headRes.readReceiptId, foot: footRes.readReceiptId, navigation: navRes.readReceiptId };
+    const restoreKey = suffix => `restore:${snapshotId}:${preRestoreSnap.snapshotId}:${suffix}`;
+
+    for (const section of ['global', 'head', 'foot']) {
+      const oldSec = base.publicSettings?.[section];
+      if (!oldSec || typeof oldSec !== 'object') {
+        if (curPublic[section] !== null) skippedNullSections.push(section);
+        continue;
+      }
+      const patch = {};
+      for (const k of Object.keys(PUBLIC_FIELDS[section])) {
+        if (!Object.hasOwn(oldSec, k) || oldSec[k] === undefined || oldSec[k] === null) continue;
+        if (section === 'head' && k === 'navSingleWidth' && oldSec[k] === '' && typeof curPublic.head?.navSingleWidth === 'number') continue;
+        patch[k] = PUBLIC_FIELDS[section][k] === 'string' && typeof oldSec[k] === 'number'
+          ? String(oldSec[k])
+          : oldSec[k];
+      }
+      if (!Object.keys(patch).length) continue;
+      if (curPublic[section] && Object.entries(patch).every(([k, v]) => curPublic[section][k] === v)) continue;
+      const built = buildPublicUpdatePayload(section, curPublic[section], patch, { shId: target.shId, siteId }, { initialize: curPublic[section] == null });
+      await http.executeWrite({
+        op: PUBLIC_OP_MAP[section].writeOp,
+        ...target,
+        params: built.params,
+        ...(curPublic[section] != null ? { beforeReadId: curReceipts[section] } : {}),
+        idempotencyKey: restoreKey(`public:${section}`),
+        reason: `根据整页快照 ${snapshotId} 还原 ${PUBLIC_OP_MAP[section].label}`,
+        requestApproval,
+        signal,
+      });
+    }
+
+    if (Array.isArray(base.publicSettings?.navigation) && (headRes.data || (base.publicSettings?.head && typeof base.publicSettings.head === 'object'))) {
+      const navTree = normalizeNavTree(base.publicSettings.navigation);
+      if (!sameNavTree(Array.isArray(navRes.data) ? navRes.data : [], navTree)) {
+        await http.executeWrite({
+          op: 'infoApp.web.saveNavBars',
+          ...target,
+          params: { shId: target.shId, siteId, navBars: JSON.stringify(wireNavTree(navTree)) },
+          beforeReadId: curReceipts.navigation,
+          idempotencyKey: restoreKey('navigation'),
+          reason: `根据整页快照 ${snapshotId} 还原官网导航栏`,
+          requestApproval,
+          signal,
+        });
+      }
+    }
+
+    const oldMods = sortModulesParentsFirst(Array.isArray(base.modules) ? base.modules : []);
+    const { depthOf } = moduleDepthMap(oldMods);
+    const oldToNewId = new Map();
+    const recreatedIds = new Set();
+
+    const createOldModule = async (m, parentId) => {
+      const writeRes = await http.executeWrite({
+        op: 'infoApp.web.addModule',
+        ...target,
+        params: {
+          shId: target.shId,
+          siteId,
+          parentId: String(parentId),
+          showType: Number(m.showType),
+          settings: m.settings || {},
+        },
+        idempotencyKey: restoreKey(`add:${m.id}`),
+        reason: `根据整页快照 ${snapshotId} 重建模块 ${m.id}`,
+        requestApproval,
+        signal,
+      });
+      const newId = writeRes.data?.id !== undefined && writeRes.data?.id !== null ? String(writeRes.data.id) : null;
+      if (newId) {
+        oldToNewId.set(String(m.id), newId);
+        recreatedIds.add(newId);
+      }
+      return newId;
+    };
+
+    const byDepth = new Map();
+    for (const m of oldMods) {
+      const d = depthOf(m);
+      if (!byDepth.has(d)) byDepth.set(d, []);
+      byDepth.get(d).push(m);
+    }
+    const existingCurIds = new Set(curModRes.modules.map(cm => String(cm.id)));
+    for (const d of [...byDepth.keys()].sort((a, b) => a - b)) {
+      const levelMods = byDepth.get(d);
+      for (const m of levelMods) {
+        const rawParent = String(m.parentId ?? '0');
+        const mappedParent = rawParent === '0' ? '0' : (oldToNewId.get(rawParent) || rawParent);
+        await createOldModule(m, mappedParent);
+      }
+      const missingContainer = levelMods.some(m => Number(m.showType) === 0 && !oldToNewId.has(String(m.id)));
+      if (missingContainer) {
+        const afterLevel = await loadAllSiteModules(target, siteId);
+        for (const m of levelMods) {
+          if (!oldToNewId.has(String(m.id))) {
+            const hit = afterLevel.modules.find(r =>
+              !existingCurIds.has(String(r.id)) &&
+              !recreatedIds.has(String(r.id)) &&
+              Number(r.showType) === Number(m.showType) &&
+              JSON.stringify(r.settings || {}) === JSON.stringify(m.settings || {}),
+            );
+            if (hit) {
+              oldToNewId.set(String(m.id), String(hit.id));
+              recreatedIds.add(String(hit.id));
+            }
+          }
+        }
+      }
+    }
+
+    const toDelete = sortModulesChildrenFirst(
+      curModRes.modules.filter(m => !recreatedIds.has(String(m.id))),
+    );
+    let deletedModuleCount = 0;
+    for (const m of toDelete) {
+      await http.executeWrite({
+        op: 'infoApp.web.deleteModule',
+        ...target,
+        params: { shId: target.shId, siteId, id: String(m.id) },
+        idempotencyKey: restoreKey(`del:${m.id}`),
+        reason: `根据整页快照 ${snapshotId} 清理非基线模块 ${m.id}`,
+        requestApproval,
+        signal,
+      });
+      deletedModuleCount++;
+    }
+
+    const hadOfflineOldModules = oldMods.some(m => Number(m.online) === 0);
+    return {
+      ok: true,
+      compositeRestore: true,
+      restoredFrom: snapshotId,
+      preRestoreSnapshotId: preRestoreSnap.snapshotId,
+      siteId,
+      skippedNullSections,
+      restoredModuleCount: oldMods.length,
+      deletedModuleCount,
+      ...(hadOfflineOldModules ? { note: '基线中存在原为下线状态（online=0）的模块，addModule 重建后默认可能处于上线状态，请按需核对上下线状态。' } : {}),
+    };
+  }
+
+  return { inspect, publicUpdate, customModuleSave, composeApply, restoreComposeBaseline, preview };
 }

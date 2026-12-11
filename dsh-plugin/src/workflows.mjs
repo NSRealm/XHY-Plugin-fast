@@ -69,8 +69,8 @@ function convertWechatArticlesLocal({ inputFile, outputDir, shId, categoryIds, p
   return { ok: true, count: articles.length, manifestPath, outputDir };
 }
 
-export function createWorkflowService({ http, ledger, fetcher = fetch, COS: injectedCOS, launchBrowser }) {
-  const site = createSiteWorkflows({ http, ledger, launchBrowser, COS: injectedCOS });
+export function createWorkflowService({ http, ledger, credRoot, fetcher = fetch, COS: injectedCOS, launchBrowser }) {
+  const site = createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS: injectedCOS });
   async function memberStats({ chamber, shId, branchId, adminId, jobName = '', memberType = 0, includeAllLevels } = {}, chooseAssociation) {
     const wantAll = includeAllLevels === true || !String(jobName || '').trim();
     const jobsRes = await http.executeRead({ op: 'job.listV2', chamber, shId, branchId, adminId, params: {} }, chooseAssociation);
@@ -255,6 +255,9 @@ export function createWorkflowService({ http, ledger, fetcher = fetch, COS: inje
   // C7: capture real current state before restoring a previous snapshot so the restore itself is reversible and verifiable.
   async function restoreSnapshot({ snapshotId, restorePath, restoreMethod, restoreEncoding, restoreParams, snapshot, beforeReadId, requestApproval, signal }) {
     const snap = ledger.getSnapshot(snapshotId);
+    if (snap.opId === 'workflow.site.compose_apply' && snap.beforeData?.kind === 'site_compose_baseline') {
+      return site.restoreComposeBaseline({ snapshotId, snap, requestApproval, signal });
+    }
     const targetPath = restorePath || snap.routePath;
     const targetMethod = restoreMethod || snap.method;
     const targetEncoding = restoreEncoding || snap.encoding;
@@ -303,6 +306,9 @@ export function createWorkflowService({ http, ledger, fetcher = fetch, COS: inje
     }
     if (name === 'workflow.site.custom_module_save' || name === 'site.custom_module_save') {
       return site.customModuleSave({ ...params, requestApproval, signal }, chooseAssociation, defaultAssociation);
+    }
+    if (name === 'workflow.site.compose_apply' || name === 'site.compose_apply') {
+      return site.composeApply({ ...params, requestApproval, signal }, chooseAssociation, defaultAssociation);
     }
     if (name === 'workflow.site.preview' || name === 'site.preview') {
       return site.preview(params, chooseAssociation, defaultAssociation);

@@ -13,6 +13,7 @@ function getByPath(obj, dotPath) {
 
 function projectRow(row, pickFields) {
   if (!pickFields?.length || !row || typeof row !== 'object') return row;
+  if (Array.isArray(row)) return row.map(item => projectRow(item, pickFields));
   const out = {};
   for (const f of pickFields) {
     const v = getByPath(row, f);
@@ -374,7 +375,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     };
   }
 
-  async function executeSingleRead({ op, path: routePath, service, method, encoding, params = {}, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, pickFields, maxItems, paginate, exportName }, chooseAssociation, defaultAssociation) {
+  async function executeSingleRead({ op, path: routePath, service, method, encoding, params = {}, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, pickFields, maxItems, paginate, exportName, _withRaw = false }, chooseAssociation, defaultAssociation) {
     const spec = resolveOperationSpec({ op, path: routePath, service, method, encoding });
     // C6: never allow SMS code or credential-issuing endpoints via xhy_read.
     assertNotInternalSecretPath(spec.routePath);
@@ -387,7 +388,8 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
 
     if (!paginate) {
       const res = await dispatchRaw({ ...spec, params, ...ctx });
-      let data = res.data ?? null;
+      const rawData = res.data ?? null;
+      let data = rawData;
       const readReceiptId = ledger.recordReadReceipt({
         target: ctx.target,
         opId: spec.opId,
@@ -395,18 +397,20 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
         method: spec.method,
         encoding: spec.encoding,
         params,
-        data,
+        data: rawData,
       });
       if (pickFields?.length) {
         if (Array.isArray(data)) data = data.map(r => projectRow(r, pickFields));
         else if (Array.isArray(data?.list)) data = { ...data, list: data.list.map(r => projectRow(r, pickFields)) };
+        else if (data && typeof data === 'object') data = projectRow(data, pickFields);
       }
       if (maxItems && Array.isArray(data?.list) && data.list.length > maxItems) {
         data = { ...data, list: data.list.slice(0, maxItems), truncated: true, totalReturned: maxItems };
       } else if (maxItems && Array.isArray(data) && data.length > maxItems) {
         data = { items: data.slice(0, maxItems), total: data.length, truncated: true };
       }
-      return { ok: true, op: spec.opId || spec.routePath, readReceiptId, identity: ctx.target, data };
+      const result = { ok: true, op: spec.opId || spec.routePath, readReceiptId, identity: ctx.target, data };
+      return _withRaw ? { result, rawData } : result;
     }
 
     const pageParam = paginate.pageParam || 'page';
@@ -477,16 +481,20 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
         const st = args.steps[i];
         const id = st.as || `s${i + 1}`;
         const resolvedParams = resolveTemplateValue(st.params || {}, ctxBag);
-        const res = await executeSingleRead({
+        const stepRes = await executeSingleRead({
           chamber: args.chamber,
           shId: args.shId,
           branchId: args.branchId,
           adminId: args.adminId,
           ...st,
           params: resolvedParams,
+          _withRaw: !st.paginate,
         }, chooseAssociation, defaultAssociation);
-        ctxBag.steps[id] = res.data;
-        ctxBag.prev = res.data;
+        const res = stepRes?.result || stepRes;
+        const stepContextData = stepRes?.result ? stepRes.rawData : res.data;
+        // C1: keep full rawData in pipeline context so pickFields on an earlier step never breaks downstream $steps/$find references.
+        ctxBag.steps[id] = stepContextData;
+        ctxBag.prev = stepContextData;
         summaries.push({ step: id, op: res.op, readReceiptId: res.readReceiptId, ...(st.returnData === false ? { saved: true } : { data: res.data }) });
       }
       return { ok: true, pipeline: summaries };

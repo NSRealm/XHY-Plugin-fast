@@ -59,7 +59,7 @@ export function createRuntime({ credRoot, stateDir, catalogFile, fetcher, protec
       onExpired: () => {},
     }),
   });
-  const workflows = createWorkflowService({ http, ledger, fetcher, COS, launchBrowser });
+  const workflows = createWorkflowService({ http, ledger, credRoot: credStore.credRoot, fetcher, COS, launchBrowser });
   return { catalog, credStore, ledger, http, authService, workflows, chamberDirectory, workbenchSettings, workbenchSessions };
 }
 

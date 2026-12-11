@@ -32,9 +32,9 @@ description: 使用协会易 MCP 工具（xhy_find / xhy_read / xhy_write / xhy_
 
 - **会员统计**：`workflow.member.stats` 一键按职务/分会统计会员人数。
 - **协会官网搭建与调整**：
-  1. 先运行 `workflow.site.inspect` 盘点站点配置与栏目；
-  2. 公共配置/导航改用 `workflow.site.public_update`，动态模块（`showType=100`）用 `workflow.site.custom_module_save`；
-  3. 修改核对后，必须运行 `workflow.site.preview` 自动截取首页与内页预览图，**先自行看图把关、修掉明显排版/内容问题**，再交付预览链接。
+  1. 先运行 `workflow.site.inspect(view="design")` 盘点站点配置、精简导航与带真实有图率/标题/封面样本的栏目树；
+  2. 整页搭建或大幅改版使用 `workflow.site.compose_apply`（支持 `htmlFile` 本地草稿直传、`:root` `--xhy-*` 共享变量、前置 CSS 隔离与数据源栏目可达性校验、基线快照留底及批量落盘）；局部小改仍可用 `workflow.site.public_update` / `workflow.site.custom_module_save`；
+  3. 修改核对后，必须运行 `workflow.site.preview` 自动截取首页与内页预览图并查看 `auditSummary`（P0/P1 网络与 DOM 体检），**先自行看图把关并修掉问题复拍确认**，再交付预览链接。
 - **SSL 证书部署**：`workflow.ssl.deploy` 必须先 `dryRun: true` 校验预览；正式部署（`dryRun: false`）为不可逆操作，须由技术支持人工确认。
 - **上传与回滚**：`workflow.cos.upload` 上传静态资源；`workflow.snapshot.list` / `workflow.snapshot.restore` 查看与还原改前快照。
 

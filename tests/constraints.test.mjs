@@ -2483,3 +2483,580 @@ test('C4, C6, C7: MCP server enforces default association, conflict confirmation
   assert.equal(sslDeployed, 1);
   await rich.close();
 });
+
+test('C1: xhy_read pickFields projects single objects and isolates pipeline steps context from earlier projection', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const mockFetcher = async url => {
+    const parsed = new URL(url);
+    if (parsed.pathname === '/admin/job/listV2') {
+      return new Response(JSON.stringify({
+        errno: 0,
+        data: [{ id: '88', name: '高级会员', extra: 'ignore-me' }],
+      }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/user/memberList') {
+      const bodyJobId = parsed.searchParams.get('jobId');
+      return new Response(JSON.stringify({
+        errno: 0,
+        data: { count: 1, list: [{ userId: 'u1', userName: '张三', jobId: bodyJobId || '88', secretNote: 'internal' }] },
+      }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/chamber_admin/getAdminByUserId') {
+      return new Response(JSON.stringify({
+        errno: 0,
+        data: { id: '5001', realName: '管理员', mobile: '13800001111', roleName: '超管' },
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ errno: 0, data: {} }), { status: 200 });
+  };
+
+  const rt = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: mockFetcher });
+  rt.credStore.saveAdminSession({ shId: '989', branchId: '0', adminId: '5001', chamberName: '测试协会', adminName: '管理员', token: 'tok-pick', version: '5.10.0' });
+  const tools = createXhyTools({ ...rt });
+  const readTool = tools.find(t => t.name === 'xhy_read');
+  const exec = { agent: { id: 'pick-agent' }, callId: 'pick-call' };
+
+  const singleObj = await readTool.execute({
+    op: 'chamber_admin.getAdminByUserId',
+    shId: '989',
+    params: {},
+    pickFields: ['realName'],
+  }, exec);
+  assert.deepEqual(singleObj.data, { realName: '管理员' });
+  const receipt = rt.ledger.getVerifiedReadReceipt(singleObj.readReceiptId, { shId: '989', branchId: '0', adminId: '5001' });
+  assert.equal(receipt.data.roleName, '超管');
+
+  const piped = await readTool.execute({
+    shId: '989',
+    steps: [
+      { as: 'jobs', op: 'job.listV2', params: {}, pickFields: ['name'] },
+      { as: 'members', op: 'user.memberList', params: { page: 1, size: 10, jobId: '$find(steps.jobs, name, 高级会员, id)' }, pickFields: ['userName'] },
+    ],
+  }, exec);
+  assert.deepEqual(piped.pipeline[0].data, [{ name: '高级会员' }]);
+  assert.deepEqual(piped.pipeline[1].data.list, [{ userName: '张三' }]);
+});
+
+test('C1, C4, C5, C6, C7: site inspect design projection, preview P0/P1 audit, compose_apply preflight/batch/restore', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const state = {
+    global: {
+      appletCodeSwitch: 3, articleShowType: 1, floatImage: '', floatLink: '', menuAside: 1, menuStyleType: 1,
+      themeColor: '#0B4F8A', openGrayStyle: false, allowCopy: true, viewDisplay: true, showForeword: true,
+      toppingColor: false, titleBackImg: '', titleStyle: 1, globalBgImg: '', floatType: 1, flipSpeed: 2,
+      themeWidth: 1240, moduleStyle: '{"verticalSpacing":10}',
+    },
+    head: null,
+    foot: {
+      botType: 1, minaCode: '', minaCodeTitle: '', qrCode: '', qrCodeTitle: '', tikTokQrCode: '', tikTokQrCodeTitle: '',
+      videoQrCode: '', videoQrCodeTitle: '', mobile: '010-12345678', fax: '', email: 'a@b.cn', address: '北京',
+      zhCopyright: '版权', copyright: 'Copyright', recordNo: '京ICP备1号', policeNo: '', showTechnicalSupport: '1',
+      showSuggest: false, showContact: true, customerContent: '', bgColor: '',
+    },
+    navBars: [{ id: '1', categorySn: '13', categoryName: '动态新闻', parentSn: '0', children: [{ id: '2', categorySn: '1301', categoryName: '协会新闻', parentSn: '13', children: [] }] }],
+    modules: [
+      { id: '201', parentId: '0', showType: 0, settings: { title: '旧容器' } },
+      { id: '202', parentId: '201', showType: 3, settings: { categorySn: '1301' } },
+      { id: '203', parentId: '0', showType: 19, settings: { html: '<p>old</p>' } },
+    ],
+  };
+
+  let nextModId = 900;
+  let cosPutCount = 0;
+  const writeOps = [];
+  const deleteOrder = [];
+  class FakeCOS {
+    putObject(p, cb) {
+      cosPutCount++;
+      cb(null, { statusCode: 200, Location: `${p.Bucket}.cos/${p.Key}` });
+    }
+  }
+
+  // Build 50+ categories: 1 container (13) + 49 children + 1 single_page (1101) + 1 offline (99)
+  const childCats = Array.from({ length: 49 }, (_, i) => ({
+    id: String(1301 + i),
+    categorySn: String(1301 + i),
+    categoryName: `子栏目${i + 1}`,
+    parentSn: '13',
+    isList: 1,
+    online: 1,
+    branchUsable: [1, 2, 3],
+    publishTerm: 3,
+    auditStatus: 1,
+  }));
+  const rootCats = [
+    { id: '13', categorySn: '13', categoryName: '动态新闻', parentSn: '0', isList: 2, online: 1, branchUsable: [1], publishTerm: 3 },
+    { id: '11', categorySn: '11', categoryName: '协会概况', parentSn: '0', isList: 2, online: 1 },
+    { id: '99', categorySn: '99', categoryName: '已下线栏目', parentSn: '0', isList: 1, online: 0 },
+  ];
+
+  const mockFetcher = async (url, init) => {
+    const parsed = new URL(url);
+    if (parsed.pathname === '/admin/infoApp/web/domainSites') {
+      return new Response(JSON.stringify({ errno: 0, data: [{ id: '1166', name: '副站点C', domain: '' }] }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/globalSetting') {
+      return new Response(JSON.stringify({ errno: 0, data: state.global }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/headSetting') {
+      return new Response(JSON.stringify(state.head === null ? { errno: 0 } : { errno: 0, data: state.head }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/footSetting') {
+      return new Response(JSON.stringify({ errno: 0, data: state.foot }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/navBars') {
+      return new Response(JSON.stringify({ errno: 0, data: state.navBars }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/getModules') {
+      const parentId = parsed.searchParams.get('parentId');
+      return new Response(JSON.stringify({ errno: 0, data: state.modules.filter(m => String(m.parentId) === String(parentId)) }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/category/articleCategories') {
+      return new Response(JSON.stringify({ errno: 0, data: rootCats }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/category/parent_list') {
+      const pSn = parsed.searchParams.get('parentSn');
+      const list = pSn === '13' ? childCats : (pSn === '11' ? [{ id: '1101', categorySn: '1101', categoryName: '协会简介', parentSn: '11', isList: 0, online: 1 }] : []);
+      return new Response(JSON.stringify({ errno: 0, data: { count: list.length, list } }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/homeSlide/list') {
+      return new Response(JSON.stringify({ errno: 0, data: { count: 1, list: [{ id: '1', imgUrl: 'https://file.xiehuiyi.com/slide1.jpg', slideType: 1 }] } }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/article/list') {
+      const body = JSON.parse(init.body);
+      const sn = String(body.categorySn);
+      const hasCover = sn === '1301';
+      return new Response(JSON.stringify({
+        errno: 0,
+        data: {
+          count: 12,
+          list: [
+            { id: `${sn}1`, title: `${sn}示例文章标题`, foreword: '摘要内容', thumbImg: hasCover ? 'https://file.xiehuiyi.com/cover.jpg' : '', publishTime: '2026-12-01 10:00:00' },
+          ],
+        },
+      }), { status: 200 });
+    }
+    if (parsed.pathname === '/resource/cos/authV2') {
+      const form = new URLSearchParams(init.body);
+      return new Response(JSON.stringify({
+        errno: 0,
+        data: {
+          key: `shy/995/fullInput/${form.get('fileName') || 'f.txt'}`,
+          credentials: { tmpSecretId: 'SECRET_ID_C', tmpSecretKey: 'SECRET_KEY_C', sessionToken: 'SECRET_TOK_C' },
+        },
+      }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/updateGlobalSetting') {
+      writeOps.push('updateGlobalSetting');
+      const { shId, siteId, ...rest } = JSON.parse(init.body);
+      state.global = rest;
+      return new Response(JSON.stringify({ errno: 0, data: true }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/updateHeadSetting') {
+      writeOps.push('updateHeadSetting');
+      const { shId, siteId, ...rest } = JSON.parse(init.body);
+      state.head = rest;
+      return new Response(JSON.stringify({ errno: 0, data: true }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/saveNavBars') {
+      writeOps.push('saveNavBars');
+      const nav = JSON.parse(new URLSearchParams(init.body).get('navBars'));
+      state.navBars = nav.map(n => ({ categorySn: String(n.categorySn), categoryName: '栏目' + n.categorySn, children: (n.children || []).map(c => ({ categorySn: String(c.categorySn), categoryName: '子' + c.categorySn, children: [] })) }));
+      return new Response(JSON.stringify({ errno: 0, data: true }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/addModule') {
+      writeOps.push('addModule');
+      const body = JSON.parse(init.body);
+      const id = String(++nextModId);
+      state.modules.push({ id, parentId: String(body.parentId), showType: body.showType, settings: body.settings });
+      return new Response(JSON.stringify({ errno: 0, data: { id } }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/deleteModule') {
+      writeOps.push('deleteModule');
+      const id = new URLSearchParams(init.body).get('id');
+      deleteOrder.push(id);
+      state.modules = state.modules.filter(m => String(m.id) !== String(id));
+      return new Response(JSON.stringify({ errno: 0, data: true }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ errno: 0, data: {} }), { status: 200 });
+  };
+
+  const fakeBrowser = async () => ({
+    async newContext({ viewport }) {
+      return {
+        async newPage() {
+          const handlers = {};
+          let curUrl = '';
+          return {
+            on(evt, fn) { (handlers[evt] ||= []).push(fn); },
+            async goto(url) {
+              curUrl = url;
+              for (const fn of handlers.response || []) {
+                if (viewport.width === 1440) {
+                  fn({
+                    url: () => 'https://pcweb.xiehuiyi.com/pcWeb/infoApp/article/list?categorySns=9999',
+                    status: () => 200,
+                    json: async () => ({ errno: 0, data: { list: [] } }),
+                  });
+                }
+              }
+              return { status: () => 200 };
+            },
+            url: () => curUrl,
+            async waitForTimeout() {},
+            async evaluate(fn) {
+              if (String(fn).includes('scrollTo')) return;
+              return {
+                title: '副站点C',
+                textLength: 520,
+                scrollWidth: viewport.width === 390 ? 418 : viewport.width,
+                clientWidth: viewport.width,
+                scrollHeight: 1600,
+                brokenImages: [],
+                distortedImages: viewport.width === 1440 ? [{ src: 'https://file.xiehuiyi.com/a.jpg', ratioDiff: 3.2, objectFit: 'fill' }] : [],
+                overflowElements: viewport.width === 390 ? [{ selector: 'div.bad-grid', width: 418, overflowPx: 28 }] : [],
+                navWrap: { itemCount: 10, wrapped: viewport.width === 1440, topSpreadPx: viewport.width === 1440 ? 42 : 0 },
+                moduleAnomalies: viewport.width === 1440 ? [{ level: 'P0', reason: '自定义模块空渲染或高度为0(height=0, textLen=0)' }] : [],
+                smallTextCount: 0,
+                smallTextSamples: [],
+                headerCount: 1,
+                footerCount: 1,
+                links: [],
+              };
+            },
+            async screenshot({ path: p }) { fs.writeFileSync(p, Buffer.from('PNG')); },
+          };
+        },
+        async close() {},
+      };
+    },
+    async close() {},
+  });
+
+  const rt = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: mockFetcher, COS: FakeCOS, launchBrowser: fakeBrowser });
+  rt.credStore.saveAdminSession({ shId: '995', branchId: '0', adminId: '5001', chamberName: '中国工业清洗协会', adminName: '管理员', token: 'tok-995', version: '5.10.0' });
+  const tools = createXhyTools({ ...rt });
+  const findTool = tools.find(t => t.name === 'xhy_find');
+  const wfTool = tools.find(t => t.name === 'xhy_workflow');
+  const exec = { agent: { id: 'compose-agent' }, callId: 'compose-call' };
+
+  assert.match(await findTool.execute({ query: '整页落盘' }), /workflow\.site\.compose_apply/);
+
+  // C1: inspect(view="design") returns compact projection with metrics, samples, single_page kind, and aesthetic guardrails.
+  const designInspected = await wfTool.execute({
+    name: 'workflow.site.inspect',
+    params: { chamber: '中国工业清洗协会', siteId: '1166', view: 'design', maxSampledCategories: 15 },
+  }, exec);
+  assertLosslessJson(designInspected);
+  assert.equal(designInspected.view, 'design');
+  assert.equal(designInspected.visualContext.head.isNull, true);
+  assert.equal(designInspected.coverage.sampledLeaves, 15);
+  assert.ok(JSON.stringify(designInspected).length < 10000);
+  const newsRoot = designInspected.categoryTree.find(c => c.sn === '13');
+  assert.equal(newsRoot.queryable, false);
+  assert.equal(newsRoot.kind, 'container');
+  assert.equal(newsRoot.children[0].coverRate, 1);
+  assert.equal(newsRoot.children[0].sampleCover, 'https://file.xiehuiyi.com/cover.jpg');
+  const aboutRoot = designInspected.categoryTree.find(c => c.sn === '11');
+  assert.equal(aboutRoot.children[0].kind, 'single_page');
+  assert.ok(designInspected.guide.visualDesign.antiClutter && designInspected.guide.visualChecklist.length >= 4);
+
+  // C1, C4, C6: preview detects /pcWeb/ empty list, 390px overflow element locator, nav wrap, distorted image, and empty custom module.
+  const prevAudit = await wfTool.execute({
+    name: 'workflow.site.preview',
+    params: { chamber: '中国工业清洗协会', siteId: '1166', widths: [1440, 390], autoDiscoverInnerPages: false },
+  }, exec);
+  assert.ok(prevAudit.auditSummary.p0Count >= 3);
+  assert.ok(prevAudit.auditSummary.p1Count >= 2);
+  assert.ok(prevAudit.auditSummary.p0.some(m => m.includes('数据源返回空列表')));
+  assert.ok(prevAudit.auditSummary.p0.some(m => m.includes('div.bad-grid')));
+  assert.ok(prevAudit.auditSummary.p1.some(m => m.includes('主导航发生换行')));
+
+  // C1, C6: compose_apply preflight blocks container category, global CSS pollution, numeric moduleWidth, missing head init, and secret htmlFile path with 0 COS/write calls.
+  const secretHtmlPath = path.join(credRoot, 'leak.html');
+  fs.writeFileSync(secretHtmlPath, '<div>secret</div>', 'utf8');
+  await assert.rejects(() => wfTool.execute({
+    name: 'workflow.site.compose_apply',
+    params: {
+      chamber: '中国工业清洗协会',
+      siteId: '1166',
+      modules: [{ slotKey: 'bad-file', htmlFile: secretHtmlPath }],
+    },
+  }, exec), { code: 'SECRET_PATH_BLOCKED' });
+
+  const preflightFail = await wfTool.execute({
+    name: 'workflow.site.compose_apply',
+    params: {
+      chamber: '中国工业清洗协会',
+      siteId: '1166',
+      navigation: [{ categorySn: '13', children: [{ categorySn: '1301' }] }],
+      modules: [
+        {
+          slotKey: 'bad-mod',
+          widthType: 2,
+          moduleWidth: 1240,
+          html: '<section class="xhy-bad"><style>body{margin:0} .web-header{display:none}</style><div x-for="(item, i) in xhyDataSources.news">{{ item.title }}</div></section>',
+          xhyDataSources: [{ key: 'news', url: '/pcWeb/infoApp/article/list?categorySn=13&page=1&size=5' }],
+        },
+      ],
+    },
+  }, exec);
+  assert.equal(preflightFail.ok, false);
+  assert.equal(preflightFail.stage, 'preflight');
+  assert.ok(preflightFail.errors.some(e => e.code === 'HEAD_REQUIRED'));
+  assert.ok(preflightFail.errors.some(e => e.field === 'moduleWidth'));
+  assert.ok(preflightFail.errors.some(e => e.field === 'css'));
+  assert.ok(preflightFail.errors.some(e => e.code === 'INVALID_DATASOURCE_PARAM'));
+  assert.ok(preflightFail.errors.some(e => e.code === 'CONTAINER_CATEGORY_NOT_QUERYABLE' && e.availableChildren.some(c => c.sn === '1301')));
+  assert.equal(cosPutCount, 0);
+  assert.equal(writeOps.length, 0);
+
+  // C1: reject non-existent /pcWeb/article/list path and real host .header/.footer selectors, while allowing scoped .xhy-hero .nav-item.
+  const hostCssAndPathFail = await wfTool.execute({
+    name: 'workflow.site.compose_apply',
+    params: {
+      chamber: '中国工业清洗协会',
+      siteId: '1166',
+      publicSettings: { head: { initialize: true, patch: { navType: 2 } } },
+      modules: [
+        {
+          slotKey: 'host-pollute',
+          html: '<section class="xhy-p"><style>.header{display:none}.footer{opacity:0}</style></section>',
+          xhyDataSources: [{ key: 'news', url: '/pcWeb/article/list?sn=1301' }],
+        },
+      ],
+    },
+  }, exec);
+  assert.equal(hostCssAndPathFail.ok, false);
+  assert.ok(hostCssAndPathFail.errors.some(e => e.code === 'INVALID_DATASOURCE_PATH'));
+  assert.ok(hostCssAndPathFail.errors.some(e => e.field === 'css' && e.message.includes('.header')));
+  assert.ok(hostCssAndPathFail.errors.some(e => e.field === 'css' && e.message.includes('.footer')));
+
+  // C1, C5, C6, C7: compose_apply accepts htmlFile + :root --xhy-* tokens + scoped CSS + publicSettings + navigation, deletes old child-before-parent, and restores composite baseline.
+  const draftDir = path.join(stateDir, 'drafts');
+  fs.mkdirSync(draftDir, { recursive: true });
+  const heroFile = path.join(draftDir, '01-hero.html');
+  fs.writeFileSync(heroFile, '<section class="xhy-hero"><style>.xhy-hero a{color:var(--xhy-brand)}.xhy-hero .nav-item{padding:4px}</style><a href="/article/13_1301_0_0.html" x-for="(item, idx) in xhyDataSources.news">{{ item.title }}</a></section>', 'utf8');
+
+  const applied = await wfTool.execute({
+    name: 'workflow.site.compose_apply',
+    params: {
+      chamber: '中国工业清洗协会',
+      siteId: '1166',
+      mode: 'replace_all',
+      sharedCss: ':root { --xhy-brand: #0B4F8A; }',
+      publicSettings: {
+        head: { initialize: true, patch: { navType: 2, headHeight: 110 } },
+        global: { patch: { themeColor: '#0B4F8A' } },
+      },
+      navigation: [{ categorySn: '13', children: [{ categorySn: '1301' }, { categorySn: '1302' }] }],
+      modules: [
+        {
+          slotKey: 'hero',
+          widthType: 1,
+          moduleWidth: '100%',
+          htmlFile: heroFile,
+          xhyDataSources: [{ key: 'news', url: '/pcWeb/infoApp/article/list?categorySns=1301&page=1&size=5' }],
+        },
+        {
+          slotKey: 'notice',
+          widthType: 2,
+          moduleWidth: '100%',
+          html: '<section class="xhy-notice"><style>@media (prefers-reduced-motion: reduce){.xhy-notice *{transition:none}}</style><div>公告</div></section>',
+        },
+      ],
+      reason: '整页上线测试',
+    },
+  }, exec);
+
+  assertLosslessJson(applied);
+  assert.equal(applied.ok, true);
+  assert.equal(applied.verified, true);
+  assert.equal(cosPutCount, 2);
+  assert.equal(applied.moduleResults.length, 2);
+  assert.deepEqual(applied.deletedModuleIds, ['202', '201', '203']);
+  assert.deepEqual(deleteOrder, ['202', '201', '203']);
+  assert.equal(state.modules.length, 2);
+  assert.ok(!JSON.stringify(applied).includes('SECRET_'));
+
+  const restored = await wfTool.execute({
+    name: 'workflow.snapshot.restore',
+    params: { snapshotId: applied.baselineSnapshotId },
+  }, exec);
+  assert.equal(restored.ok, true);
+  assert.equal(restored.compositeRestore, true);
+  assert.deepEqual(restored.skippedNullSections, ['head']);
+  assert.equal(restored.restoredModuleCount, 3);
+  assert.equal(restored.deletedModuleCount, 2);
+  assert.equal(state.modules.length, 3);
+});
+
+test('C1, C4, C5, C7: compose_apply guards empty modules replace_all, preserves keepModuleIds, deduplicates concurrent COS keys, and restores null public fields + nested containers', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const state = {
+    global: {
+      appletCodeSwitch: 3, articleShowType: 1, floatImage: '', floatLink: '', menuAside: 1, menuStyleType: 1,
+      themeColor: '#0B4F8A', openGrayStyle: false, allowCopy: true, viewDisplay: true, showForeword: true,
+      toppingColor: false, titleBackImg: '', titleStyle: 1, globalBgImg: null, floatType: 1, flipSpeed: 2,
+      themeWidth: 1240, moduleStyle: '{"verticalSpacing":10}',
+    },
+    head: {
+      logo: '', showWeather: false, navType: 1, bgImg: '', headHeight: 50, navFont: 'Microsoft YaHei',
+      navFontSize: 14, navSingleWidth: '', navWidth: 1, pcWebShowLogin: false, canUserApply: false,
+      bgColor: '', fontColor: '', pcWebShowSearch: false, showMemberCount: false,
+    },
+    foot: null,
+    navBars: [],
+    modules: [
+      { id: '101', parentId: '0', showType: 1, online: 1, settings: { title: '原生轮播' } },
+      { id: '201', parentId: '0', showType: 0, online: 1, settings: { title: '一级容器' } },
+      { id: '202', parentId: '201', showType: 0, online: 1, settings: { title: '二级容器' } },
+      { id: '203', parentId: '202', showType: 3, online: 0, settings: { categorySn: '1301' } },
+      { id: '204', parentId: '0', showType: 19, online: 1, settings: { html: '<p>待清理</p>' } },
+    ],
+  };
+
+  let nextModId = 500;
+  const uploadedFileNames = [];
+  class FakeCOS {
+    putObject(_p, cb) {
+      cb(null, { statusCode: 200 });
+    }
+  }
+
+  const mockFetcher = async (url, init) => {
+    const parsed = new URL(url);
+    if (parsed.pathname === '/admin/infoApp/web/domainSites') {
+      return new Response(JSON.stringify({ errno: 0, data: [{ id: '1166', name: '副站点C', domain: '' }] }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/globalSetting') {
+      return new Response(JSON.stringify({ errno: 0, data: state.global }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/headSetting') {
+      return new Response(JSON.stringify({ errno: 0, data: state.head }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/footSetting') {
+      return new Response(JSON.stringify({ errno: 0 }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/navBars') {
+      return new Response(JSON.stringify({ errno: 0, data: state.navBars }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/getModules') {
+      const parentId = parsed.searchParams.get('parentId');
+      return new Response(JSON.stringify({ errno: 0, data: state.modules.filter(m => String(m.parentId) === String(parentId)) }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/category/articleCategories') {
+      return new Response(JSON.stringify({ errno: 0, data: [{ id: '13', categorySn: '13', categoryName: '动态', parentSn: '0', isList: 1, online: 1 }] }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/category/parent_list') {
+      return new Response(JSON.stringify({ errno: 0, data: { count: 0, list: [] } }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/homeSlide/list') {
+      return new Response(JSON.stringify({ errno: 0, data: { count: 0, list: [] } }), { status: 200 });
+    }
+    if (parsed.pathname === '/resource/cos/authV2') {
+      const fileName = new URLSearchParams(init.body).get('fileName');
+      uploadedFileNames.push(fileName);
+      return new Response(JSON.stringify({
+        errno: 0,
+        data: {
+          key: `shy/995/fullInput/${fileName}`,
+          credentials: { tmpSecretId: 'SID', tmpSecretKey: 'SKEY', sessionToken: 'STOK' },
+        },
+      }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/updateGlobalSetting') {
+      const { shId, siteId, ...rest } = JSON.parse(init.body);
+      state.global = rest;
+      return new Response(JSON.stringify({ errno: 0, data: true }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/addModule') {
+      const body = JSON.parse(init.body);
+      const id = String(++nextModId);
+      state.modules.push({ id, parentId: String(body.parentId), showType: body.showType, online: 1, settings: body.settings });
+      // Omit id in response to test fallback matching for nested containers.
+      return new Response(JSON.stringify({ errno: 0, data: true }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/updateModule') {
+      const body = JSON.parse(init.body);
+      const target = state.modules.find(m => String(m.id) === String(body.id));
+      if (target) target.settings = body.settings;
+      return new Response(JSON.stringify({ errno: 0, data: true }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/deleteModule') {
+      const id = new URLSearchParams(init.body).get('id');
+      state.modules = state.modules.filter(m => String(m.id) !== String(id));
+      return new Response(JSON.stringify({ errno: 0, data: true }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ errno: 0, data: {} }), { status: 200 });
+  };
+
+  const rt = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: mockFetcher, COS: FakeCOS });
+  rt.credStore.saveAdminSession({ shId: '995', branchId: '0', adminId: '5001', chamberName: '中国工业清洗协会', adminName: '管理员', token: 'tok-reg', version: '5.10.0' });
+  const tools = createXhyTools({ ...rt });
+  const wfTool = tools.find(t => t.name === 'xhy_workflow');
+  const exec = { agent: { id: 'reg-agent' }, callId: 'reg-call' };
+
+  // C1: maxSampledCategories=0 skips leaf article sampling.
+  const zeroSample = await wfTool.execute({
+    name: 'workflow.site.inspect',
+    params: { chamber: '中国工业清洗协会', siteId: '1166', view: 'design', maxSampledCategories: 0 },
+  }, exec);
+  assert.equal(zeroSample.coverage.sampledLeaves, 0);
+
+  // C4, C5: empty modules[] in replace_all is blocked at preflight; omitted modules preserves all existing modules.
+  const emptyBlocked = await wfTool.execute({
+    name: 'workflow.site.compose_apply',
+    params: { chamber: '中国工业清洗协会', siteId: '1166', publicSettings: { global: { patch: { themeColor: '#123456' } } }, modules: [] },
+  }, exec);
+  assert.equal(emptyBlocked.ok, false);
+  assert.equal(emptyBlocked.errors[0].code, 'EMPTY_MODULES_REPLACE_BLOCKED');
+
+  const publicOnly = await wfTool.execute({
+    name: 'workflow.site.compose_apply',
+    params: { chamber: '中国工业清洗协会', siteId: '1166', publicSettings: { global: { patch: { themeColor: '#123456' } } } },
+  }, exec);
+  assert.equal(publicOnly.ok, true);
+  assert.deepEqual(publicOnly.deletedModuleIds, []);
+  assert.equal(state.modules.length, 5);
+
+  // C5, C7: keepModuleIds preserves native/container modules + ancestors; concurrent COS uploads have unique filenames;
+  // mixed new+updated declaration order flags orderVerified=false when backend keeps old position.
+  const applied = await wfTool.execute({
+    name: 'workflow.site.compose_apply',
+    params: {
+      chamber: '中国工业清洗协会',
+      siteId: '1166',
+      mode: 'replace_all',
+      keepModuleIds: ['101', '203'],
+      modules: [
+        { slotKey: 'hero-new', widthType: 1, moduleWidth: '100%', html: '<section class="xhy-h">新首屏</section>' },
+        { slotKey: 'old-updated', id: '204', widthType: 2, moduleWidth: '100%', html: '<section class="xhy-u">原位置更新</section>' },
+        { slotKey: 'tail-new', widthType: 2, moduleWidth: '100%', html: '<section class="xhy-t">新尾区</section>' },
+      ],
+    },
+  }, exec);
+  assert.equal(applied.ok, true);
+  assert.equal(applied.verified, true);
+  assert.equal(new Set(uploadedFileNames).size, 3);
+  assert.equal(new Set(applied.moduleResults.map(m => m.moduleId)).size, 3);
+  assert.deepEqual(applied.deletedModuleIds, []);
+  assert.equal(applied.orderVerified, false);
+  assert.match(applied.orderWarning, /infoApp\.web\.move/);
+  assert.ok(state.modules.some(m => m.id === '101') && state.modules.some(m => m.id === '203') && state.modules.some(m => m.id === '201') && state.modules.some(m => m.id === '202'));
+
+  // C7: restoreComposeBaseline skips null fields in old globalSetting and restores 3-level nested containers in parent-first order.
+  const restored = await wfTool.execute({
+    name: 'workflow.snapshot.restore',
+    params: { snapshotId: publicOnly.baselineSnapshotId },
+  }, exec);
+  assert.equal(restored.ok, true);
+  assert.equal(restored.compositeRestore, true);
+  assert.equal(restored.restoredModuleCount, 5);
+  assert.match(restored.note, /online=0/);
+  assert.equal(state.modules.length, 5);
+  const recreatedL1 = state.modules.find(m => m.showType === 0 && m.parentId === '0');
+  const recreatedL2 = state.modules.find(m => m.showType === 0 && m.parentId === recreatedL1.id);
+  const recreatedL3 = state.modules.find(m => m.showType === 3 && m.parentId === recreatedL2.id);
+  assert.ok(recreatedL1 && recreatedL2 && recreatedL3);
+});
