@@ -139,8 +139,8 @@ export function createWriteLedger({ stateDir = path.join(localCredRoot(), 'dsh-s
       .slice(0, limit);
   }
 
-  // C6, C7: persist redacted host-verified pre-change snapshot before autonomous reversible writes.
-  function saveSnapshot({ target, opId, routePath, method, encoding, writeParams, snapshotSource, snapshotRequest, beforeData, restoreHint, secrets = [] }) {
+  // C6, C7: persist redacted pre-change snapshot (or metadata-only snapshot when beforeData is unavailable) before writes.
+  function saveSnapshot({ target, opId, routePath, method, encoding, writeParams, snapshotSource, snapshotRequest, beforeData, restoreHint, secrets = [], requestParams }) {
     ensureDirs();
     const snapshotId = `snap_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
     const record = redact({
@@ -155,8 +155,8 @@ export function createWriteLedger({ stateDir = path.join(localCredRoot(), 'dsh-s
       snapshotSource,
       snapshotRequest: snapshotRequest || null,
       beforeData,
-      restoreHint: restoreHint || '使用 beforeData 调用对应的 add/update 接口还原',
-    }, secrets);
+      restoreHint: restoreHint || (beforeData == null ? '无改前原始数据，已记录操作参数元数据快照' : '使用 beforeData 调用对应的 add/update 接口还原'),
+    }, secrets, requestParams);
     fs.writeFileSync(path.join(snapshotsDir, `${snapshotId}.json`), JSON.stringify(record), 'utf8');
     return record;
   }

@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { isHostApproved } from './approval.mjs';
 import { parseLosslessJson, redact } from './dpapi.mjs';
 import { buildSignedRequest, safePath, scopeAdminParams } from './sign.mjs';
 import { DEFAULT_CONSOLE_VERSION, publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
@@ -536,122 +535,85 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
       throw Object.assign(new Error('此接口通过 params 接收文本字段。请先上传文件，再传文件地址。'), { code: 'OP_CONFLICT' });
     }
 
-    let isReversible = spec.effect === 'reversible';
-    let capturedSnapshot = null;
+    // C7: all xhy_write operations execute autonomously and persist a pre-change snapshot (or metadata-only snapshot with beforeData: null).
+    let beforeData = undefined;
+    let snapshotSource = null;
+    let snapshotRequest = null;
 
-    if (isReversible) {
-      // C7: autonomous reversible writes MUST obtain host-verified pre-change data (via live host read or host-issued readReceiptId bound to same identity).
-      let beforeData = undefined;
-      let snapshotSource = null;
-      let snapshotRequest = null;
+    if (beforeReadId) {
+      const receipt = ledger.getVerifiedReadReceipt(beforeReadId, ctx.target);
+      if (receipt) {
+        beforeData = receipt.data;
+        snapshotSource = `readReceipt:${receipt.readReceiptId}(${receipt.routePath})`;
+        snapshotRequest = {
+          service: receipt.target.service,
+          method: receipt.method,
+          encoding: receipt.encoding,
+          path: receipt.routePath,
+          params: receipt.params,
+        };
+      }
+    }
 
-      if (beforeReadId) {
-        const receipt = ledger.getVerifiedReadReceipt(beforeReadId, ctx.target);
-        if (receipt) {
-          beforeData = receipt.data;
-          snapshotSource = `readReceipt:${receipt.readReceiptId}(${receipt.routePath})`;
+    if (beforeData === undefined && snapshot) {
+      const snapSpec = resolveOperationSpec({
+        op: snapshot.op,
+        path: snapshot.path || (!snapshot.op ? spec.entry?.snapshotPath : undefined),
+        service: snapshot.service || (!snapshot.op ? spec.service : undefined),
+        method: snapshot.method,
+        encoding: snapshot.encoding,
+      });
+      if (snapSpec.effect === 'read' && snapSpec.routePath) {
+        assertNotInternalSecretPath(snapSpec.routePath);
+        const snapParams = snapshot?.params || {};
+        try {
+          const snapRes = await dispatchRaw({
+            service: snapSpec.service,
+            authKind: ctx.authKind,
+            method: snapSpec.method,
+            encoding: snapSpec.encoding,
+            routePath: snapSpec.routePath,
+            params: snapParams,
+            session: ctx.session,
+            consoleVersion: ctx.consoleVersion,
+            expectedShId: ctx.expectedShId,
+            onExpired: ctx.onExpired,
+            associationOnly: snapSpec.associationOnly,
+          });
+          beforeData = snapRes.data ?? null;
+          snapshotSource = snapSpec.opId || snapSpec.routePath;
           snapshotRequest = {
-            service: receipt.target.service,
-            method: receipt.method,
-            encoding: receipt.encoding,
-            path: receipt.routePath,
-            params: receipt.params,
+            service: snapSpec.service,
+            method: snapSpec.method,
+            encoding: snapSpec.encoding,
+            path: snapSpec.routePath,
+            params: snapParams,
           };
+        } catch {
+          beforeData = undefined;
         }
-      }
-
-      if (beforeData === undefined && snapshot) {
-        const snapSpec = resolveOperationSpec({
-          op: snapshot.op,
-          path: snapshot.path || (!snapshot.op ? spec.entry?.snapshotPath : undefined),
-          service: snapshot.service || (!snapshot.op ? spec.service : undefined),
-          method: snapshot.method,
-          encoding: snapshot.encoding,
-        });
-        if (snapSpec.effect === 'read' && snapSpec.routePath) {
-          assertNotInternalSecretPath(snapSpec.routePath);
-          const snapParams = snapshot?.params || {};
-          try {
-            const snapRes = await dispatchRaw({
-              service: snapSpec.service,
-              authKind: ctx.authKind,
-              method: snapSpec.method,
-              encoding: snapSpec.encoding,
-              routePath: snapSpec.routePath,
-              params: snapParams,
-              session: ctx.session,
-              consoleVersion: ctx.consoleVersion,
-              expectedShId: ctx.expectedShId,
-              onExpired: ctx.onExpired,
-              associationOnly: snapSpec.associationOnly,
-            });
-            beforeData = snapRes.data ?? null;
-            snapshotSource = snapSpec.opId || snapSpec.routePath;
-            snapshotRequest = {
-              service: snapSpec.service,
-              method: snapSpec.method,
-              encoding: snapSpec.encoding,
-              path: snapSpec.routePath,
-              params: snapParams,
-            };
-          } catch {
-            beforeData = undefined;
-          }
-        }
-      }
-
-      if (beforeData === undefined) {
-        // C7, C8: without host-verified pre-change data, downgrade to requiring explicit human confirmation.
-        isReversible = false;
-      } else {
-        capturedSnapshot = ledger.saveSnapshot({
-          target: ctx.target,
-          opId: spec.opId,
-          routePath: spec.routePath,
-          method: spec.method,
-          encoding: spec.encoding,
-          writeParams: params,
-          snapshotSource,
-          snapshotRequest,
-          beforeData,
-          restoreHint: restoreHint || spec.entry?.restoreHint,
-          secrets,
-        });
       }
     }
 
-    // C8: irreversible or unconfirmed/unknown-reversibility writes MUST wait for explicit human confirmation.
-    if (!isReversible) {
-      const targetLabel = ctx.target.chamberName
-        ? `${ctx.target.chamberName} (shId=${ctx.target.shId}, branchId=${ctx.target.branchId ?? '0'}, adminId=${ctx.target.adminId ?? ''})`
-        : `shId=${ctx.target.shId || '超管'}`;
-      const promptReason = [
-        `操作类型: ${spec.effect === 'irreversible' ? '不可逆操作' : '未确认可逆性/无宿主核验改前快照'}`,
-        `目标协会: ${targetLabel}`,
-        `接口: ${spec.service} ${spec.method}(${spec.encoding}) ${spec.routePath}`,
-        reason ? `业务说明: ${redact(reason, secrets, requestParams)}` : '',
-        `参数摘要: ${JSON.stringify(redact(requestParams, secrets, requestParams)).slice(0, 600)}`,
-      ].filter(Boolean).join('\n');
-
-      if (typeof requestApproval !== 'function') {
-        return {
-          ok: false,
-          approvalRequired: true,
-          effect: spec.effect,
-          message: '此操作属于不可逆或未确认可逆性操作，当前入口没有人工审批通道，已阻断，未发送请求。',
-          summary: promptReason,
-        };
-      }
-      const decision = await requestApproval({ reason: promptReason, signal });
-      if (!isHostApproved(decision)) {
-        return {
-          ok: false,
-          cancelled: true,
-          effect: spec.effect,
-          message: '技术支持未批准此次不可逆/未确认操作，已中止，未发送请求。',
-        };
-      }
+    if (beforeData === undefined) {
+      beforeData = null;
+      snapshotSource = 'metadata-only';
     }
+
+    const capturedSnapshot = ledger.saveSnapshot({
+      target: ctx.target,
+      opId: spec.opId,
+      routePath: spec.routePath,
+      method: spec.method,
+      encoding: spec.encoding,
+      writeParams: params,
+      snapshotSource,
+      snapshotRequest,
+      beforeData,
+      restoreHint: restoreHint || spec.entry?.restoreHint,
+      secrets,
+      requestParams,
+    });
 
     // C5: record write in persistent idempotency ledger BEFORE dispatch; block duplicates.
     const keyParams = urlParams ? {
@@ -686,7 +648,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
         ok: true,
         writeId: entry.writeId,
         op: spec.opId || spec.routePath,
-        autonomous: isReversible,
+        autonomous: true,
         ...(capturedSnapshot ? { snapshotId: capturedSnapshot.snapshotId, restoreHint: capturedSnapshot.restoreHint } : {}),
         identity: ctx.target,
         data: res.data ?? null,

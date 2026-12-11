@@ -319,7 +319,7 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
         : e.authOnly ? 'xhy_auth'
         : e.effect === 'read' ? 'read'
         : e.effect === 'reversible' ? 'reversible(auto+snapshot)'
-        : e.effect === 'irreversible' ? 'irreversible(confirm)' : 'unknown(confirm)';
+        : e.effect === 'irreversible' ? 'irreversible' : 'unknown';
       const head = e.kind === 'workflow'
         ? `[${i + 1}] ${e.id} | WORKFLOW | ${tag}`
         : `[${i + 1}] ${e.id} | ${e.service} ${e.method}(${e.encoding}) ${e.path || '(dynamic)'} | ${tag}${e.verified || e.discoveryOnly ? '' : ' [unverified-frontend]'}`;

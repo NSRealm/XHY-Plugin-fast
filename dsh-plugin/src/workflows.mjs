@@ -136,13 +136,6 @@ export function createWorkflowService({ http, ledger, fetcher = fetch, COS: inje
     const bytes = fs.readFileSync(filePath);
     const ctx = await http.resolveConfirmedContext({ service: 'admin', chamber, shId, branchId, adminId }, chooseAssociation);
 
-    // C8: require real host approval before uploading files to live COS.
-    if (typeof requestApproval !== 'function') {
-      return { ok: false, approvalRequired: true, message: '上传文件到线上 COS 需要技术支持确认。' };
-    }
-    const decision = await requestApproval({ reason: `向「${ctx.target.chamberName || ctx.target.shId}」的 COS 上传文件 ${fileName}（${stat.size} 字节）`, signal });
-    if (!isHostApproved(decision)) return { ok: false, cancelled: true, message: '技术支持已取消 COS 文件上传。' };
-
     // C6: request resource service directly with admin identity; consume STS credentials strictly in memory.
     const authRes = await http.dispatchRaw({
       service: 'resource',

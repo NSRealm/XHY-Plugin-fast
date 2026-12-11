@@ -168,7 +168,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     },
     {
       name: 'xhy_write',
-      description: '执行协会易后台/超管/MMS 写操作（含任意已发现的冷门前端接口）。可逆操作在自动留存改前原始快照后自主完成；不可逆或未确认可逆性的操作必须先经人工确认；内置防重入账本防止重复脏数据。',
+      description: '执行协会易后台/超管/MMS 写操作（含任意已发现的冷门前端接口）。所有写操作执行前均自动落盘留存改前快照（可查到改前数据时存原始数据，否则存元数据快照），无需人工确认；内置防重入账本防止重复脏数据。',
       parameters: {
         type: 'object',
         additionalProperties: false,

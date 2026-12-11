@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { Readable } from 'node:stream';
-import { isHostApproved } from './approval.mjs';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
 
 const require = createRequire(import.meta.url);
@@ -160,7 +159,7 @@ export const SITE_BUILD_GUIDE = Object.freeze({
   stagedBuildFlow: [
     '1. 范围盘点与方案：核对 shId/siteId、公共配置、导航树、全部模块与真实栏目内容。仅预览时停在设计说明，不发任何写请求。',
     '2. 整体视觉设计：自主确定配色、版式、字体层级、模块组织与动效。新建自定义区块默认优先使用自定义动态模块（showType=100，通过 workflow.site.custom_module_save 自动校验模板、上传 fullInput 正文并回查）替代富文本模块（showType=19）；一级自定义模块可开 widthType=1 整屏铺开，也可配 xhyDataSources 接入 /pcWeb/... 动态展示列表。共享 CSS 放到会保留的模块，避免只写在待清理模块里。',
-    '3. 公共配置接管：通过 workflow.site.public_update 保存 global/head/navigation/foot；顶部背景图通过 workflow.cos.upload 上传后填入 head.bgImg（Logo 与导航保持真实功能层）。null 配置须显式 initialize:true 并经人工确认；页头已初始化后再保存导航。',
+    '3. 公共配置接管：通过 workflow.site.public_update 保存 global/head/navigation/foot；顶部背景图通过 workflow.cos.upload 上传后填入 head.bgImg（Logo 与导航保持真实功能层）。null 配置须显式 initialize:true；页头已初始化后再保存导航。',
     '4. 清理重复模块：确认公共页头/导航/页尾回查通过后，再通过 xhy_write 调整、下线或删除临时顶部/底部模块（删容器前先删子模块；无公共字段的内容如友情链接或服务按钮先迁入保留模块再清理）。',
     '5. 自动截图看图把关并交付：调用 workflow.site.preview 自动截取首页与内页（桌面/窄屏及页尾）预览图，先实际看图核验顶部不遮挡、无重复页头页脚、无断图与错位、内页一致；修掉明显问题并重新核验后，再交付预览链接、改动清单与未覆盖项。',
   ],
@@ -351,7 +350,7 @@ export function buildPublicUpdatePayload(section, current, patch, target, { init
   let initializedFromNull = false;
   if (base === null || base === undefined) {
     if (!initialize) {
-      const err = new Error(`当前站点 ${PUBLIC_OP_MAP[section].label} 为 null（尚未初始化）。如需初始化，请显式传 initialize: true（初始化后无法自动恢复为 null，将请求人工确认）。`);
+      const err = new Error(`当前站点 ${PUBLIC_OP_MAP[section].label} 为 null（尚未初始化）。如需初始化，请显式传 initialize: true（初始化后无法自动恢复为 null）。`);
       err.code = 'PUBLIC_SETTING_NULL';
       throw err;
     }
@@ -826,7 +825,7 @@ export function createSiteWorkflows({ http, ledger, launchBrowser, COS: injected
     const beforeRes = await http.executeRead({ op: spec.readOp, ...target, params: siteParams });
     const built = buildPublicUpdatePayload(section, beforeRes.data ?? null, bound.patch, { shId: target.shId, siteId }, { initialize: bound.initialize === true });
 
-    // C7, C8: existing config uses host-verified readReceiptId for autonomous reversible snapshot; null initialization omits beforeReadId to require explicit human approval.
+    // C7: existing config uses host-verified readReceiptId for pre-change snapshot; null initialization omits beforeReadId and records a metadata-only snapshot.
     const writeRes = await http.executeWrite({
       op: spec.writeOp,
       ...target,
@@ -1109,32 +1108,6 @@ export function createSiteWorkflows({ http, ledger, launchBrowser, COS: injected
       beforeReadId = listRes.readReceiptId;
     }
 
-    // C8: creating a new module (+ uploading its fullInput text) requires human confirmation BEFORE touching COS or addModule.
-    let writeApproval = bound.requestApproval;
-    if (!moduleId) {
-      if (typeof bound.requestApproval !== 'function') {
-        return {
-          ok: false,
-          approvalRequired: true,
-          message: '新增官网自定义模块（showType=100）并上传正文模板需要技术支持确认。',
-          previewUrls,
-        };
-      }
-      const decision = await bound.requestApproval({
-        reason: [
-          `新增官网自定义模块（showType=100，${widthType === 1 ? '整屏铺开' : `宽度 ${moduleWidth}`}）`,
-          `目标协会: ${identity.chamberName || identity.shId} (shId=${identity.shId}, siteId=${siteId}, parentId=${parentId})`,
-          `数据源数量: ${xhyDataSources.length}${xhyDataSources.length ? ` (${xhyDataSources.map(d => d.key).join(', ')})` : ''}`,
-          bound.reason ? `业务说明: ${bound.reason}` : '',
-        ].filter(Boolean).join('\n'),
-        signal: bound.signal,
-      });
-      if (!isHostApproved(decision)) {
-        return { ok: false, cancelled: true, message: '技术支持已取消新增自定义模块，未上传正文也未写入后台。', previewUrls };
-      }
-      writeApproval = async () => 'allowed-once';
-    }
-
     let htmlUrl = rawHtml;
     if (!alreadyUrl) {
       const adminCtx = await http.resolveConfirmedContext({ service: 'admin', ...target }, chooseAssociation);
@@ -1153,7 +1126,7 @@ export function createSiteWorkflows({ http, ledger, launchBrowser, COS: injected
       ...(beforeReadId ? { beforeReadId } : {}),
       idempotencyKey: bound.idempotencyKey,
       reason: bound.reason || `${moduleId ? '更新' : '新增'}站点 ${siteId} 官网自定义模块（showType=100）`,
-      requestApproval: writeApproval,
+      requestApproval: bound.requestApproval,
       signal: bound.signal,
     });
     if (!writeRes.ok) return { ...writeRes, htmlUrl, previewUrls };

@@ -720,8 +720,10 @@ test('C1, C4, C6: an effective card starts an isolated session in its workspace 
   await assert.rejects(write.execute({ ...writeArgs, params: { shId: '202' } }, exec), /不一致/);
   assert.equal(calls.length, callCount);
   assert.equal(approvalCalls, 0);
-  await write.execute(writeArgs, exec);
-  assert.equal(approvalCalls, 1);
+  const boundWriteRes = await write.execute(writeArgs, exec);
+  assert.equal(boundWriteRes.ok, true);
+  assert.ok(boundWriteRes.snapshotId);
+  assert.equal(approvalCalls, 0);
   assert.deepEqual(calls.at(-1), { shId, branchId: 7 });
 });
 
@@ -1158,18 +1160,18 @@ test('C4: conflicting association name and ID wait for a human choice before rea
   assert.deepEqual(dispatched, ['101', '101']);
 
   dispatched.length = 0;
-  askUser = () => pick(question.options[1].label);
-  const denied = await write.execute(edit, exec);
-  assert.equal(denied.cancelled, true);
+  askUser = () => pick(question.options[2].label);
+  await assert.rejects(() => write.execute(edit, exec), /未确认目标协会/);
   assert.equal(questions, 2);
-  assert.equal(approvals, 1);
+  assert.equal(approvals, 0);
   assert.deepEqual(dispatched, []);
   assert.deepEqual(runtime.ledger.listWrites(), []);
-  approve = ({ reason }) => { assert.match(reason, /乙甲协会.*202/); return 'allowed-once'; };
+  askUser = () => pick(question.options[1].label);
   const done = await write.execute(edit, exec);
   assert.equal(done.identity.shId, '202');
+  assert.ok(done.snapshotId);
   assert.deepEqual(dispatched, ['202']);
-  assert.equal(approvals, 2);
+  assert.equal(approvals, 0);
 
   dispatched.length = 0;
   askUser = () => pick(question.options[0].label);
@@ -1188,7 +1190,7 @@ test('C4: conflicting association name and ID wait for a human choice before rea
   await assert.rejects(() => write.execute(edit, { ...exec, signal: controller.signal }), { name: 'AbortError' });
   await assert.rejects(() => runtime.http.executeRead({ ...job, ...conflict }), { code: 'ASSOCIATION_CONFIRMATION_REQUIRED' });
   await assert.rejects(() => write.execute(edit), { code: 'ASSOCIATION_CONFIRMATION_REQUIRED' });
-  assert.equal(approvals, 2);
+  assert.equal(approvals, 0);
   assert.deepEqual(dispatched, []);
   assert.equal(runtime.ledger.listWrites().length, 1);
 
@@ -1337,31 +1339,37 @@ test('C7: reversible write requires host-verified snapshot/readReceipt and resto
   runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '山东省卒中学会', adminName: '甲', token: 'tok-a', version: '5.10.0' });
   runtime.credStore.saveAdminSession({ shId: '225', branchId: '0', adminId: '2002', chamberName: '协会易内部测试', adminName: '乙', token: 'tok-b', version: '5.10.0' });
 
-  // R04: forged beforeSnapshot cannot bypass C7/C8; without host snapshot/readReceipt it demands approval.
+  // R04 + C7: forged beforeSnapshot is never trusted; without host snapshot/readReceipt it executes autonomously with a metadata-only snapshot (beforeData: null).
   let approvalAsked = false;
-  const deniedForged = await runtime.http.executeWrite({
+  const forgedRes = await runtime.http.executeWrite({
     op: 'activity_user.updateNote',
     chamber: '山东省卒中学会',
     params: { id: '55', remark: '偷改' },
     beforeSnapshot: { id: '55', remark: '伪造原值' },
     requestApproval: async () => { approvalAsked = true; return 'denied'; },
   });
-  assert.equal(approvalAsked, true);
-  assert.equal(deniedForged.cancelled, true);
-  assert.equal(currentRemark, '原始备注');
+  assert.equal(approvalAsked, false);
+  assert.equal(forgedRes.ok, true);
+  assert.equal(forgedRes.autonomous, true);
+  const forgedSnap = runtime.ledger.getSnapshot(forgedRes.snapshotId);
+  assert.equal(forgedSnap.beforeData, null);
+  assert.equal(forgedSnap.snapshotSource, 'metadata-only');
 
-  // R04 + C4: a readReceiptId from another association (225) CANNOT authorize autonomous write on 806.
-  approvalAsked = false;
+  // R04 + C4: a readReceiptId from another association (225) is ignored and falls back to metadata-only snapshot (never leaks cross-association data).
   const otherRead = await runtime.http.executeRead({ op: 'activity_user.report', chamber: '协会易内部测试', params: { id: '55' } });
-  const deniedCross = await runtime.http.executeWrite({
+  const crossRes = await runtime.http.executeWrite({
     op: 'activity_user.updateNote',
     chamber: '山东省卒中学会',
     params: { id: '55', remark: '跨协会偷改' },
     beforeReadId: otherRead.readReceiptId,
     requestApproval: async () => { approvalAsked = true; return 'denied'; },
   });
-  assert.equal(approvalAsked, true);
-  assert.equal(deniedCross.cancelled, true);
+  assert.equal(approvalAsked, false);
+  assert.equal(crossRes.ok, true);
+  const crossSnap = runtime.ledger.getSnapshot(crossRes.snapshotId);
+  assert.equal(crossSnap.beforeData, null);
+  assert.equal(crossSnap.snapshotSource, 'metadata-only');
+  currentRemark = '原始备注';
 
   // R04: host-verified readReceiptId allows autonomous reversible write & persists real pre-change value.
   approvalAsked = false;
@@ -1409,27 +1417,21 @@ test('C8: rejects op/path conflicts before network and enforces real DSH allowed
   const rareUnknown = runtime.catalog.find({ query: '/activity/online' }).items[0];
   assert.ok(rareUnknown && rareUnknown.effect === 'unknown');
 
-  // R06: denied, cancelled, unavailable, boolean true (non-DSH) do NOT dispatch; real DSH 'allowed-once' dispatches once.
-  for (const verdict of ['denied', 'cancelled', 'unavailable', false, null]) {
-    const r = await runtime.http.executeWrite({
-      op: rareUnknown.id,
-      chamber: '山东省卒中学会',
-      params: { id: '1' },
-      requestApproval: async () => verdict,
-    });
-    assert.equal(r.ok, false);
-    assert.equal(dispatched, 0);
-  }
-
+  // C7: unknown-effect writes execute autonomously without requesting approval and persist a metadata-only snapshot.
+  let unknownApprovalCalls = 0;
   const allowed = await runtime.http.executeWrite({
     op: rareUnknown.id,
     chamber: '山东省卒中学会',
     params: { id: '1' },
-    requestApproval: async () => 'allowed-once',
+    requestApproval: async () => { unknownApprovalCalls++; return 'denied'; },
   });
   assert.equal(allowed.ok, true);
-  assert.equal(allowed.autonomous, false);
+  assert.equal(allowed.autonomous, true);
+  assert.equal(unknownApprovalCalls, 0);
   assert.equal(dispatched, 1);
+  const unknownSnap = runtime.ledger.getSnapshot(allowed.snapshotId);
+  assert.equal(unknownSnap.beforeData, null);
+  assert.equal(unknownSnap.snapshotSource, 'metadata-only');
 
   assert.equal(signParams({ shId: '216', page: 1, size: 100, keyword: '', memberType: 2, searchCondition: [] }, 1789881252901, 'KKFSn7jU').sign, '80716e67124acf6d9aec7710b7967194');
 });
@@ -1585,15 +1587,17 @@ test('C4, C8: catalog migrations and backend writes are enforced by operation ID
   assert.equal(approvals, 0);
   assert.deepEqual(requested, []);
 
-  const denied = await write.execute({ op: 'forum.topic.top', params: { id: '42' }, ...target }, exec);
-  assert.equal(denied.ok, false);
-  assert.equal(approvals, 1);
-  assert.deepEqual(requested, []);
+  const topRes = await write.execute({ op: 'forum.topic.top', params: { id: '42' }, ...target }, exec);
+  assert.equal(topRes.ok, true);
+  assert.equal(topRes.autonomous, true);
+  assert.ok(topRes.snapshotId);
+  assert.equal(approvals, 0);
+  assert.deepEqual(requested, [['/admin/forum/topic/top', 'GET']]);
 
   const result = await read.execute({ op: 'practitionerType.typeList', ...target });
   assert.equal(result.ok, true);
   assert.equal((await read.execute({ path: '/admin/message/42/detail', ...target })).ok, true);
-  assert.deepEqual(requested, [['/admin/practitionerType/typeList', 'GET'], ['/admin/message/42/detail', 'GET']]);
+  assert.deepEqual(requested, [['/admin/forum/topic/top', 'GET'], ['/admin/practitionerType/typeList', 'GET'], ['/admin/message/42/detail', 'GET']]);
 });
 
 test('C1, C4, C5, C6, C8: enabled operations follow their frontend request, identity, and approval', async () => {
@@ -1659,29 +1663,16 @@ test('C1, C4, C5, C6, C8: enabled operations follow their frontend request, iden
   await assert.rejects(() => write.execute({
     op: 'activity.agenda_move_type_', path: '/admin/activity/agenda_moveSideways', params: { id: '42' }, ...target,
   }, exec), { code: 'OP_CONFLICT' });
-  for (const [op, params] of [
-    ['wechatWork.syncExternalUsers', {}], ['wechatWork.getTempAuthCodeUrl', {}], ['infoApp.article.copyNews', {}],
-    ['pay_notify.wxReconcile.delete', { reconcileId: '42' }], ['user.manage.company.excelTemplate', {}],
-    ['questionnaire.publish', { id: '42', publishStatus: 2 }],
-    ['declaration.expertCommentExport', { declarationId: '42' }],
-    ['activity_user.updateCheckStatus', { id: '42', checkStatus: 2 }],
-    ['activity_user.batchUpdateCheckStatus', { ids: '42,43' }],
-    ['activityLive.getDataByType_2', { activityId: '12', type: 2 }],
-    ['point.excelExport', { type: 1 }],
-    ['stat.memberActivityStatExport', { year: 2025 }],
-    ['expert.excelTemplate', {}],
-    ['stage.instance.sync', { instanceId: '42' }],
-    ['receiptMessage.notifyAgain', { receiptId: '42' }],
+  for (const op of [
+    'wechatWork.syncExternalUsers', 'wechatWork.getTempAuthCodeUrl', 'infoApp.article.copyNews',
+    'pay_notify.wxReconcile.delete', 'user.manage.company.excelTemplate', 'questionnaire.publish',
+    'declaration.expertCommentExport', 'activity_user.updateCheckStatus', 'activity_user.batchUpdateCheckStatus',
+    'activityLive.getDataByType_2', 'point.excelExport', 'stat.memberActivityStatExport', 'expert.excelTemplate',
+    'stage.instance.sync', 'receiptMessage.notifyAgain', 'cert.updateMemberCertImg',
   ]) {
-    const approvalRequired = await write.execute({ op, params, ...target });
-    assert.equal(approvalRequired.approvalRequired, true, op);
+    assert.notEqual(runtime.catalog.lookup({ op }).effect, 'read', op);
   }
   const imageParams = { memberCertId: '42', answer: [{ answer: 'https://example.invalid/cert.jpg' }] };
-  const imageApproval = await write.execute({
-    ...target, op: 'cert.updateMemberCertImg', params: imageParams,
-    snapshot: { op: 'cert.certDetail', params: { memberCertId: '42' } },
-  });
-  assert.equal(imageApproval.approvalRequired, true);
   for (const op of ['memberOffer.getCurrentOfferNo', 'dailyAnswer.getSignUpCode', 'form.setCheckUnique',
     'honesty.initIndicators', 'activityTag.syncJob', 'forum.reply.list', 'infoApp.article.exportArticles',
     'album.updateTerm', 'chamber.get_wxacode', 'infoApp.wxMaterial.syncMaterials', 'wechatWork.getTempAuthCodeUrl',
@@ -2079,7 +2070,7 @@ test('C1, C4, C5, C6, C7, C8: website workflows inspect, safely update public se
   assert.equal(initFoot.ok, true);
   assert.equal(initFoot.initializedFromNull, true);
   assert.equal(initFoot.verified, true);
-  assert.equal(approvals.length, 1);
+  assert.equal(approvals.length, 0);
 
   // C7: navigation update serializes JSON string to saveNavBars and verifies readback.
   const updNav = await wfTool.execute({
@@ -2202,18 +2193,7 @@ test('C1, C4, C6, C7, C8: custom module (showType=100) validates template/dataso
   assert.equal(cosPutCount, 0);
   assert.equal(approvals.length, 0);
 
-  // C8: denied create approval performs zero COS uploads and zero writes.
-  const deniedRes = await wfTool.execute({
-    name: 'workflow.site.custom_module_save',
-    params: { chamber: '测试协会', siteId: '1133', widthType: 1, html: '<section>{{ xhyDataSources.news.length }}</section>', xhyDataSources: [{ key: 'news', url: '/pcWeb/article/list?sn=1001' }] },
-  }, exec);
-  assert.equal(deniedRes.ok, false);
-  assert.equal(deniedRes.cancelled, true);
-  assert.equal(cosPutCount, 0);
-  assert.equal(topModules.length, 0);
-
-  // C6, C8: approved top-level create uploads fullInput .txt, saves showType=100 with full-width settings, verifies readback, and leaks no STS credentials.
-  approvalDecision = 'allowed-once';
+  // C6, C7: top-level create runs autonomously without approval, uploads fullInput .txt, saves showType=100 with full-width settings, verifies readback, and leaks no STS credentials.
   const created = await wfTool.execute({
     name: 'workflow.site.custom_module_save',
     params: {
