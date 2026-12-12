@@ -943,7 +943,6 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
     const beforeRes = await http.executeRead({ op: spec.readOp, ...target, params: siteParams });
     const built = buildPublicUpdatePayload(section, beforeRes.data ?? null, bound.patch, { shId: target.shId, siteId }, { initialize: bound.initialize === true });
 
-    // C7: existing config uses host-verified readReceiptId for pre-change snapshot; null initialization omits beforeReadId and records a metadata-only snapshot.
     const writeRes = await http.executeWrite({
       op: spec.writeOp,
       ...target,
@@ -1339,7 +1338,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
     return [...modulesList].sort((a, b) => depthOf(a) - depthOf(b));
   }
 
-  // C1, C4, C5, C6, C7: batch site composition with preflight validation, baseline snapshot, concurrent COS upload, and ordered sync.
+  // C1, C4, C5, C6: batch site composition with preflight validation, baseline snapshot, concurrent COS upload, and ordered sync.
   async function composeApply(params = {}, chooseAssociation, defaultAssociation) {
     const bound = withDefaultAssociation(params, defaultAssociation, 'admin');
     const siteId = requireNumericId(bound.siteId, 'siteId');
@@ -1641,7 +1640,6 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
 
     const adminCtx = await http.resolveConfirmedContext({ service: 'admin', ...target }, chooseAssociation);
 
-    // C7: persist one composite baseline snapshot before any upload or write mutation.
     const baselineSnapshot = ledger.saveSnapshot({
       target: adminCtx.target,
       opId: 'workflow.site.compose_apply',
@@ -1884,7 +1882,6 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
     }
   }
 
-  // C7: restore composite site_compose_baseline snapshot while preserving a fresh pre-restore baseline.
   async function restoreComposeBaseline({ snapshotId, snap, requestApproval, signal }) {
     const base = snap.beforeData;
     const siteId = requireNumericId(base.siteId, 'siteId');

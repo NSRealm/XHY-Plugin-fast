@@ -166,7 +166,7 @@ export function createWorkflowService({ http, ledger, credRoot, fetcher = fetch,
     return { ok: true, url, key: d.key, size: bytes.length, identity: ctx.target };
   }
 
-  // C6, C8: validate X.509 cert/private key match locally, require confirmation before irreversible deploy, never leak private key.
+  // C6: validate the X.509 certificate and private key locally without returning the private key.
   async function sslDeploy({ domain, siteId, yunType, certFile, keyFile, confirmSite = false, dryRun = true, requestApproval, signal }) {
     if (!domain || !siteId || !yunType || !certFile || !keyFile) {
       throw new Error('SSL 部署需要 domain、siteId、yunType、certFile、keyFile。');
@@ -252,7 +252,6 @@ export function createWorkflowService({ http, ledger, credRoot, fetcher = fetch,
     });
   }
 
-  // C7: capture real current state before restoring a previous snapshot so the restore itself is reversible and verifiable.
   async function restoreSnapshot({ snapshotId, restorePath, restoreMethod, restoreEncoding, restoreParams, snapshot, beforeReadId, requestApproval, signal }) {
     const snap = ledger.getSnapshot(snapshotId);
     if (snap.opId === 'workflow.site.compose_apply' && snap.beforeData?.kind === 'site_compose_baseline') {

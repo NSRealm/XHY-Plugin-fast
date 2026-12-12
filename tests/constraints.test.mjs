@@ -65,6 +65,65 @@ async function workbenchRequest(handler, route, body) {
   return { status: response.statusCode, data: JSON.parse(response.payload) };
 }
 
+test('C1, C4: packaged MCP preserves tool content and confirms the target association', { timeout: 5000 }, async t => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const dispatched = [];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      dispatched.push([new URL(url).pathname, init.method]);
+      return Response.json({ errno: 0, data: [] });
+    },
+  });
+  runtime.credStore.saveAdminSession({ shId: '101', branchId: '0', adminId: '11', chamberName: '甲测试协会', token: 'fixture-a' });
+  runtime.credStore.saveAdminSession({ shId: '202', branchId: '0', adminId: '22', chamberName: '乙测试协会', token: 'fixture-b' });
+
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const server = createMcpServer({ runtime, desktopApproval: false });
+  const transport = server.attachStreams({ input, output });
+  const lines = readline.createInterface({ input: output });
+  const replies = lines[Symbol.asyncIterator]();
+  t.after(() => {
+    transport.close();
+    lines.close();
+  });
+  const send = frame => input.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n');
+  const receive = async () => JSON.parse((await replies.next()).value);
+  const call = (id, name, args) => send({ id, method: 'tools/call', params: { name, arguments: args } });
+  const body = reply => JSON.parse(reply.result.content[0].text);
+
+  send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: { elicitation: { form: {} } } } });
+  assert.equal((await receive()).result.protocolVersion, '2025-11-25');
+  send({ method: 'notifications/initialized' });
+  send({ id: 2, method: 'tools/list' });
+  const { tools } = (await receive()).result;
+  assert.deepEqual(tools.map(tool => tool.name), ['xhy_find', 'xhy_read', 'xhy_write', 'xhy_auth', 'xhy_workflow']);
+  assert.equal(tools[1].annotations.readOnlyHint, true);
+  assert.equal(tools[2].annotations.destructiveHint, true);
+  call(3, 'xhy_read', []);
+  assert.equal((await receive()).error.code, -32602);
+
+  call(4, 'xhy_auth', { action: 'set_default', chamber: '甲测试协会', shId: '202' });
+  const associationQuestion = await receive();
+  assert.equal(associationQuestion.method, 'elicitation/create');
+  assert.equal(dispatched.length, 0);
+  send({ id: associationQuestion.id, result: { action: 'accept', content: { association: '甲测试协会（编号 101）' } } });
+  assert.equal(body(await receive()).defaultAssociation.shId, '101');
+  call(5, 'xhy_read', { op: 'job.listV2' });
+  assert.equal(body(await receive()).identity.shId, '101');
+
+  const content = [
+    { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==' },
+    { type: 'text', text: '首页预览', annotations: { audience: ['assistant'] } },
+  ];
+  runtime.workflows.run = async () => content;
+  call(6, 'xhy_workflow', { name: 'workflow.site.preview' });
+  assert.deepEqual((await receive()).result, { content, isError: false });
+  call(7, 'xhy_auth', { action: 'clear_default' });
+  assert.equal(body(await receive()).defaultAssociation, null);
+});
+
 test('C1: packaged Chinese descriptions lead discovery to the requested endpoint', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect });
@@ -1326,7 +1385,7 @@ test('C6: never leaks secrets/SMS codes, blocks sensitive multipart paths, and r
   assert.deepEqual(redact({ contactSecret: null, permanentCode: '' }), { contactSecret: null, permanentCode: '' });
 });
 
-test('C7: reversible write requires host-verified snapshot/readReceipt and restore captures real pre-restore value', async () => {
+test('C4: snapshots only use read receipts from the selected association and identity', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   let currentRemark = '原始备注';
   const fetcher = async (url, init) => {
@@ -1344,7 +1403,6 @@ test('C7: reversible write requires host-verified snapshot/readReceipt and resto
   runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '山东省卒中学会', adminName: '甲', token: 'tok-a', version: '5.10.0' });
   runtime.credStore.saveAdminSession({ shId: '225', branchId: '0', adminId: '2002', chamberName: '协会易内部测试', adminName: '乙', token: 'tok-b', version: '5.10.0' });
 
-  // R04 + C7: forged beforeSnapshot is never trusted; without host snapshot/readReceipt it executes autonomously with a metadata-only snapshot (beforeData: null).
   let approvalAsked = false;
   const forgedRes = await runtime.http.executeWrite({
     op: 'activity_user.updateNote',
@@ -1360,7 +1418,7 @@ test('C7: reversible write requires host-verified snapshot/readReceipt and resto
   assert.equal(forgedSnap.beforeData, null);
   assert.equal(forgedSnap.snapshotSource, 'metadata-only');
 
-  // R04 + C4: a readReceiptId from another association (225) is ignored and falls back to metadata-only snapshot (never leaks cross-association data).
+  // C4: a read receipt from another association must not supply the snapshot.
   const otherRead = await runtime.http.executeRead({ op: 'activity_user.report', chamber: '协会易内部测试', params: { id: '55' } });
   const crossRes = await runtime.http.executeWrite({
     op: 'activity_user.updateNote',
@@ -1405,7 +1463,7 @@ test('C7: reversible write requires host-verified snapshot/readReceipt and resto
   assert.equal(runtime.ledger.getSnapshot(restoreRes.snapshotId).beforeData.remark, '修改后备注');
 });
 
-test('C8: rejects op/path conflicts before network and enforces real DSH allowed-once / denied / cancelled / unavailable verdicts', async () => {
+test('C5: conflicting read paths cannot dispatch writes and unknown writes still block duplicates', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   let dispatched = 0;
   const fetcher = async () => {
@@ -1415,21 +1473,21 @@ test('C8: rejects op/path conflicts before network and enforces real DSH allowed
   const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher });
   runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '山东省卒中学会', adminName: '甲', token: 'tok-a', version: '5.10.0' });
 
-  // R02: read op with conflicting write path/method MUST fail before network.
+  // C5: a conflicting read cannot bypass the write ledger.
   await assert.rejects(() => runtime.http.executeRead({ op: 'job.listV2', path: '/activity/delete', method: 'POST', chamber: '山东省卒中学会' }), /冲突/);
   assert.equal(dispatched, 0);
 
   const rareUnknown = runtime.catalog.find({ query: '/activity/online' }).items[0];
   assert.ok(rareUnknown && rareUnknown.effect === 'unknown');
 
-  // C7: unknown-effect writes execute autonomously without requesting approval and persist a metadata-only snapshot.
   let unknownApprovalCalls = 0;
-  const allowed = await runtime.http.executeWrite({
+  const writeRequest = {
     op: rareUnknown.id,
     chamber: '山东省卒中学会',
     params: { id: '1' },
     requestApproval: async () => { unknownApprovalCalls++; return 'denied'; },
-  });
+  };
+  const allowed = await runtime.http.executeWrite(writeRequest);
   assert.equal(allowed.ok, true);
   assert.equal(allowed.autonomous, true);
   assert.equal(unknownApprovalCalls, 0);
@@ -1437,11 +1495,13 @@ test('C8: rejects op/path conflicts before network and enforces real DSH allowed
   const unknownSnap = runtime.ledger.getSnapshot(allowed.snapshotId);
   assert.equal(unknownSnap.beforeData, null);
   assert.equal(unknownSnap.snapshotSource, 'metadata-only');
+  await assert.rejects(() => runtime.http.executeWrite(writeRequest), { code: 'DUPLICATE_WRITE_BLOCKED' });
+  assert.equal(dispatched, 1);
 
   assert.equal(signParams({ shId: '216', page: 1, size: 100, keyword: '', memberType: 2, searchCondition: [] }, 1789881252901, 'KKFSn7jU').sign, '80716e67124acf6d9aec7710b7967194');
 });
 
-test('C4, C8: imported candidates cannot dispatch and reviewed reads use the confirmed association scope', async () => {
+test('C4: imported candidates cannot dispatch and reviewed reads use the confirmed association scope', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   const requests = [];
   const runtime = createRuntime({
@@ -1548,7 +1608,7 @@ test('C4, C8: imported candidates cannot dispatch and reviewed reads use the con
   assert.equal(approvals, 0);
 });
 
-test('C4, C8: catalog migrations and backend writes are enforced by operation ID and concrete path', async () => {
+test('C4, C5: catalog migrations and backend writes are enforced by operation ID and concrete path', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   const requested = [];
   let approvals = 0;
@@ -1605,7 +1665,7 @@ test('C4, C8: catalog migrations and backend writes are enforced by operation ID
   assert.deepEqual(requested, [['/admin/forum/topic/top', 'GET'], ['/admin/practitionerType/typeList', 'GET'], ['/admin/message/42/detail', 'GET']]);
 });
 
-test('C1, C4, C5, C6, C8: enabled operations follow their frontend request, identity, and approval', async () => {
+test('C1, C4, C5, C6: enabled operations follow their frontend request and identity', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   const requests = [];
   const approvalReasons = [];
@@ -1877,7 +1937,7 @@ test('C1, C4, C5, C6, C8: enabled operations follow their frontend request, iden
   assert.ok(approvalReasons.every(reason => !reason.includes('p7')));
 });
 
-test('C1, C4, C5, C6, C7, C8: website workflows inspect, safely update public settings/nav, and capture scoped preview screenshots', async () => {
+test('C1, C4, C5, C6: website workflows inspect, update public settings/nav, and capture scoped preview screenshots', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   const state = {
     global: {
@@ -2040,7 +2100,7 @@ test('C1, C4, C5, C6, C7, C8: website workflows inspect, safely update public se
     { code: 'SCOPE_MISMATCH' },
   );
 
-  // C5, C7: updating existing global setting merges cleanly without losing fields, runs autonomously with snapshot, and blocks duplicates.
+  // C5: updating an existing global setting preserves untouched fields and blocks duplicate writes.
   const updGlobal = await wfTool.execute({
     name: 'workflow.site.public_update',
     params: { chamber: '测试协会', siteId: '1133', section: 'global', patch: { themeColor: '#1B5E20' } },
@@ -2060,7 +2120,6 @@ test('C1, C4, C5, C6, C7, C8: website workflows inspect, safely update public se
     { code: 'DUPLICATE_WRITE_BLOCKED' },
   );
 
-  // C8: initializing null footSetting rejects without initialize:true and requires explicit approval with initialize:true.
   await assert.rejects(
     () => wfTool.execute({
       name: 'workflow.site.public_update',
@@ -2077,7 +2136,7 @@ test('C1, C4, C5, C6, C7, C8: website workflows inspect, safely update public se
   assert.equal(initFoot.verified, true);
   assert.equal(approvals.length, 0);
 
-  // C7: navigation update serializes JSON string to saveNavBars and verifies readback.
+  // C1: navigation update uses the bundled saveNavBars contract and verifies readback.
   const updNav = await wfTool.execute({
     name: 'workflow.site.public_update',
     params: { chamber: '测试协会', siteId: '1133', section: 'navigation', navBars: [{ categorySn: '1001', children: [{ categorySn: '1002', children: [] }] }] },
@@ -2111,7 +2170,7 @@ test('C1, C4, C5, C6, C7, C8: website workflows inspect, safely update public se
   assert.ok(prev.issues.some(i => i.includes('水平溢出')));
 });
 
-test('C1, C4, C6, C7, C8: custom module (showType=100) validates template/datasources, uploads fullInput to COS, clamps container width, and verifies readback', async () => {
+test('C1, C4, C6: custom module (showType=100) validates template/datasources, uploads fullInput to COS, clamps container width, and verifies readback', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   const topModules = [];
   const childModules = [{ id: '401', parentId: '201', showType: 100, settings: { widthType: 2, moduleWidth: '50%', html: 'https://console.shanghuiyidisk.com/shy/989/fullInput/old.txt', xhyDataSources: [] } }];
@@ -2198,7 +2257,7 @@ test('C1, C4, C6, C7, C8: custom module (showType=100) validates template/dataso
   assert.equal(cosPutCount, 0);
   assert.equal(approvals.length, 0);
 
-  // C6, C7: top-level create runs autonomously without approval, uploads fullInput .txt, saves showType=100 with full-width settings, verifies readback, and leaks no STS credentials.
+  // C6: uploading and creating a top-level module exposes no STS credentials.
   const created = await wfTool.execute({
     name: 'workflow.site.custom_module_save',
     params: {
@@ -2219,7 +2278,6 @@ test('C1, C4, C6, C7, C8: custom module (showType=100) validates template/dataso
   assert.ok(!JSON.stringify(created).includes('SECRET_'));
   assert.equal(cosPutCount, 1);
 
-  // C7: container child update clamps widthType to 2 and runs autonomously with pre-change snapshot (no extra approval).
   const approvalCountBeforeUpdate = approvals.length;
   const updated = await wfTool.execute({
     name: 'workflow.site.custom_module_save',
@@ -2309,7 +2367,7 @@ test('C1, C9: MCP stdio CLI boots cleanly, exposes self-contained 5 tools, and s
   }
 });
 
-test('C4, C6, C7: MCP server enforces default association, conflict confirmation, secret redaction, and SSL approval', async () => {
+test('C1, C4, C6: MCP server supports default association, conflict confirmation, secret redaction, and SSL confirmation', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   const networkCalls = [];
   const runtime = createRuntime({
@@ -2343,7 +2401,7 @@ test('C4, C6, C7: MCP server enforces default association, conflict confirmation
     token: 'SECRET_ADMIN_TOKEN_902', version: 'v1',
   });
 
-  // Intercept workflow.ssl.deploy with the exact C7 approval gate so test needs no external OpenSSL binary.
+  // C1: exercise the desktop MCP confirmation flow without invoking an external OpenSSL binary.
   const origRun = runtime.workflows.run;
   let sslDeployed = 0;
   runtime.workflows.run = async (req, chooseAssociation) => {
@@ -2440,7 +2498,6 @@ test('C4, C6, C7: MCP server enforces default association, conflict confirmation
   assert.equal(leaked.result.isError, true);
   assert.ok(!leaked.result.content[0].text.includes('SECRET_ADMIN_TOKEN_901'));
 
-  // C7: without elicitation and with desktopApproval=false, SSL deploy is blocked.
   const blockedSsl = await plain.rpc(7, 'tools/call', {
     name: 'xhy_workflow',
     arguments: { name: 'workflow.ssl.deploy', params: { dryRun: false } },
@@ -2465,7 +2522,6 @@ test('C4, C6, C7: MCP server enforces default association, conflict confirmation
   assert.equal(chosenRead.result.isError, false);
   assert.equal(JSON.parse(chosenRead.result.content[0].text).identity.shId, '902');
 
-  // C7: elicitation decline blocks SSL deploy; accept with approve=true allows it.
   rich.setServerRequestHandler(() => ({ action: 'accept', content: { approve: false } }));
   const deniedSsl = await rich.rpc(11, 'tools/call', {
     name: 'xhy_workflow',
@@ -2537,7 +2593,7 @@ test('C1: xhy_read pickFields projects single objects and isolates pipeline step
   assert.deepEqual(piped.pipeline[1].data.list, [{ userName: '张三' }]);
 });
 
-test('C1, C4, C5, C6, C7: site inspect design projection, preview P0/P1 audit, compose_apply preflight/batch/restore', async () => {
+test('C1, C4, C5, C6: site inspect design projection, preview P0/P1 audit, compose_apply preflight/batch/restore', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   const state = {
     global: {
@@ -2832,7 +2888,7 @@ test('C1, C4, C5, C6, C7: site inspect design projection, preview P0/P1 audit, c
   assert.ok(hostCssAndPathFail.errors.some(e => e.field === 'css' && e.message.includes('.header')));
   assert.ok(hostCssAndPathFail.errors.some(e => e.field === 'css' && e.message.includes('.footer')));
 
-  // C1, C5, C6, C7: compose_apply accepts htmlFile + :root --xhy-* tokens + scoped CSS + publicSettings + navigation, deletes old child-before-parent, and restores composite baseline.
+  // C1: compose a site from the local draft and bundled configuration contracts.
   const draftDir = path.join(stateDir, 'drafts');
   fs.mkdirSync(draftDir, { recursive: true });
   const heroFile = path.join(draftDir, '01-hero.html');
@@ -2891,7 +2947,7 @@ test('C1, C4, C5, C6, C7: site inspect design projection, preview P0/P1 audit, c
   assert.equal(state.modules.length, 3);
 });
 
-test('C1, C4, C5, C7: compose_apply guards empty modules replace_all, preserves keepModuleIds, deduplicates concurrent COS keys, and restores null public fields + nested containers', async () => {
+test('C1, C4, C5: compose_apply guards empty modules replace_all, preserves keepModuleIds, deduplicates concurrent COS keys, and restores nested containers', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   const state = {
     global: {
@@ -3020,7 +3076,7 @@ test('C1, C4, C5, C7: compose_apply guards empty modules replace_all, preserves 
   assert.deepEqual(publicOnly.deletedModuleIds, []);
   assert.equal(state.modules.length, 5);
 
-  // C5, C7: keepModuleIds preserves native/container modules + ancestors; concurrent COS uploads have unique filenames;
+  // C5: keepModuleIds preserves native/container modules + ancestors; concurrent COS uploads have unique filenames;
   // mixed new+updated declaration order flags orderVerified=false when backend keeps old position.
   const applied = await wfTool.execute({
     name: 'workflow.site.compose_apply',
@@ -3045,7 +3101,6 @@ test('C1, C4, C5, C7: compose_apply guards empty modules replace_all, preserves 
   assert.match(applied.orderWarning, /infoApp\.web\.move/);
   assert.ok(state.modules.some(m => m.id === '101') && state.modules.some(m => m.id === '203') && state.modules.some(m => m.id === '201') && state.modules.some(m => m.id === '202'));
 
-  // C7: restoreComposeBaseline skips null fields in old globalSetting and restores 3-level nested containers in parent-first order.
   const restored = await wfTool.execute({
     name: 'workflow.snapshot.restore',
     params: { snapshotId: publicOnly.baselineSnapshotId },

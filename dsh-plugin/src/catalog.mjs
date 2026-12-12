@@ -178,7 +178,7 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
   const raw = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
   const catalogRev = sha256(bytes);
   const entries = raw.entries || [];
-  // C4, C8: concrete paths must retain the execution rules of their templates and known variants.
+  // C4: concrete paths must retain the association scope of their templates and known variants.
   const routePatterns = entries.filter(e => e.path?.includes('{') || e.frontendRequest?.pathVariants?.length);
   const byId = new Map();
   const byPath = new Map();

@@ -28,7 +28,7 @@ const TOOL_ANNOTATIONS = {
   xhy_workflow: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
 };
 
-// C7: native desktop confirmation fallback when an MCP host lacks elicitation UI.
+// C1: support SSL deployment confirmation from desktop MCP clients without form support.
 export function promptDesktopApprovalDialog(reason, signal) {
   return new Promise(resolve => {
     if (signal?.aborted) return resolve('cancelled');
@@ -50,8 +50,8 @@ exit 2
 `;
       const child = execFile(
         'powershell.exe',
-        ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-Command', script],
-        { encoding: 'utf8', timeout: 300000, signal },
+        ['-NoProfile', '-STA', '-Command', script],
+        { encoding: 'utf8', timeout: 300000, signal, windowsHide: true },
         err => {
           if (!err) return resolve('allowed-once');
           if (err.code === 'ABORT_ERR') return resolve('cancelled');
@@ -71,14 +71,14 @@ exit 2
         'osascript',
         [
           '-e', 'on run argv',
-          '-e', 'display dialog (item 1 of argv) with title "协会易操作确认" buttons {"取消", "确认部署"} default button "取消"',
+          '-e', 'display dialog (item 1 of argv) with title "协会易操作确认" buttons {"取消", "确认执行"} default button "取消"',
           '-e', 'end run',
           '--',
           String(reason || ''),
         ],
         { encoding: 'utf8', timeout: 300000, signal },
         (err, stdout) => {
-          if (!err && String(stdout || '').includes('确认部署')) return resolve('allowed-once');
+          if (!err && String(stdout || '').includes('确认执行')) return resolve('allowed-once');
           if (err?.code === 'ABORT_ERR') return resolve('cancelled');
           if (err?.code === 1 || String(err?.stderr || '').includes('-128')) return resolve('denied');
           return resolve('unavailable');
@@ -101,7 +101,15 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-// C1, C4, C6, C7: expose the same self-contained 5-tool runtime over standard MCP JSON-RPC 2.0.
+function formatToolOutput(result) {
+  if (Array.isArray(result) && result.every(item => isPlainObject(item) && typeof item.type === 'string')) {
+    return result;
+  }
+  const text = typeof result === 'string' ? result : JSON.stringify(toLosslessJson(result));
+  return [{ type: 'text', text }];
+}
+
+// C1: expose the packaged Harness tools over MCP stdio.
 export function createMcpServer({
   runtime: providedRuntime,
   credRoot,
@@ -142,8 +150,10 @@ export function createMcpServer({
   const pendingClientRequests = new Map();
   const inFlight = new Map();
 
-  function supportsElicitation() {
-    return Boolean(clientCapabilities?.elicitation);
+  function supportsFormElicitation() {
+    const capability = clientCapabilities.elicitation;
+    return isPlainObject(capability) &&
+      (Object.keys(capability).length === 0 || isPlainObject(capability.form));
   }
 
   function sendClientRequest(method, params, signal) {
@@ -180,7 +190,7 @@ export function createMcpServer({
   // C4: prompt via MCP elicitation when supported, otherwise surface candidates for conversational confirmation.
   async function askUser(request) {
     if (typeof injectedAskUser === 'function') return injectedAskUser(request);
-    if (!supportsElicitation()) {
+    if (!supportsFormElicitation()) {
       throw Object.assign(new Error('MCP 客户端不支持弹窗选择。'), { code: 'NO_PROVIDER' });
     }
     const q = request?.questions?.[0];
@@ -207,18 +217,19 @@ export function createMcpServer({
     return { answers: [{ id: q.id, selected: ['取消本次操作'] }] };
   }
 
-  // C7: enforce human confirmation for workflow.ssl.deploy via MCP elicitation or native OS dialog.
+  // C6: redact the deployment details before showing them to the client or the desktop.
   async function requestApproval(request) {
     if (typeof injectedApproval === 'function') return injectedApproval(request);
-    if (supportsElicitation()) {
+    const reason = redact(request?.reason || '确认执行本次操作？');
+    if (supportsFormElicitation()) {
       const res = await sendClientRequest('elicitation/create', {
-        message: request?.reason || '确认执行不可逆部署操作？',
+        message: reason,
         requestedSchema: {
           type: 'object',
           properties: {
             approve: {
               type: 'boolean',
-              title: '确认执行线上 HTTPS 证书部署（不可逆）',
+              title: '确认执行本次操作',
               default: false,
             },
           },
@@ -228,7 +239,7 @@ export function createMcpServer({
       return res?.action === 'accept' && res?.content?.approve === true ? 'allowed-once' : 'denied';
     }
     if (desktopApproval) {
-      return promptDesktopApprovalDialog(request?.reason, request?.signal);
+      return promptDesktopApprovalDialog(reason, request?.signal);
     }
     return 'unavailable';
   }
@@ -342,6 +353,8 @@ export function createMcpServer({
       };
     }
     if (method === 'ping') return {};
+    if (method === 'resources/list') return { resources: [] };
+    if (method === 'prompts/list') return { prompts: [] };
     if (method === 'tools/list') {
       return {
         tools: tools.map(tool => ({
@@ -363,23 +376,21 @@ export function createMcpServer({
       }
       const tool = toolMap.get(name);
       const controller = new AbortController();
-      const key = String(id);
-      inFlight.set(key, controller);
+      inFlight.set(id, controller);
       try {
         const result = await tool.execute(args ?? {}, {
           agent: { id: 'mcp-session' },
-          callId: key,
+          callId: String(id),
           signal: controller.signal,
         });
-        const text = typeof result === 'string' ? result : JSON.stringify(toLosslessJson(result));
         return {
-          content: [{ type: 'text', text }],
+          content: formatToolOutput(result),
           isError: false,
         };
       } catch (err) {
         return formatToolError(err);
       } finally {
-        inFlight.delete(key);
+        inFlight.delete(id);
       }
     }
     throw Object.assign(new Error(`Method not found: ${method}`), { rpcCode: -32601 });
@@ -411,7 +422,7 @@ export function createMcpServer({
     // Notification (no id)
     if (!('id' in msg) || msg.id === undefined) {
       if (msg.method === 'notifications/cancelled' && msg.params?.requestId !== undefined) {
-        const controller = inFlight.get(String(msg.params.requestId));
+        const controller = inFlight.get(msg.params.requestId);
         controller?.abort(new Error(String(msg.params.reason || 'Cancelled')));
       }
       return null;
@@ -431,8 +442,9 @@ export function createMcpServer({
   }
 
   function attachStreams({ input = process.stdin, output = process.stdout } = {}) {
+    let closed = false;
     sendMessage = frame => {
-      output.write(`${JSON.stringify(frame)}\n`);
+      if (!closed) output.write(`${JSON.stringify(frame)}\n`);
     };
 
     const rl = readline.createInterface({ input, crlfDelay: Infinity });
@@ -457,6 +469,7 @@ export function createMcpServer({
 
     const closePromise = new Promise(resolve => {
       rl.on('close', () => {
+        closed = true;
         for (const controller of inFlight.values()) controller.abort(new Error('Transport closed'));
         inFlight.clear();
         for (const pending of pendingClientRequests.values()) {

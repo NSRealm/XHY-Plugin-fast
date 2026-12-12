@@ -14,7 +14,7 @@ async function readBody(req) {
   return parseLosslessJson(Buffer.concat(chunks).toString('utf8'));
 }
 
-// C6, C8: web console exposes only redacted session metadata, catalog search, snapshots, ledger, and safe super-admin credential update dialog.
+// C6: web console exposes only redacted session metadata, catalog search, snapshots, ledger, and safe super-admin credential update dialog.
 export function createApiHandler({ catalog, credStore, authService, ledger, chamberDirectory, workbenchSettings, workbenchSessions, openWorkbenchSession }) {
   function listSessions(chamberQuery = '', offset = 0) {
     const directory = credStore.loadChamberDirectory()?.entries;

@@ -31,7 +31,7 @@ export function createWriteLedger({ stateDir = path.join(localCredRoot(), 'dsh-s
     fs.renameSync(tmp, ledgerFile);
   }
 
-  // C7: issue host-verified read receipts bound to exact identity so autonomous reversible writes cannot use forged snapshots.
+  // C4: issue read receipts bound to the exact identity that performed the read.
   function recordReadReceipt({ target, opId, routePath, method, encoding, params, data }) {
     const readReceiptId = `rr_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
     readReceipts.set(readReceiptId, {
@@ -139,7 +139,7 @@ export function createWriteLedger({ stateDir = path.join(localCredRoot(), 'dsh-s
       .slice(0, limit);
   }
 
-  // C6, C7: persist redacted pre-change snapshot (or metadata-only snapshot when beforeData is unavailable) before writes.
+  // C6: redact secrets before persisting the snapshot.
   function saveSnapshot({ target, opId, routePath, method, encoding, writeParams, snapshotSource, snapshotRequest, beforeData, restoreHint, secrets = [], requestParams }) {
     ensureDirs();
     const snapshotId = `snap_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;

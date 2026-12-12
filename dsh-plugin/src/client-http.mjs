@@ -77,7 +77,6 @@ function assertNotInternalSecretPath(routePath) {
   }
 }
 
-// C8: keep discovery candidates outside the execution and approval path.
 function assertCatalogExecutable(entry) {
   if (entry?.supersededBy) {
     throw Object.assign(new Error('此接口已迁移，请查看操作「' + entry.supersededBy + '」。'), { code: 'CATALOG_SUPERSEDED' });
@@ -280,7 +279,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     return internalUnredacted ? data : redact(data, secrets, params);
   }
 
-  // C4, C8: on carriers that can address /admin, also check its catalog before falling back to a raw request.
+  // C4: on carriers that can address /admin, also check its catalog before falling back to a raw request.
   function findPathEntry(service, method, routePath) {
     const entry = catalog.lookup({ path: routePath, service, method });
     if (entry) return entry;
@@ -315,7 +314,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     };
   }
 
-  // C4, C8: bind the operation's effect and request to its resolved path before network or approval.
+  // C4, C5: bind the request and its effect to the resolved path before dispatch.
   function resolveOperationSpec({ op, path: routePath, service, method, encoding }) {
     if (op) {
       const entry = catalog.lookup({ op });
@@ -379,7 +378,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     const spec = resolveOperationSpec({ op, path: routePath, service, method, encoding });
     // C6: never allow SMS code or credential-issuing endpoints via xhy_read.
     assertNotInternalSecretPath(spec.routePath);
-    // C8: block non-read endpoints from executing via xhy_read.
+    // C5: route mutations through xhy_write so the ledger can prevent duplicate submissions.
     if (spec.effect !== 'read') {
       throw Object.assign(new Error(`操作「${spec.opId || spec.routePath}」属性为 ${spec.effect}，不属于已确认只读接口，请通过 xhy_write 执行。`), { code: 'NOT_READ_OPERATION' });
     }
@@ -502,7 +501,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     return executeSingleRead(args, chooseAssociation, defaultAssociation);
   }
 
-  // C4, C5, C6, C7, C8: unified write engine enforcing op binding, target consistency, idempotency, redaction, host-verified snapshot, and real DSH approval.
+  // C4, C5, C6: write with the resolved identity, redact output, and block duplicate dispatch.
   async function executeWrite({
     op,
     path: routePath,
@@ -543,7 +542,6 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
       throw Object.assign(new Error('此接口通过 params 接收文本字段。请先上传文件，再传文件地址。'), { code: 'OP_CONFLICT' });
     }
 
-    // C7: all xhy_write operations execute autonomously and persist a pre-change snapshot (or metadata-only snapshot with beforeData: null).
     let beforeData = undefined;
     let snapshotSource = null;
     let snapshotRequest = null;

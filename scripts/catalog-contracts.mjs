@@ -24,7 +24,7 @@ function checkedJson(filename, checksum) {
   return JSON.parse(text);
 }
 
-// C1, C8: use the backend snapshot bound to the frontend release and check the evidence before classifying an operation.
+// C1: use the backend snapshot bound to the frontend release and check the evidence before classifying an operation.
 export function loadBackendContracts(frontendRoot, snapshot) {
   assert.match(snapshot, /^[0-9a-f]{64}$/);
   const root = path.resolve(frontendRoot, '../contract-analyzer/out/http-contracts/snapshots', snapshot);
@@ -67,7 +67,7 @@ export function loadBackendContracts(frontendRoot, snapshot) {
         route.paths.some(candidate => pathMatchesEntry({ service: entry.service, path: full }, candidate))
       ));
     },
-    // C8: follow uniquely matched downstream contracts so a read label cannot hide a delegated write.
+    // C5: follow delegated writes so they go through the idempotency ledger.
     mutationRoutes(routes) {
       const pending = [...routes];
       const visited = new Set();

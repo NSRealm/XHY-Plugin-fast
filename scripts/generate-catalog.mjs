@@ -15,7 +15,7 @@ const ENCODINGS = new Map([
   ['multipart/form-data', 'multipart'],
 ]);
 
-// C4, C8: these GET contracts were reviewed for association-wide scope and read-only behavior.
+// C4: these GET contracts were reviewed for association-wide scope and read-only behavior.
 const REVIEWED_BACKEND_SNAPSHOT = '58a58908db71054092c56811f588a9467e19b57b5fae68db74dc34d9dffc7e02';
 const REVIEWED_QUERIES = new Map([
   ['20eb1ca6e0add96422bc880089740712b406ca903d995827e69d7b6528a78ea8',
@@ -106,7 +106,7 @@ function applyMigrations(entries, backend) {
   }
 }
 
-// C4, C8: freeze-backed write evidence takes precedence over legacy read labels.
+// C5: confirmed write evidence takes precedence so writes remain subject to deduplication.
 function reconcileExecution(entries, backend) {
   const activeByRequest = new Map();
   for (const entry of entries) {
@@ -115,7 +115,6 @@ function reconcileExecution(entries, backend) {
     if (!routes.length) {
       entry.effect = 'unknown';
       entry.verified = false;
-      // C8: retain explicitly enabled frontend requests in the confirmed-write flow.
       if (entry.discoveryOnly || !entry.frontendRequest) {
         entry.discoveryOnly = true;
         entry.discoveryReason = '当前冻结后端契约缺少对应请求';
