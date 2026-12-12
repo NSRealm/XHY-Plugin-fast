@@ -10,6 +10,7 @@ import { isHostApproved } from './approval.mjs';
 import { redact } from './dpapi.mjs';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
 import { createSiteWorkflows } from './site-workflows.mjs';
+import { createMemberReconcile } from './member-reconcile.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -71,6 +72,7 @@ function convertWechatArticlesLocal({ inputFile, outputDir, shId, categoryIds, p
 
 export function createWorkflowService({ http, ledger, credRoot, fetcher = fetch, COS: injectedCOS, launchBrowser }) {
   const site = createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS: injectedCOS });
+  const memberReconcile = createMemberReconcile({ http, ledger });
   async function memberStats({ chamber, shId, branchId, adminId, jobName = '', memberType = 0, includeAllLevels } = {}, chooseAssociation) {
     const wantAll = includeAllLevels === true || !String(jobName || '').trim();
     const jobsRes = await http.executeRead({ op: 'job.listV2', chamber, shId, branchId, adminId, params: {} }, chooseAssociation);
@@ -284,6 +286,9 @@ export function createWorkflowService({ http, ledger, credRoot, fetcher = fetch,
   }
 
   async function run({ name, params = {}, requestApproval, signal, defaultAssociation }, chooseAssociation) {
+    if (name === 'workflow.member.reconcile' || name === 'member.reconcile') {
+      return memberReconcile.reconcile(withDefaultAssociation(params, defaultAssociation, 'admin'), chooseAssociation, defaultAssociation, signal);
+    }
     if (name === 'workflow.member.stats' || name === 'member.stats') {
       return memberStats(withDefaultAssociation(params, defaultAssociation, 'admin'), chooseAssociation);
     }

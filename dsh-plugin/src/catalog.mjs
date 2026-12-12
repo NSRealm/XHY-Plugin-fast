@@ -360,6 +360,146 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
     ].join('\n');
   }
 
+  // C4, C5: a question about an earlier action must never suggest repeating that action.
+  const QUESTION_INTENT_RE = /吗|呢|么|？|\?|哪些|哪位|哪个|哪家|谁|多少|几个|什么|如何|怎么|是否|有没有|查看|查询|查一查|看看|核对|核验|比对|对比|查不到|找不到|检查|统计/;
+  const READ_NOUN_RE = /列表|名单|记录|详情|情况|状态|结果|进度/;
+  const MUTATION_VERB_RE = /新增|新建|创建|添加|更新|修改|调整|删除|移除|保存|发布|提交|导入|上传|部署|设为|设置为|批量设置/;
+  const PASSIVE_STATE_RE = /(?:被|已|已经)(?:删除|禁用|启用|更新|修改|拒绝|通过|审核|导入|移除|添加|创建|发布|提交)|(?:导入|导出|上传|提交|发布|更新|修改|删除|部署)(?:任务)?(?:的)?(?:结果|记录|情况|状态|进度|成功|失败|完成|了)/;
+  const MEMBER_IMPORT_RE = /^(?:(?:批量)?导入(?:个人)?会员(?:名单)?|(?:个人)?会员(?:名单)?(?:批量)?导入)$/;
+  const ACTION_RANKING = [
+    [/导入|批量导入/, /导入|import/i],
+    [/导出|批量导出/, /导出|export/i],
+    [/新增|新建|创建|添加/, /新增|新建|创建|添加|create|add/i],
+    [/更新|修改|调整/, /更新|修改|调整|update|edit/i],
+    [/删除|移除/, /删除|移除|delete|remove/i],
+    [/上传/, /上传|upload/i],
+  ];
+
+  function actionMatcher(keyword) {
+    for (const [trigger, matcher] of ACTION_RANKING) if (trigger.test(keyword)) return matcher;
+    return null;
+  }
+
+  function entryMatchesAction(entry, matcher) {
+    return matcher.test([entry.id, entry.summary, ...(entry.keywords || [])].join(' '));
+  }
+
+  function sigParams(entry) {
+    const text = String(entry.sig || '').replace(/\/\*[\s\S]*?\*\//g, '');
+    const start = text.indexOf('{');
+    if (start < 0) return null;
+    const names = [];
+    let depth = 0;
+    let token = '';
+    for (let index = start; index < text.length; index++) {
+      const ch = text[index];
+      if (ch === '{' || ch === '[') {
+        depth++;
+        if (depth === 1) token = '';
+        continue;
+      }
+      if (ch === '}' || ch === ']') {
+        depth--;
+        if (depth === 0) break;
+        continue;
+      }
+      if (depth !== 1) continue;
+      if (/[A-Za-z_$]/.test(ch)) token += ch;
+      else if ((ch === ':' || ch === '?') && token) {
+        if (!names.includes(token)) names.push(token);
+        token = '';
+      } else {
+        token = '';
+      }
+    }
+    return names.length ? names.slice(0, 12) : null;
+  }
+
+  function declaredParams(entry) {
+    if (entry.kind === 'workflow') return sigParams(entry);
+    const names = new Set();
+    for (const match of String(entry.path || '').matchAll(/\{([^{}]+)\}/g)) names.add(match[1]);
+    for (const field of entry.queryFields || entry.frontendRequest?.queryFields || []) names.add(field);
+    for (const input of entry.backendRequest?.inputs || []) {
+      if (!input?.name) continue;
+      if (input.in === 'path' || input.clientRequired) names.add(input.name);
+    }
+    return names.size ? [...names].slice(0, 12) : null;
+  }
+
+  function compactItem(entry, { readIntent = false } = {}) {
+    const limits = [];
+    const discoverOnly = Boolean(entry.supersededBy || entry.discoveryOnly || entry.authOnly);
+    const knownRead = entry.effect === 'read' && !discoverOnly;
+    // C4: for a read question an unverified operation is discovery-only; its limit text must not mention writes.
+    const readOnlyDiscovery = readIntent && !knownRead && !discoverOnly;
+    if (entry.supersededBy) limits.push(`已迁移，改用 ${entry.supersededBy} 取详情。`);
+    else if (entry.discoveryOnly) limits.push(`仅供发现：${String(entry.discoveryReason || '需核实请求契约').slice(0, 80)}`);
+    else if (entry.authOnly) limits.push('由 xhy_auth 登录流程处理，普通工具不可执行。');
+    else if (entry.effect !== 'read' && !readOnlyDiscovery) {
+      limits.push(entry.kind === 'workflow'
+        ? `属性为 ${entry.effect}，执行前须确认，由 xhy_workflow 受理。`
+        : `属性为 ${entry.effect}，执行前须确认，由 xhy_write 受理。`);
+    }
+    let usage;
+    if (entry.supersededBy) usage = `xhy_find(ops=["${entry.supersededBy}"])`;
+    else if (discoverOnly) usage = `不可直接执行，仅 xhy_find(ops=["${entry.id}"]) 看详情`;
+    else if (readOnlyDiscovery) {
+      usage = `xhy_find(ops=["${entry.id}"]) 仅查看详情`;
+      limits.push('只读意图：读写属性未核实，未提供执行方式。');
+    } else if (entry.kind === 'workflow') usage = `xhy_workflow(name="${entry.id}", params={…})`;
+    else if (entry.effect === 'read') usage = `xhy_read(op="${entry.id}", …)`;
+    else usage = `xhy_write(op="${entry.id}", …)`;
+    const params = entry.supersededBy ? null : declaredParams(entry);
+    const sig = entry.sig && entry.sig.length > 400 ? `${entry.sig.slice(0, 400)}…` : entry.sig;
+    return {
+      id: entry.id,
+      kind: entry.kind,
+      domain: entry.domain,
+      effect: entry.effect,
+      summary: entry.summary,
+      ...(params ? { params } : {}),
+      usage,
+      ...(sig ? { sig } : {}),
+      ...(limits.length ? { limits } : {}),
+    };
+  }
+
+  // C1: a compact contract-first candidate list so a known business task takes one search step.
+  function compactCandidates({ query = '', domain, service, effect, limit = 3 } = {}) {
+    const keyword = String(query || '').trim();
+    const explicitEffect = effect && effect !== 'all' ? effect : undefined;
+    const readIntent = !explicitEffect && (
+      QUESTION_INTENT_RE.test(keyword) || PASSIVE_STATE_RE.test(keyword)
+      || (READ_NOUN_RE.test(keyword) && !MUTATION_VERB_RE.test(keyword))
+    );
+    const ranking = explicitEffect || readIntent ? null : actionMatcher(keyword);
+    const memberImport = MEMBER_IMPORT_RE.test(keyword);
+    const result = find({ query: memberImport ? '导入会员' : keyword, domain, service, effect: explicitEffect, limit: ranking || readIntent ? 15 : limit });
+    let items = readIntent
+      ? result.items.filter(item => item.effect !== 'reversible' && item.effect !== 'irreversible')
+      : result.items;
+    if (readIntent && /会员(?:名单)?(?:批量)?导入/.test(keyword)) {
+      const checks = new Set(['user.memberList', 'workflow.member.reconcile']);
+      items.sort((a, b) => Number(checks.has(b.id)) - Number(checks.has(a.id)));
+    }
+    if (ranking) {
+      // C4: an explicit import/export/create request must surface the matching operation first.
+      items = items.map((entry, index) => ({ entry, index, hit: entryMatchesAction(entry, ranking) ? 1 : 0 }))
+        .sort((left, right) => right.hit - left.hit || left.index - right.index)
+        .map(item => item.entry);
+    }
+    items = items.slice(0, limit);
+    return JSON.stringify({
+      mode: 'candidates',
+      catalogRev,
+      scope: { domain: domain || 'all', service: service || 'all', effect: explicitEffect || 'all', ...(readIntent ? { intent: 'read' } : {}) },
+      matched: result.totalMatched,
+      showing: items.length,
+      items: items.map(item => compactItem(item, { readIntent })),
+    });
+  }
+
   function details(ops) {
     const items = [...new Set(ops)].map(id => {
       const entry = lookup({ op: id });
@@ -389,6 +529,7 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
     overview,
     domainTable,
     candidates,
+    compactCandidates,
     details,
     getFullIndex,
   };

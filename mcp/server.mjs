@@ -326,13 +326,21 @@ export function createMcpServer({
 
   const toolMap = new Map(tools.map(t => [t.name, t]));
 
+  // C4: identity errors carry the candidate identities the user needs to choose from.
+  const CANDIDATE_ERRORS = {
+    ASSOCIATION_CONFIRMATION_REQUIRED: '请先向用户确认目标协会，再仅传入确认后的唯一 shId（及对应 chamber）重新调用。',
+    AMBIGUOUS_IDENTITY: '请向用户确认唯一的分会与管理员身份，再补传 branchId/adminId 后重试。',
+    AMBIGUOUS_ASSOCIATION: '请向用户确认唯一的目标协会，再补传 shId 后重试。',
+    AMBIGUOUS_MMS: '请向用户确认唯一的申请人身份，再补传 userId/memberId/offerId 后重试。',
+  };
+
   function formatToolError(err) {
     const message = redact(err?.message || String(err));
     const payload = { ok: false, error: message };
     if (err?.code) payload.code = String(err.code);
-    if (err?.code === 'ASSOCIATION_CONFIRMATION_REQUIRED' && Array.isArray(err.candidates)) {
+    if (Array.isArray(err?.candidates) && CANDIDATE_ERRORS[err.code]) {
       payload.candidates = toLosslessJson(err.candidates);
-      payload.nextStep = '请先向用户确认目标协会，再仅传入确认后的唯一 shId（及对应 chamber）重新调用。';
+      payload.nextStep = CANDIDATE_ERRORS[err.code];
     }
     return {
       isError: true,

@@ -12,6 +12,7 @@ import { runInNewContext } from 'node:vm';
 import { apply, createApiHandler, createRuntime, createXhyTools } from '../dsh-plugin/index.mjs';
 import { isHostApproved } from '../dsh-plugin/src/approval.mjs';
 import { createCatalogIndex } from '../dsh-plugin/src/catalog.mjs';
+import { buildRecords, readWorkbook, writeXlsxTable } from '../dsh-plugin/src/table-io.mjs';
 import { installCatalogDelivery } from '../dsh-plugin/src/catalog-delivery.mjs';
 import { redact } from '../dsh-plugin/src/dpapi.mjs';
 import { createWriteLedger } from '../dsh-plugin/src/ledger.mjs';
@@ -3114,4 +3115,719 @@ test('C1, C4, C5: compose_apply guards empty modules replace_all, preserves keep
   const recreatedL2 = state.modules.find(m => m.showType === 0 && m.parentId === recreatedL1.id);
   const recreatedL3 = state.modules.find(m => m.showType === 3 && m.parentId === recreatedL2.id);
   assert.ok(recreatedL1 && recreatedL2 && recreatedL3);
+});
+
+test('C1, C4, C6: member roster reconcile binds one identity, refuses incomplete member data, and masks personal data', async () => {
+  const { dir, credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const FIELD_PAGES = [
+    { pageName: '会员信息', fields: [
+      { id: 'f-no', fieldName: '会员编号', originFieldName: 'memberNo' },
+      { id: 'f-job', fieldName: '会员等级', originFieldName: 'jobId' },
+    ] },
+    { pageName: '个人信息', fields: [
+      { id: 'f-name', fieldName: '姓名', originFieldName: 'username' },
+      { id: 'f-mobile', fieldName: '手机号码', originFieldName: 'mobile' },
+      { id: 'f-id', fieldName: '身份证号', originFieldName: 'idCard' },
+    ] },
+  ];
+  const ID_A = '110101199001011234';
+  const ID_C = '110101199003033456';
+  const ID_D = '110101199004044567';
+  const MEMBERS = [
+    { memberId: '1001', username: '甲某', memberName: '甲某', mobile: '138****0001', fieldAnswers: { 'f-name': [{ answer: '甲某' }], 'f-mobile': [{ answer: '13800000001' }], 'f-id': [{ answer: ID_A }], 'f-no': [{ answer: 'M001' }] } },
+    { memberId: '1002', username: '乙某', memberName: '乙某', mobile: '138****0002', fieldAnswers: { 'f-name': [{ answer: '乙某' }], 'f-mobile': [{ answer: '13800000002' }], 'f-no': [{ answer: 'M002' }] } },
+    { memberId: '1003', username: '丙某', memberName: '丙某', mobile: '138****0003', fieldAnswers: { 'f-name': [{ answer: '丙某' }], 'f-mobile': [{ answer: '13800000003' }], 'f-id': [{ answer: ID_C }], 'f-no': [{ answer: 'M003' }] } },
+    { memberId: '1004', username: '丁某', memberName: '丁某', mobile: '138****0004', fieldAnswers: { 'f-name': [{ answer: '丁某' }], 'f-mobile': [{ answer: '13800000004' }], 'f-id': [{ answer: ID_D }], 'f-no': [{ answer: 'M004' }] } },
+  ];
+  const makeFetcher = ({ requests, pages }) => async (url, init) => {
+    const parsed = new URL(url);
+    const body = init.body ? JSON.parse(init.body) : {};
+    if (parsed.pathname === '/admin/user/memberFields') {
+      requests.push({ path: parsed.pathname, shId: parsed.searchParams.get('shId') });
+      return Response.json({ errno: 0, data: FIELD_PAGES });
+    }
+    if (parsed.pathname === '/admin/user/memberList') {
+      requests.push({ path: parsed.pathname, shId: body.shId, page: body.page, size: body.size });
+      const page = Number(body.page);
+      if (pages === 'incomplete') {
+        return Response.json({ errno: 0, data: { count: 4, list: page === 1 ? MEMBERS.slice(0, 2) : [] } });
+      }
+      if (pages === 'changed') {
+        return Response.json({ errno: 0, data: { count: page === 1 ? 4 : 5, list: page === 1 ? MEMBERS.slice(0, 2) : [] } });
+      }
+      return Response.json({ errno: 0, data: { count: MEMBERS.length, list: page === 1 ? MEMBERS : [] } });
+    }
+    return Response.json({ errno: 0, data: {} });
+  };
+
+  const rosterFile = path.join(dir, 'roster.xlsx');
+  writeXlsxTable(rosterFile, {
+    columns: ['序号', '姓名', '身份证号', '手机号码', '会员编号'],
+    records: [
+      { 序号: '1', 姓名: '甲某', 身份证号: ID_A, 手机号码: '13800000001', 会员编号: 'M999' },
+      { 序号: '2', 姓名: '甲某', 身份证号: ID_A, 手机号码: '13800000001', 会员编号: 'M001' },
+      { 序号: '3', 姓名: '乙某', 身份证号: '', 手机号码: '13800000002', 会员编号: 'M002' },
+      { 序号: '4', 姓名: '丙某', 身份证号: ID_C, 手机号码: '13800000004', 会员编号: 'M003' },
+      { 序号: '5', 姓名: '甲某', 身份证号: '', 手机号码: '', 会员编号: '' },
+      { 序号: '6', 姓名: '戊某', 身份证号: '110101199006066789', 手机号码: '13900000009', 会员编号: 'M006' },
+    ],
+  });
+
+  const requests = [];
+  const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: makeFetcher({ requests, pages: 'ok' }) });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '测试协会', adminName: '甲', token: 'tok-reconcile', version: '5.10.0' });
+  runtime.credStore.saveAdminSession({ shId: '999', branchId: '0', adminId: '2002', chamberName: '另一协会', adminName: '乙', token: 'tok-other', version: '5.10.0' });
+  const workflow = createXhyTools(runtime).find(tool => tool.name === 'xhy_workflow');
+  const result = await workflow.execute({ name: 'workflow.member.reconcile', params: { chamber: '测试协会', inputFile: rosterFile } }, { agent: { id: 'reconcile' } });
+  assert.equal(result.ok, true);
+  assert.equal(result.complete, true);
+  assert.deepEqual(result.matches, { byIdCard: 2, byMobileAndName: 1, missing: 1, review: 2 });
+  assert.equal(result.flags.memberNoMismatch, 1);
+  assert.equal(result.source.duplicateRows, 1);
+  assert.equal(result.report.verified, true);
+  assert.ok(fs.existsSync(result.report.path));
+  assert.ok(requests.every(request => request.shId === '806'), 'every business read stays on the confirmed association');
+  const text = JSON.stringify(result);
+  for (const secret of [ID_A, ID_C, ID_D, '13800000001', '13800000003', '13800000004']) {
+    assert.ok(!text.includes(secret), `summary must not contain ${secret}`);
+  }
+  const table = buildRecords(readWorkbook(result.report.path).rows, 1);
+  assert.equal(table.records.length, 6);
+  const byRow = new Map(table.records.map(row => [Number(row['原始行号']), row]));
+  assert.equal(byRow.get(2)['核对结果'], '已匹配');
+  assert.equal(byRow.get(3)['核对结果'], '已匹配');
+  assert.equal(byRow.get(4)['核对结果'], '已匹配');
+  assert.equal(byRow.get(5)['核对结果'], '待复核');
+  assert.equal(byRow.get(6)['核对结果'], '待复核');
+  assert.equal(byRow.get(7)['核对结果'], '未找到');
+  assert.match(byRow.get(2)['证件号'], /^110101\*+1234$/);
+  assert.equal(byRow.get(2)['手机号'], '138****0001');
+
+  for (const [pages, reason] of [['incomplete', /empty-page/], ['changed', /server-total-changed|总数/]]) {
+    const { credRoot: c2, stateDir: s2 } = makeTempEnv();
+    const rt = createRuntime({ credRoot: c2, stateDir: s2, protectFn: fakeProtect, fetcher: makeFetcher({ requests: [], pages }) });
+    rt.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '测试协会', adminName: '甲', token: 'tok-reconcile', version: '5.10.0' });
+    const wf = createXhyTools(rt).find(tool => tool.name === 'xhy_workflow');
+    const incomplete = await wf.execute({ name: 'workflow.member.reconcile', params: { chamber: '测试协会', inputFile: rosterFile } }, { agent: { id: 'reconcile' } });
+    assert.equal(incomplete.ok, false);
+    assert.equal(incomplete.complete, false);
+    assert.equal(incomplete.code, 'MEMBER_LIST_INCOMPLETE');
+    assert.match(incomplete.message, reason);
+    assert.equal(incomplete.report, undefined);
+  }
+});
+
+test('C4: xhy_read steps stop before dispatching when a step reference is missing or ambiguous', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [];
+  let jobs = [{ id: '1', name: '普通会员' }, { id: '2', name: '高级会员' }];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/admin/job/listV2') return Response.json({ errno: 0, data: jobs });
+      if (parsed.pathname === '/admin/user/memberList') {
+        calls.push(JSON.parse(init.body));
+        return Response.json({ errno: 0, data: { count: 1, list: [{ memberId: '1', username: '甲' }] } });
+      }
+      return Response.json({ errno: 0, data: {} });
+    },
+  });
+  runtime.credStore.saveAdminSession({ shId: '989', branchId: '0', adminId: '5001', chamberName: '测试协会', adminName: '甲', token: 'tok-step', version: '5.10.0' });
+  const read = createXhyTools(runtime).find(tool => tool.name === 'xhy_read');
+
+  await assert.rejects(() => read.execute({
+    chamber: '测试协会',
+    steps: [
+      { as: 'jobs', op: 'job.listV2', params: {} },
+      { as: 'members', op: 'user.memberList', params: { keyword: '$steps.jobs.notAField' } },
+    ],
+  }, { agent: { id: 'step' } }), { code: 'STEP_REFERENCE_MISSING' });
+  assert.equal(calls.length, 0, 'no business request may follow an unresolved reference');
+
+  jobs = [{ id: '2', name: '高级会员' }, { id: '3', name: '高级会员' }];
+  await assert.rejects(() => read.execute({
+    chamber: '测试协会',
+    steps: [
+      { as: 'jobs', op: 'job.listV2', params: {} },
+      { as: 'members', op: 'user.memberList', params: { jobId: '$find(steps.jobs, name, 高级会员, id)' } },
+    ],
+  }, { agent: { id: 'step' } }), { code: 'STEP_REFERENCE_AMBIGUOUS' });
+  assert.equal(calls.length, 0, 'an ambiguous lookup must not pick the first row and dispatch');
+
+  await assert.rejects(() => read.execute({
+    steps: [{ as: 'mixed', action: 'readTable', inputFile: path.join(credRoot, 'missing.xlsx'), op: 'job.listV2' }],
+  }, { agent: { id: 'step' } }), { code: 'STEP_PLAN_INVALID' });
+  await assert.rejects(() => read.execute({
+    steps: [{ as: 'x', action: 'readTable', inputFile: path.join(credRoot, 'missing.xlsx') }, { as: 'y', action: 'dropTable' }],
+  }, { agent: { id: 'step' } }), { code: 'STEP_ACTION_UNSUPPORTED' });
+});
+
+test('C2, C4: paginated reads stay on the confirmed session and never return a partial set as complete', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const sizes = [];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      const parsed = new URL(url);
+      const body = init.body ? JSON.parse(init.body) : {};
+      if (parsed.pathname === '/admin/user/memberList') {
+        sizes.push(Number(body.size));
+        if (Number(body.page) === 3) return new Response(JSON.stringify({ errno: 401, errmsg: 'expired' }), { status: 401 });
+        const page = Number(body.page);
+        const size = Number(body.size);
+        const list = Array.from({ length: page <= 2 ? size : 0 }, (_, index) => ({ memberId: String(page * 1000 + index) }));
+        return Response.json({ errno: 0, data: { count: 400, list } });
+      }
+      return Response.json({ errno: 0, data: {} });
+    },
+  });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '测试协会', adminName: '甲', token: 'tok-page', version: '5.10.0' });
+  const read = createXhyTools(runtime).find(tool => tool.name === 'xhy_read');
+
+  const limited = await read.execute({
+    chamber: '测试协会',
+    op: 'user.memberList',
+    params: { keyword: '', memberType: 1 },
+    paginate: { size: 500, maxPages: 1, listPath: 'list', totalPath: 'count' },
+    maxItems: 0,
+  }, { agent: { id: 'page' } });
+  assert.equal(sizes[0], 200, 'member page size follows the catalog contract');
+  assert.equal(limited.complete, false);
+  assert.equal(limited.stopReason, 'page-limit');
+
+  let expired = false;
+  const runtime2 = createRuntime({
+    credRoot: path.join(credRoot, 'expired'), stateDir: path.join(stateDir, 'expired'), protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      const parsed = new URL(url);
+      const body = init.body ? JSON.parse(init.body) : {};
+      if (parsed.pathname === '/admin/user/memberList') {
+        if (Number(body.page) === 2) return Response.json({ errno: 401, errmsg: 'expired' });
+        return Response.json({ errno: 0, data: { count: 400, list: Array.from({ length: 200 }, (_, index) => ({ memberId: String(index) })) } });
+      }
+      return Response.json({ errno: 0, data: {} });
+    },
+  });
+  runtime2.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '测试协会', adminName: '甲', token: 'tok-page', version: '5.10.0' });
+  const read2 = createXhyTools(runtime2).find(tool => tool.name === 'xhy_read');
+  await assert.rejects(() => read2.execute({
+    chamber: '测试协会',
+    op: 'user.memberList',
+    params: { keyword: '', memberType: 1 },
+    paginate: { size: 200, maxPages: 10, listPath: 'list', totalPath: 'count' },
+  }, { agent: { id: 'page' } }), err => { expired = err.code === 'SESSION_EXPIRED'; return expired; });
+  assert.equal(expired, true);
+});
+
+test('C4: steps inherit the confirmed association and stop before cross-identity data use', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      const parsed = new URL(url);
+      const body = init.body ? JSON.parse(init.body) : {};
+      if (parsed.pathname === '/admin/user/memberList') {
+        calls.push({ shId: body.shId, jobId: body.jobId });
+        return Response.json({ errno: 0, data: { count: 1, list: [{ memberId: '1001', username: '会员' }] } });
+      }
+      return Response.json({ errno: 0, data: {} });
+    },
+  });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '甲协会', adminName: '甲', token: 'tok-a', version: '5.10.0' });
+  runtime.credStore.saveAdminSession({ shId: '202', branchId: '0', adminId: '2002', chamberName: '乙协会', adminName: '乙', token: 'tok-b', version: '5.10.0' });
+  const askUser = async ({ questions }) => ({
+    answers: [{ id: 'association', selected: [questions[0].options.find(option => option.label.includes('甲协会')).label] }],
+  });
+  const read = createXhyTools({ ...runtime, askUser }).find(tool => tool.name === 'xhy_read');
+  const paged = { size: 200, maxPages: 1, listPath: 'list', totalPath: 'count' };
+  const pipeline = await read.execute({
+    chamber: '甲协会', shId: '202',
+    steps: [
+      { as: 'first', op: 'user.memberList', params: { page: 1, size: 200 }, paginate: paged, returnData: false },
+      { as: 'second', op: 'user.memberList', params: { jobId: '$steps.first.totalFetched' } },
+    ],
+  }, { agent: { id: 'step-scope' } });
+  assert.deepEqual(calls.map(call => call.shId), ['806', '806']);
+  assert.equal(calls[1].jobId, 1);
+  assert.deepEqual(pipeline.pipeline.map(step => step.identity.shId), ['806', '806']);
+
+  calls.length = 0;
+  await assert.rejects(() => read.execute({
+    chamber: '甲协会',
+    steps: [
+      { as: 'first', op: 'user.memberList', params: { page: 1, size: 200 }, paginate: paged, returnData: false },
+      { as: 'second', op: 'user.memberList', chamber: '乙协会', params: { jobId: '$steps.first.totalFetched' } },
+    ],
+  }, { agent: { id: 'step-scope' } }), err => err.code === 'STEP_IDENTITY_MISMATCH' && err.step === 'second');
+  assert.ok(!calls.some(call => call.shId === '202'), 'cross-identity consumption must stop before dispatch');
+  assert.equal(calls.length, 1);
+});
+
+test('C6: local table steps redact credential-like columns in samples, hidden results and exports', async () => {
+  const { dir, credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: async () => Response.json({ errno: 0, data: {} }) });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '甲协会', adminName: '甲', token: 'tok-local', version: '5.10.0' });
+  const read = createXhyTools(runtime).find(tool => tool.name === 'xhy_read');
+  const table = path.join(dir, 'secrets.xlsx');
+  writeXlsxTable(table, {
+    columns: ['姓名', 'password', 'token', '手机号码'],
+    records: [
+      { 姓名: '甲某', password: 'PWD-MARK-1', token: 'TOK-MARK-2', 手机号码: '13800000001' },
+      { 姓名: '乙某', password: 'PWD-MARK-3', token: 'TOK-MARK-4', 手机号码: '13800000002' },
+    ],
+  });
+  const shown = await read.execute({ chamber: '甲协会', steps: [{ as: 't', action: 'readTable', inputFile: table, maxItems: 5 }] }, { agent: { id: 'redact' } });
+  assert.deepEqual(shown.pipeline[0].sensitiveColumns.sort(), ['password', 'token']);
+  assert.deepEqual(shown.pipeline[0].data.sample.map(row => row.password), ['[REDACTED]', '[REDACTED]']);
+  for (const marker of ['PWD-MARK', 'TOK-MARK']) assert.ok(!JSON.stringify(shown).includes(marker));
+
+  const hidden = await read.execute({
+    chamber: '甲协会',
+    steps: [
+      { as: 't', action: 'readTable', inputFile: table, returnData: false },
+      { as: 'cards', action: 'deduplicate', source: '$steps.t.rows', key: '姓名', maxItems: 20, returnData: false },
+    ],
+  }, { agent: { id: 'redact' } });
+  assert.equal(hidden.pipeline[1].saved, true);
+  assert.equal(hidden.pipeline[1].data, undefined);
+  for (const marker of ['PWD-MARK', 'TOK-MARK']) assert.ok(!JSON.stringify(hidden).includes(marker));
+
+  await assert.rejects(() => read.execute({
+    chamber: '甲协会',
+    steps: [
+      { as: 't', action: 'readTable', inputFile: table, returnData: false },
+      { as: 'cards', action: 'deduplicate', source: '$steps.t.rows', key: 'password' },
+    ],
+  }, { agent: { id: 'redact' } }), { code: 'STEP_SENSITIVE_KEY' });
+
+  const exported = await read.execute({
+    chamber: '甲协会',
+    steps: [
+      { as: 't', action: 'readTable', inputFile: table, returnData: false },
+      { as: 'out', action: 'export', source: '$steps.t.rows', columns: ['姓名', 'password', 'token'], fileName: 'secrets-export.xlsx', maxItems: 0 },
+    ],
+  }, { agent: { id: 'redact' } });
+  const fileText = JSON.stringify(readWorkbook(exported.pipeline[1].filePath).rows);
+  for (const marker of ['PWD-MARK', 'TOK-MARK']) assert.ok(!fileText.includes(marker));
+});
+test('C4: layered chamber/shId selectors ask once and stay on the confirmed association', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      const parsed = new URL(url);
+      const body = init.body ? JSON.parse(init.body) : {};
+      if (parsed.pathname === '/admin/user/memberList') {
+        calls.push(body.shId);
+        return Response.json({ errno: 0, data: { count: 1, list: [{ memberId: '1001' }] } });
+      }
+      return Response.json({ errno: 0, data: {} });
+    },
+  });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '甲协会', adminName: '甲', token: 'tok-a', version: '5.10.0' });
+  runtime.credStore.saveAdminSession({ shId: '202', branchId: '0', adminId: '2002', chamberName: '乙协会', adminName: '乙', token: 'tok-b', version: '5.10.0' });
+  const deferred = Promise.withResolvers();
+  let asked = null;
+  const read = createXhyTools({ ...runtime, askUser: request => { asked = request; return deferred.promise; } }).find(tool => tool.name === 'xhy_read');
+  const running = read.execute({
+    chamber: '甲协会',
+    steps: [
+      { as: 'first', op: 'user.memberList', shId: '202' },
+      { as: 'second', op: 'user.memberList' },
+    ],
+  }, { agent: { id: 'layered' } });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(asked, 'outer chamber and first-step shId conflict must be confirmed');
+  assert.deepEqual(calls, [], 'no business request before the layered confirmation');
+  const label = asked.questions[0].options.find(option => option.label.includes('甲协会')).label;
+  deferred.resolve({ answers: [{ id: 'association', selected: [label] }] });
+  const result = await running;
+  assert.deepEqual(calls, ['806', '806']);
+  assert.deepEqual(result.pipeline.map(step => step.identity.shId), ['806', '806']);
+});
+
+test('C6: Cookie, Authorization and sms/verify code columns never reach samples or exports', async () => {
+  const { dir, credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: async () => Response.json({ errno: 0, data: {} }) });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '甲协会', adminName: '甲', token: 'tok-local', version: '5.10.0' });
+  const read = createXhyTools(runtime).find(tool => tool.name === 'xhy_read');
+  const table = path.join(dir, 'credentials.xlsx');
+  writeXlsxTable(table, {
+    columns: ['姓名', 'Cookie', 'Authorization', 'sms_code', 'verify_code', '手机号码'],
+    records: [
+      { 姓名: '甲某', Cookie: 'COOKIE-MARK-1', Authorization: 'AUTH-MARK-1', sms_code: 'SMS-MARK-1', verify_code: 'VERIFY-MARK-1', 手机号码: '13800000001' },
+      { 姓名: '乙某', Cookie: 'COOKIE-MARK-2', Authorization: 'AUTH-MARK-2', sms_code: 'SMS-MARK-2', verify_code: 'VERIFY-MARK-2', 手机号码: '13800000002' },
+    ],
+  });
+  const markers = ['COOKIE-MARK', 'AUTH-MARK', 'SMS-MARK', 'VERIFY-MARK'];
+  const shown = await read.execute({ chamber: '甲协会', steps: [{ as: 't', action: 'readTable', inputFile: table, maxItems: 2 }] }, { agent: { id: 'c6b' } });
+  assert.deepEqual(shown.pipeline[0].sensitiveColumns.sort(), ['Authorization', 'Cookie', 'sms_code', 'verify_code'].sort());
+  for (const marker of markers) assert.ok(!JSON.stringify(shown).includes(marker));
+
+  const exported = await read.execute({
+    chamber: '甲协会',
+    steps: [
+      { as: 't', action: 'readTable', inputFile: table, returnData: false },
+      { as: 'out', action: 'export', source: '$steps.t.rows', fileName: 'credentials-export.xlsx', maxItems: 0 },
+    ],
+  }, { agent: { id: 'c6b' } });
+  const fileText = JSON.stringify(readWorkbook(exported.pipeline[1].filePath).rows);
+  for (const marker of markers) assert.ok(!fileText.includes(marker));
+});
+
+test('C4: MCP returns the ambiguous identity candidates without credentials', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: async () => Response.json({ errno: 0, data: {} }) });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '甲协会', adminName: '甲', token: 'tok-amb-a', version: '5.10.0' });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1002', chamberName: '甲协会', adminName: '甲二', token: 'tok-amb-b', version: '5.10.0' });
+  const server = createMcpServer({ runtime, desktopApproval: false });
+  await server.handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {} } });
+  const reply = await server.handleMessage({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'xhy_read', arguments: { chamber: '甲协会', op: 'user.memberList', params: {} } },
+  });
+  assert.equal(reply.result.isError, true);
+  const payload = JSON.parse(reply.result.content[0].text);
+  assert.equal(payload.code, 'AMBIGUOUS_IDENTITY');
+  assert.equal(payload.candidates.length, 2);
+  assert.ok(payload.candidates.every(candidate => candidate.shId === '806' && candidate.adminId));
+  assert.match(payload.nextStep, /分会与管理员/);
+  assert.ok(!JSON.stringify(payload).includes('tok-amb'));
+});
+test('C4: repeating the same association number inherits the confirmed branch and administrator', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      const parsed = new URL(url);
+      const body = init.body ? JSON.parse(init.body) : {};
+      if (parsed.pathname === '/admin/user/memberList') {
+        calls.push({ branchId: body.branchId === undefined ? '' : String(body.branchId) });
+        return Response.json({ errno: 0, data: { count: 1, list: [{ memberId: '1001' }] } });
+      }
+      return Response.json({ errno: 0, data: {} });
+    },
+  });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '6', adminId: '1002', chamberName: '甲协会', adminName: '甲分会', token: 'tok-branch', version: '5.10.0' });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '甲协会', adminName: '甲总会', token: 'tok-main', version: '5.10.0' });
+  const defaultAssociation = { shId: '806', branchId: '0', adminId: '1001', chamberName: '甲协会' };
+  const read = createXhyTools({ ...runtime, workbenchSessions: { get: () => defaultAssociation } }).find(tool => tool.name === 'xhy_read');
+  const paged = { size: 200, maxPages: 1, listPath: 'list', totalPath: 'count' };
+  const result = await read.execute({
+    shId: '806', branchId: '6', adminId: '1002',
+    steps: [
+      { as: 'first', op: 'user.memberList', params: { page: 1, size: 200 }, paginate: paged, returnData: false },
+      { as: 'repeat-id', op: 'user.memberList', shId: '806', params: { page: 1, size: 1 } },
+      { as: 'repeat-name', op: 'user.memberList', chamber: '甲协会', params: { page: 1, size: 1 } },
+      { as: 'with-ref', op: 'user.memberList', shId: '806', params: { jobId: '$steps.first.totalFetched' } },
+    ],
+  }, { agent: { id: 'repeat' } });
+  assert.deepEqual(calls.map(call => call.branchId), ['6', '6', '6', '6']);
+  assert.deepEqual(result.pipeline.map(step => step.identity.adminId), ['1002', '1002', '1002', '1002']);
+  assert.deepEqual(result.pipeline.map(step => step.identity.branchId), ['6', '6', '6', '6']);
+});
+
+test('C6: spaced and permanently encoded credential column names are redacted and rejected as keys', async () => {
+  const { dir, credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: async () => Response.json({ errno: 0, data: {} }) });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '甲协会', adminName: '甲', token: 'tok-local', version: '5.10.0' });
+  const read = createXhyTools(runtime).find(tool => tool.name === 'xhy_read');
+  const table = path.join(dir, 'spaced.xlsx');
+  const columns = ['姓名', 'permanent_code', 'keyBytes', '密 码', '验 证 码', '私 钥', '验_证_码', '密-码'];
+  writeXlsxTable(table, {
+    columns,
+    records: [{
+      姓名: '甲某', permanent_code: 'PERM-MARK-1', keyBytes: 'KEY-MARK-1', '密 码': 'CN-PWD-MARK-1',
+      '验 证 码': 'CN-SMS-MARK-1', '私 钥': 'CN-KEY-MARK-1', '验_证_码': 'CN-UNDER-MARK-1', '密-码': 'CN-DASH-MARK-1',
+    }],
+  });
+  const markers = ['PERM-MARK', 'KEY-MARK', 'CN-PWD-MARK', 'CN-SMS-MARK', 'CN-KEY-MARK', 'CN-UNDER-MARK', 'CN-DASH-MARK'];
+  const shown = await read.execute({ chamber: '甲协会', steps: [{ as: 't', action: 'readTable', inputFile: table, maxItems: 1 }] }, { agent: { id: 'c6c' } });
+  const sensitive = shown.pipeline[0].sensitiveColumns;
+  for (const column of ['permanent_code', 'keyBytes', '密 码', '验 证 码', '私 钥', '验_证_码', '密-码']) {
+    assert.ok(sensitive.includes(column), `${column} must be treated as sensitive`);
+  }
+  for (const marker of markers) assert.ok(!JSON.stringify(shown).includes(marker), `summary leaked ${marker}`);
+  const exported = await read.execute({
+    chamber: '甲协会',
+    steps: [
+      { as: 't', action: 'readTable', inputFile: table, returnData: false },
+      { as: 'out', action: 'export', source: '$steps.t.rows', fileName: 'spaced-export.xlsx', maxItems: 0 },
+    ],
+  }, { agent: { id: 'c6c' } });
+  const fileText = JSON.stringify(readWorkbook(exported.pipeline[1].filePath).rows);
+  for (const marker of markers) assert.ok(!fileText.includes(marker), `export leaked ${marker}`);
+  await assert.rejects(() => read.execute({
+    chamber: '甲协会',
+    steps: [
+      { as: 't', action: 'readTable', inputFile: table, returnData: false },
+      { as: 'd', action: 'groupBy', source: '$steps.t.rows', key: '密 码' },
+    ],
+  }, { agent: { id: 'c6c' } }), { code: 'STEP_SENSITIVE_KEY' });
+  const normalKey = await read.execute({
+    chamber: '甲协会',
+    steps: [
+      { as: 't', action: 'readTable', inputFile: table, returnData: false },
+      { as: 'd', action: 'groupBy', source: '$steps.t.rows', key: '姓名', returnData: false },
+    ],
+  }, { agent: { id: 'c6c' } });
+  assert.equal(normalKey.pipeline[1].totalGroups, 1);
+});
+test('C4: switching service inside steps keeps the confirmed association and restores the admin branch', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const requests = [];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      const parsed = new URL(url);
+      const body = init.body ? JSON.parse(init.body) : {};
+      if (parsed.pathname === '/admin/user/memberList') {
+        requests.push({ kind: 'admin', shId: String(body.shId), branchId: String(body.branchId ?? '') });
+        return Response.json({ errno: 0, data: { count: 1, list: [{ memberId: '1' }] } });
+      }
+      if (/\/chamberConfig\/formConfig$/.test(parsed.pathname)) {
+        requests.push({ kind: 'super-field', shId: String(parsed.searchParams.get('shId') || '') });
+        return Response.json({ errno: 0, data: { fields: [] } });
+      }
+      return Response.json({ errno: 0, data: {} });
+    },
+  });
+  runtime.credStore.saveAdminSession({ shId: '101', branchId: '6', adminId: '124', chamberName: '甲协会', adminName: '甲分会', token: 'tok-branch', version: '5.10.0' });
+  runtime.credStore.saveAdminSession({ shId: '101', branchId: '0', adminId: '11', chamberName: '甲协会', adminName: '甲总会', token: 'tok-main', version: '5.10.0' });
+  runtime.credStore.saveAdminSession({ shId: '202', branchId: '0', adminId: '22', chamberName: '乙协会', adminName: '乙', token: 'tok-other', version: '5.10.0' });
+  runtime.credStore.saveSuperSession({ token: 'super-token-fixture' });
+  const workbench = { get: () => ({ shId: '101', branchId: '0', adminId: '11', chamberName: '甲协会' }) };
+  const read = createXhyTools({ ...runtime, workbenchSessions: workbench }).find(tool => tool.name === 'xhy_read');
+  const page = { size: 200, maxPages: 1, listPath: 'list', totalPath: 'count' };
+
+  const branch = await read.execute({ shId: '101', branchId: '6', adminId: '124', steps: [
+    { as: 'a', op: 'user.memberList', params: { page: 1, size: 200 }, paginate: page, returnData: false },
+    { as: 'b', op: 'super.field.formConfig' },
+    { as: 'c', op: 'user.memberList', params: { page: 1, size: 200 }, paginate: page, returnData: false },
+  ] }, { agent: { id: 'service-switch' } });
+  assert.deepEqual(requests.map(item => `${item.kind}:${item.shId}`), ['admin:101', 'super-field:101', 'admin:101']);
+  assert.deepEqual(requests.filter(item => item.kind === 'admin').map(item => item.branchId), ['6', '6']);
+  assert.deepEqual(branch.pipeline.map(step => step.identity?.branchId), ['6', undefined, '6']);
+  assert.deepEqual(branch.pipeline.map(step => step.identity?.adminId), ['124', undefined, '124']);
+
+  requests.length = 0;
+  const other = await read.execute({ shId: '202', steps: [
+    { as: 'a', op: 'user.memberList', params: { page: 1, size: 200 }, paginate: page, returnData: false },
+    { as: 'b', op: 'super.field.formConfig' },
+  ] }, { agent: { id: 'service-switch' } });
+  assert.deepEqual(requests.map(item => item.shId), ['202', '202']);
+  assert.ok(!requests.some(item => item.shId === '101'));
+  assert.deepEqual(other.pipeline.map(step => step.identity?.shId), ['202', '202']);
+
+  const config = { op: 'super.field.formConfig' };
+  const members = { op: 'user.memberList' };
+  const sub = { branchId: '6', adminId: '124' };
+  for (const args of [
+    { ...sub, steps: [config, members] },
+    { steps: [config, { ...members, ...sub }] },
+    { ...sub, steps: [config, { ...members, chamber: '甲协会' }] },
+    { ...sub, steps: [config, { ...members, shId: '202' }, { ...members, shId: '101' }] },
+  ]) {
+    requests.length = 0;
+    const result = await read.execute({ shId: '101', ...args });
+    assert.equal(result.pipeline.at(-1).identity.adminId, '124');
+    assert.equal(requests.at(-1).branchId, '6');
+  }
+  requests.length = 0;
+  await assert.rejects(read.execute({ shId: '101', steps: [config, { ...members, adminId: '999' }] }), { code: 'SESSION_NOT_FOUND' });
+  assert.deepEqual(requests.map(r => r.kind), ['super-field']);
+});
+
+test('C4: conflicting association name and id are confirmed before MMS applicant resolution', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const requests = [];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async url => {
+      const parsed = new URL(url);
+      if (/\/mms\/declaration\/projectType\/projectTypes$/.test(parsed.pathname)) {
+        requests.push(String(parsed.searchParams.get('shId') || ''));
+        return Response.json({ errno: 0, data: [] });
+      }
+      return Response.json({ errno: 0, data: {} });
+    },
+  });
+  runtime.credStore.saveAdminSession({ shId: '101', branchId: '0', adminId: '11', chamberName: '甲协会', adminName: '甲', token: 'tok-a', version: '5.10.0' });
+  runtime.credStore.saveAdminSession({ shId: '202', branchId: '0', adminId: '22', chamberName: '乙协会', adminName: '乙', token: 'tok-b', version: '5.10.0' });
+  runtime.credStore.saveMmsSession({ shId: '101', userId: '1001', memberId: '0', offerId: '0', companyId: '0', level: '0', token: 'mms-a-token', zToken: 'z-mms-a' });
+  runtime.credStore.saveMmsSession({ shId: '202', userId: '2002', memberId: '0', offerId: '0', companyId: '0', level: '0', token: 'mms-b-token', zToken: 'z-mms-b' });
+  const deferred = Promise.withResolvers();
+  let asked = null;
+  const read = createXhyTools({ ...runtime, askUser: request => { asked = request; return deferred.promise; } }).find(tool => tool.name === 'xhy_read');
+  const running = read.execute({ chamber: '甲协会', steps: [{ as: 'types', op: 'mms.declaration.projectTypes', shId: '202' }] }, { agent: { id: 'mms-conflict' } });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(asked);
+  assert.deepEqual(requests, []);
+  const label = asked.questions[0].options.find(option => option.label.includes('甲协会')).label;
+  deferred.resolve({ answers: [{ id: 'association', selected: [label] }] });
+  const result = await running;
+  assert.deepEqual(requests, ['101']);
+  assert.equal(result.pipeline[0].identity.shId, '101');
+
+  const server = createMcpServer({ runtime, desktopApproval: false });
+  await server.handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {} } });
+  requests.length = 0;
+  const reply = await server.handleMessage({
+    jsonrpc: '2.0', id: 2, method: 'tools/call',
+    params: { name: 'xhy_read', arguments: { chamber: '甲协会', shId: '202', steps: [{ as: 'types', op: 'mms.declaration.projectTypes' }] } },
+  });
+  const payload = JSON.parse(reply.result.content[0].text);
+  assert.equal(payload.code, 'ASSOCIATION_CONFIRMATION_REQUIRED');
+  assert.equal(payload.candidates.length, 2);
+  assert.deepEqual(requests, []);
+});
+
+test('C6: certKey columns are redacted while pinyin and shipping columns stay ordinary', async () => {
+  const { dir, credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: async () => Response.json({ errno: 0, data: {} }) });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '甲协会', adminName: '甲', token: 'tok-local', version: '5.10.0' });
+  const read = createXhyTools(runtime).find(tool => tool.name === 'xhy_read');
+  const table = path.join(dir, 'cert-keys.xlsx');
+  const sensitive = ['certKey', 'cert_key', 'cert-key', 'privateKey', 'keyBytes', 'permanent_code', '密 码', '验 证 码', 'PIN', 'PIN码', 'login_pin', 'loginPIN', '登录PIN'];
+  const ordinary = ['pinyin', 'memberPinYin', 'shippingAddress', 'shippingNo'];
+  const markers = {
+    certKey: 'CERT1-MARK', cert_key: 'CERT2-MARK', 'cert-key': 'CERT3-MARK', privateKey: 'PRIV-MARK', keyBytes: 'KEYB-MARK',
+    permanent_code: 'PERM-MARK', '密 码': 'CN-PWD-MARK', '验 证 码': 'CN-SMS-MARK',
+    PIN: 'PIN-MARK', PIN码: 'CN-PIN-MARK', login_pin: 'LOGIN-MARK', loginPIN: 'CAMEL-MARK', 登录PIN: 'ZH-MARK',
+    pinyin: 'PINYIN-VALUE', memberPinYin: 'MEMBER-PINYIN', shippingAddress: 'ADDRESS-VALUE', shippingNo: 'SHIPNO-VALUE',
+  };
+  writeXlsxTable(table, { columns: ['姓名', ...sensitive, ...ordinary], records: [{ 姓名: '甲某', ...markers }] });
+  const shown = await read.execute({ chamber: '甲协会', steps: [{ as: 't', action: 'readTable', inputFile: table, maxItems: 1 }] }, { agent: { id: 'c6-cert' } });
+  for (const column of sensitive) assert.ok(shown.pipeline[0].sensitiveColumns.includes(column), `${column} must be sensitive`);
+  for (const column of ordinary) assert.ok(!shown.pipeline[0].sensitiveColumns.includes(column), `${column} must stay ordinary`);
+  const summaryText = JSON.stringify(shown);
+  for (const column of sensitive) assert.ok(!summaryText.includes(markers[column]));
+  for (const column of ordinary) assert.ok(summaryText.includes(markers[column]));
+  await assert.rejects(() => read.execute({
+    chamber: '甲协会',
+    steps: [
+      { as: 't', action: 'readTable', inputFile: table, returnData: false },
+      { as: 'g', action: 'groupBy', source: '$steps.t.rows', key: 'cert_key' },
+    ],
+  }, { agent: { id: 'c6-cert' } }), { code: 'STEP_SENSITIVE_KEY' });
+  const ordinaryKey = await read.execute({
+    chamber: '甲协会',
+    steps: [
+      { as: 't', action: 'readTable', inputFile: table, returnData: false },
+      { as: 'g', action: 'groupBy', source: '$steps.t.rows', key: 'memberPinYin', returnData: false },
+    ],
+  }, { agent: { id: 'c6-cert' } });
+  assert.equal(ordinaryKey.pipeline[1].totalGroups, 1);
+  const exported = await read.execute({ steps: [
+    { action: 'readTable', inputFile: table, returnData: false },
+    { action: 'export', source: '$prev.rows' },
+  ] });
+  const rows = JSON.stringify(readWorkbook(exported.pipeline[1].filePath).rows);
+  for (const key of sensitive) assert.ok(!rows.includes(markers[key]), key);
+  for (const key of ordinary) assert.ok(rows.includes(markers[key]), key);
+  await assert.rejects(read.execute({ steps: [
+    { action: 'readTable', inputFile: table },
+    { action: 'groupBy', source: '$prev.rows', key: 'loginPIN' },
+  ] }), { code: 'STEP_SENSITIVE_KEY' });
+});
+
+test('C2, C4: applicant selection is independent of administrator count and honors the requested user on first use', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [];
+  const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: async url => {
+    calls.push(new URL(url).pathname);
+    return Response.json({ errno: 0, data: [] });
+  } });
+  const store = runtime.credStore;
+  for (const adminId of ['1', '2']) {
+    store.saveAdminSession({ shId: '101', branchId: '0', adminId, chamberName: '甲协会', token: 'fixture-admin' });
+  }
+  for (const [shId, chamberName] of [['101', '甲协会'], ['303', '丙协会']]) {
+    store.saveMmsSession({ shId, chamberName, userId: '321', token: 'fixture-mms', zToken: 'fixture-z' });
+  }
+  const read = createXhyTools(runtime).find(t => t.name === 'xhy_read');
+  const applicant = { op: 'mms.declaration.projectTypes' };
+  for (const [shId, chamber] of [['101', '甲协会'], ['303', '丙协会']]) {
+    const result = await read.execute({ ...applicant, chamber, shId });
+    assert.equal(result.identity.userId, '321');
+    assert.equal(result.identity.shId, shId);
+  }
+  calls.length = 0;
+  await assert.rejects(read.execute({ ...applicant, chamber: '甲协会', shId: '303' }), { code: 'ASSOCIATION_CONFIRMATION_REQUIRED' });
+  assert.deepEqual(calls, []);
+  for (const outer of [true, false]) {
+    calls.length = 0;
+    const selector = { userId: '999' };
+    await assert.rejects(read.execute({
+      shId: '101', adminId: '1', ...(outer ? selector : {}),
+      steps: [{ op: 'user.memberList' }, { ...applicant, ...(outer ? {} : selector) }],
+    }), { code: 'MMS_NOT_FOUND' });
+    assert.deepEqual(calls, ['/admin/user/memberList']);
+  }
+});
+
+test('C4: roster review keeps all possible names regardless of field order and distinguishes a confirmed empty association', async () => {
+  const { dir, credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const name = { id: 'n', fieldName: '姓名', fieldProperty: 'username' };
+  const fields = [name, { id: 'i', fieldName: '身份证号', fieldProperty: 'idCard' }, { id: 'p', fieldName: '手机号', fieldProperty: 'mobile' }];
+  const answers = { n: [{ answer: '甲' }, { answer: '丙' }] };
+  const members = [
+    { memberId: '1', fieldAnswers: answers },
+    { memberId: '2', fieldAnswers: { n: [{ answer: '乙' }], i: [{ answer: '2'.repeat(18) }], p: [{ answer: '12222222222' }] } },
+  ];
+  const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: async url => {
+    const data = new URL(url).pathname.endsWith('memberFields') ? [{ fields }] : { list: members, count: members.length };
+    return Response.json({ errno: 0, data });
+  } });
+  runtime.credStore.saveAdminSession({ shId: '101', branchId: '0', adminId: '1', chamberName: '甲协会', token: 'fixture' });
+  const inputFile = path.join(dir, 'candidates.xlsx');
+  writeXlsxTable(inputFile, { columns: ['姓名', '证件号码', '手机号'], records: [
+    { 姓名: '甲', 证件号码: '1'.repeat(18) }, { 姓名: '甲', 手机号: '11111111111' },
+  ] });
+  const wf = createXhyTools(runtime).find(t => t.name === 'xhy_workflow');
+  const run = () => wf.execute({ name: 'workflow.member.reconcile', params: { inputFile, shId: '101', reverseCompare: true } });
+  const checkReview = async () => {
+    const r = await run();
+    assert.equal(r.matches.review, 2);
+    assert.equal(r.matches.missing, 0);
+    assert.equal(r.reverse.extra, 1);
+    assert.equal(r.report.verified, true);
+  };
+  await checkReview();
+  answers.n.reverse();
+  await checkReview();
+  fields.push({ ...name, id: 'other' });
+  answers.n = [{ answer: '甲' }];
+  answers.other = [{ answer: '甲' }];
+  await checkReview();
+  members.length = 0;
+  const empty = await run();
+  assert.equal(empty.matches.missing, 2);
+  assert.equal(empty.matches.review, 0);
+  assert.match(empty.notes.join(' '), /0 名会员.*2 行未找到/);
+  assert.doesNotMatch(empty.notes.join(' '), /未按未找到处理|进入待复核|没有可比对答案/);
+});
+
+test('C4, C5: compact discovery distinguishes an import request from checking existing results', () => {
+  const catalog = createCatalogIndex();
+  const find = query => JSON.parse(catalog.compactCandidates({ query }));
+  for (const query of ['会员名单导入成功了吗', '查询会员导入结果', '核对会员编号', '比对个人会员', '找不到会员',
+    '哪些会员被禁用了', '审核通过的会员有谁', '官网设置是什么', '查看会员更新记录', '查询已发布的文章列表']) {
+    const r = find(query);
+    assert.equal(r.scope.intent, 'read', query);
+    assert.ok(r.items.length, query);
+    for (const item of r.items) {
+      assert.ok(!['reversible', 'irreversible'].includes(item.effect), query);
+      assert.doesNotMatch(JSON.stringify([item.usage, item.limits]), /xhy_write/, query);
+    }
+  }
+  for (const query of ['导入会员名单', '批量导入会员', '个人会员导入']) {
+    assert.equal(find(query).items[0].id, 'import_exl.import', query);
+  }
+  assert.equal(find('会员列表').items[0].id, 'user.memberList');
+  assert.equal(find('这份名单里哪些人在会员列表里查不到').items[0].id, 'workflow.member.reconcile');
 });

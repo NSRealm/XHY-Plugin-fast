@@ -9,15 +9,16 @@ description: 使用协会易 MCP 工具（xhy_find / xhy_read / xhy_write / xhy_
 
 ## 1. 接口发现（`xhy_find`）
 
-1. **先按域取全表**：明确业务域时只传 `domain`（如 `{"domain":"activity"}`），复合任务可并行读取多个域表；不清楚有哪些域时先无参调用 `xhy_find({})` 查看域概览。
-2. **批量取详情**：选定操作 ID 后，用 `ops` 数组并带上选取时的 `catalogRev` 批量读取参数契约。
-3. **补查兜底**：域不明或域内缺项时，用任务原话传 `query` 跨域补查。
-4. 标记为「仅供发现」的接口不可直接执行；标记为「已迁移」的接口按替代 ID 取详情。
+1. **已知工作流直达**：参数齐全的已知工作流（如会员名单核对、会员统计、官网盘点）直接调用 `xhy_workflow`，不要先翻目录。
+2. **按任务原话取紧凑用法**：不知道操作 ID 时先传 `query`（业务原话）和 `includeDetails: true`，一次拿到靠前候选的 ID、用途、必要参数、用法与执行限制；需要完整契约再用 `ops` + 选取时的 `catalogRev` 批量取详情。
+3. **按域补查**：候选不够时按 `domain` 取全表（如 `{"domain":"activity"}`）；不清楚有哪些域时先无参调用 `xhy_find({})` 查看域概览。
+4. **最后兜底**：仍缺项才显式用 `mode="index"`。标记为「仅供发现」的接口不可直接执行；标记为「已迁移」的接口按替代 ID 取详情。
 
 ## 2. 只读查询与写入（`xhy_read` / `xhy_write`）
 
 - **自动绑定身份**：直接传 `chamber`（协会全称）或 `shId`（协会编号），无需先查全量会话列表；若当前会话持续处理同一协会，可先调用 `xhy_auth(action="set_default", shId/chamber)` 绑定默认协会。
-- **保持上下文干净**：列表查询按需传 `pickFields`、`maxItems`、`paginate` 或 `steps`（多步只读串联）。
+- **取全数据**：`paginate` 会自动按接口契约限制每页条数并核对总数；返回的 `complete`（true/false/null）与 `stopReason` 说明是否取全，未取全时不得当作完整名单下结论。
+- **保持上下文干净**：列表查询按需传 `pickFields`、`maxItems`；`steps` 可串联远程查询与本地表格步骤（`readTable`、`diff`、`deduplicate`、`groupBy`、`export`），中间全量数据留在插件内，只返回摘要和最终文件。后续步骤省略协会时继承已确认身份；引用其他身份的成员数据会在发出请求前停止。本地步骤默认不返回样本（`maxItems` 打开），密码/令牌/验证码等列自动遮盖；`diff`、`deduplicate`、`groupBy`、`export` 只接受已证明完整的数据（分页 `complete:true` 或 `readTable` 整表）。
 - **写前快照与防重入**：`xhy_write` 执行前自动留存改前快照并校验幂等；优先复用刚才 `xhy_read` 返回的 `beforeReadId` 或传入 `snapshot` 查询定义，并提供简洁 `reason` 与必要的 `idempotencyKey`。
 
 ## 3. 凭证与登录管理（`xhy_auth`）
@@ -30,6 +31,7 @@ description: 使用协会易 MCP 工具（xhy_find / xhy_read / xhy_write / xhy_
 
 ## 4. 组合工作流（`xhy_workflow`）
 
+- **会员名单核对**：`workflow.member.reconcile` 读取本机名单表（`inputFile`），按该协会会员字段定义与全量会员列表逐行比对，一次调用返回已匹配/未找到/待复核数量、可复核行号并生成遮盖证件号与手机号的本地明细表；会员数据未取全、身份/证据冲突时不给“查不到”结论。后台字段有歧义时返回 `FIELD_MAPPING_AMBIGUOUS`（含字段 ID），显式映射解析失败返回 `FIELD_MAPPING_INVALID`，用 `fieldMap` 指定字段 ID/名称后重试；`checkMemberNo:false` 时摘要与明细都显示未核对编号。
 - **会员统计**：`workflow.member.stats` 一键按职务/分会统计会员人数。
 - **协会官网搭建与调整**：
   1. 先运行 `workflow.site.inspect(view="design")` 盘点站点配置、精简导航与带真实有图率/标题/封面样本的栏目树；

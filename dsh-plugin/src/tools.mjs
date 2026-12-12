@@ -22,12 +22,18 @@ function compactText(value) {
   return [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(toLosslessJson(value)) }];
 }
 
-function findCatalog(catalog, requestIndex, { mode, domain, query, service, effect, limit, ops, catalogRev }, exec) {
+function findCatalog(catalog, requestIndex, { mode, domain, query, service, effect, limit, ops, catalogRev, includeDetails }, exec) {
   const keyword = query?.trim() || '';
   const hasFilters = service !== undefined || effect !== undefined || limit !== undefined;
   const hasSearch = (mode ? query !== undefined : Boolean(keyword)) || hasFilters;
   const hasDomain = domain !== undefined;
   const hasOps = ops !== undefined;
+
+  if (includeDetails === true) {
+    if (mode !== undefined || hasOps) return '用法：includeDetails 只用于按任务原话或筛选条件取紧凑候选；已知 ID 请用 ops 取详情，全库兜底请显式传 mode="index"。';
+    if (!keyword && !hasDomain && service === undefined && effect === undefined) return '用法：includeDetails 需要配合业务原话 query，或至少一个 domain/service/effect 条件。';
+    return catalog.compactCandidates({ query: keyword, domain, service, effect, limit: limit ?? 3 });
+  }
 
   if (mode === 'details' || (!mode && hasOps)) {
     if (hasSearch || hasDomain || !Array.isArray(ops) || !ops.length || ops.some(id => typeof id !== 'string' || !id.trim())) {
@@ -102,7 +108,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
   return [
     {
       name: 'xhy_find',
-      description: '选协会易接口或工作流。先只传 domain 取全表，例如 {"domain":"activity"}；无参看域概览，多域可并行读取。用 ops 批量取所选 ID 的详情，带回选取时的 catalogRev。归属不明或域内缺项时用 query 跨域补查，仍缺项才显式使用 mode="index"。',
+      description: '选协会易接口或工作流。参数齐全的已知工作流直接执行；不知道操作时用任务原话 query 并传 includeDetails=true 取紧凑用法，需要时再用 ops 批量取详情；仍缺项按 domain 取全表，最后才显式传 mode="index"。无参看域概览。仅供发现的接口待核实，已迁移接口按替代 ID 取详情。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -112,9 +118,10 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
           ops: { type: 'array', minItems: 1, items: { type: 'string', minLength: 1 }, description: '从域表或候选中选出的准确操作 ID，也可直接填写已知 ID。' },
           catalogRev: { type: 'string', description: '选出 ops 时的目录版本，直接查已知 ID 可省略。' },
           query: { type: 'string', description: '补查用的业务原话、关键词或接口路径。仅传空白 query 等同无参。' },
+          includeDetails: { type: 'boolean', description: '与任务原话 query 同用时返回紧凑候选契约（ID、用途、必要参数、用法、执行限制），默认展示 3 项。' },
           service: { type: 'string', enum: ['all', ...catalog.services], description: '候选服务过滤，默认 all。' },
           effect: { type: 'string', enum: ['all', 'read', 'write'], description: '候选读写过滤，默认 all。' },
-          limit: { type: 'integer', minimum: 1, maximum: 15, description: '仅用于候选条数，默认 12。' },
+          limit: { type: 'integer', minimum: 1, maximum: 15, description: '仅用于候选条数，默认 12（includeDetails 时默认 3）。' },
         },
       },
       output: textSpec,
@@ -127,7 +134,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     },
     {
       name: 'xhy_read',
-      description: '直接执行协会易只读查询（支持传 chamber 协会名或 shId 自动绑定本机有效会话，无需先查会话列表）。支持单次查询、自动分页聚合(paginate)或多步只读串联(steps)。',
+      description: '执行协会易只读查询（支持传 chamber 协会名或 shId 自动绑定本机有效会话，无需先查会话列表）。支持单次查询、自动分页聚合(paginate，返回 complete/stopReason 证明是否取全)或多步只读串联(steps，远程步骤与本地表格步骤 readTable/diff/deduplicate/groupBy/export 可混合)。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -143,18 +150,18 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
           adminId: { type: 'string', description: '可选管理员 ID（多身份消歧时指定）' },
           userId: { type: 'string', description: '可选 MMS 申请人 userId' },
           params: { type: 'object', additionalProperties: true, description: '接口请求参数对象' },
-          pickFields: { type: 'array', items: { type: 'string' }, description: '可选：仅保留指定字段以保持上下文干净' },
-          maxItems: { type: 'integer', minimum: 0, maximum: 200, description: '可选：限制返回列表条数' },
+          pickFields: { type: 'array', items: { type: 'string' }, description: '可选：仅保留指定字段以保持上下文干净（只影响返回样本，不影响后续步骤与导出）' },
+          maxItems: { type: 'integer', minimum: 0, maximum: 200, description: '可选：限制返回样本条数；分页与本地步骤传 0 表示不返回样本' },
           paginate: {
             type: 'object',
             additionalProperties: true,
-            description: '可选自动分页汇总：{ pageParam:"page", sizeParam:"size", size:200, maxPages:100, listPath:"list", countBy:"jobName", filter:{...} }',
+            description: '可选自动分页汇总：{ pageParam:"page", sizeParam:"size", size:200, maxPages:100, listPath:"list", totalPath:"count", countBy:"jobName", filter:{...} }。分页会按接口契约限制每页条数，并返回 complete(true/false/null) 与 stopReason。',
           },
           exportName: { type: 'string', description: '可选相对文件名（自动保存到本机 exports 目录，无需路径）' },
           steps: {
             type: 'array',
             items: { type: 'object', additionalProperties: true },
-            description: '可选多步只读管道：每步含 { as, op/path, params, returnData }，params 支持 "$steps.s1.xxx" 或 "$find(steps.s1, name, 高级会员, id)"',
+            description: '可选多步只读管道：远程步骤 { as, op/path, params, pickFields, maxItems, returnData } 或本地步骤 { as, action, ... }，action 支持 readTable(inputFile/sheet/headerRow)、diff(left/right/key/direction)、deduplicate(source/key)、groupBy(source/key)、export(source/columns/fileName)。后续步骤省略协会时继承已确认身份，引用其他身份的数据会在发请求前停止；diff/deduplicate/groupBy/export 只接受已证明完整的数据（分页 complete:true 或 readTable 整表），本地步骤默认不返回样本，可用 maxItems 打开。params 支持 "$steps.s1.xxx"、$find(steps.s1, name, 高级会员, id) 和 "$prev"。',
           },
         },
       },
@@ -163,7 +170,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
       timeoutMs: 120000,
       execute: wrapObj(async (args, exec) => {
         exec?.signal?.throwIfAborted?.();
-        return http.executeRead(args || {}, associationPicker(exec), defaultAssociation(exec));
+        return http.executeRead(args || {}, associationPicker(exec), defaultAssociation(exec), exec?.signal);
       }),
     },
     {
@@ -268,7 +275,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     },
     {
       name: 'xhy_workflow',
-      description: '执行高频多步组合工作流：workflow.member.stats（一键按等级/分支统计会员人数）、workflow.site.inspect（官网搭建盘点与 view="design" 紧凑设计投影）、workflow.site.compose_apply（官网整页前置校验、并发COS上传与批量落盘）、workflow.site.public_update（官网公共配置/导航安全更新与回查）、workflow.site.custom_module_save（官网单个自定义动态模块 showType=100 模板校验、正文上传与保存回查）、workflow.site.preview（官网首页/内页多视口截图与 P0/P1 体检）、workflow.ssl.deploy（官网SSL校验与部署）、workflow.cos.upload（COS文件上传）、workflow.article.convert（微信文章离线转换）、workflow.wechat.crawl（公众号文章抓取）、workflow.snapshot.list / workflow.snapshot.restore（查看与还原改前快照，含整页基线复合还原）。',
+      description: '执行高频多步组合工作流：workflow.member.reconcile（会员名单核对：读本地名单表，按协会字段定义与全量在册会员一次比对出已匹配/未找到/待复核，并生成遮盖证件号与手机号的本地明细表；当前仅个人会员）、workflow.member.stats（一键按等级/分支统计会员人数）、workflow.site.inspect（官网搭建盘点与 view="design" 紧凑设计投影）、workflow.site.compose_apply（官网整页前置校验、并发COS上传与批量落盘）、workflow.site.public_update（官网公共配置/导航安全更新与回查）、workflow.site.custom_module_save（官网单个自定义动态模块 showType=100 模板校验、正文上传与保存回查）、workflow.site.preview（官网首页/内页多视口截图与 P0/P1 体检）、workflow.ssl.deploy（官网SSL校验与部署）、workflow.cos.upload（COS文件上传）、workflow.article.convert（微信文章离线转换）、workflow.wechat.crawl（公众号文章抓取）、workflow.snapshot.list / workflow.snapshot.restore（查看与还原改前快照，含整页基线复合还原）。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -279,7 +286,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
         },
       },
       output: outSpec,
-      isParallelSafe: args => ['workflow.member.stats', 'member.stats', 'workflow.snapshot.list', 'snapshot.list', 'workflow.article.convert', 'article.convert', 'workflow.site.inspect', 'site.inspect', 'workflow.site.preview', 'site.preview'].includes(args?.name),
+      isParallelSafe: args => ['workflow.member.stats', 'member.stats', 'workflow.member.reconcile', 'member.reconcile', 'workflow.snapshot.list', 'snapshot.list', 'workflow.article.convert', 'article.convert', 'workflow.site.inspect', 'site.inspect', 'workflow.site.preview', 'site.preview'].includes(args?.name),
       timeoutMs: 300000,
       execute: wrapObj(async (args, exec) => {
         exec?.signal?.throwIfAborted?.();

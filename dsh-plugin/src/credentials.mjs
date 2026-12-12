@@ -261,14 +261,21 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     return { savedTotal: sessions.length, total: rows.length, items: rows.slice(offset, offset + limit) };
   }
 
-  // C4: resolve exactly one matching association identity; fail fast on ambiguity or mismatch.
-  function resolveAdminSession({ chamber, shId, branchId, adminId, allowExpired = false } = {}) {
+  function associationCandidates(rows) {
+    const byId = new Map();
+    for (const { session: { shId, chamberName } } of rows) {
+      if (!byId.get(shId)?.chamberName) byId.set(shId, { shId, chamberName: chamberName || '' });
+    }
+    return [...byId.values()];
+  }
+
+  // C2, C4: check the association before choosing an administrator or an independent applicant.
+  function matchAssociationRows(all, chamber, shId) {
     const requestedName = String(chamber ?? '').trim();
     const requestedId = String(shId ?? '').trim();
     if (!requestedName && !requestedId) {
       throw Object.assign(new Error('必须明确指定目标协会（chamber 协会名 或 shId），禁止猜测协会。'), { code: 'TARGET_REQUIRED' });
     }
-    const all = listAdminRaw();
     let matches = all;
     if (requestedName) {
       const exact = all.filter(r => r.session.chamberName === requestedName);
@@ -277,20 +284,42 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     if (requestedId) {
       const byId = all.filter(r => r.session.shId === requestedId);
       if (requestedName && (matches.length || byId.length) && !matches.some(r => r.session.shId === requestedId)) {
-        const associations = new Map();
-        for (const { session } of [...matches, ...byId]) {
-          associations.set(session.shId, { shId: session.shId, chamberName: session.chamberName || '' });
-        }
-        const reason = `输入的协会名称「${requestedName}」与协会编号 ${requestedId}（${byId[0]?.session.chamberName || '本机未能核对名称'}）不一致。请确认本次操作的目标协会。`;
+        const candidates = associationCandidates([...matches, ...byId]);
+        const idName = candidates.find(candidate => candidate.shId === requestedId)?.chamberName;
+        const reason = `输入的协会名称「${requestedName}」与协会编号 ${requestedId}（${idName || '本机未能核对名称'}）不一致。请确认本次操作的目标协会。`;
         throw Object.assign(new Error(reason), {
           code: 'ASSOCIATION_CONFIRMATION_REQUIRED',
           chamber: requestedName,
           shId: requestedId,
-          candidates: [...associations.values()],
+          candidates,
         });
       }
       matches = byId;
     }
+    return matches;
+  }
+
+  // C2, C4: name lookup identifies an association, not an administrator. Some MMS records lack a name.
+  function resolveAssociation({ chamber, shId, includeMms = false }, applicants) {
+    const admins = listAdminRaw();
+    const rows = includeMms ? [...(applicants ?? listMmsRaw()), ...admins] : admins;
+    const candidates = associationCandidates(matchAssociationRows(rows, chamber, shId));
+    if (candidates.length > 1) {
+      throw Object.assign(new Error('匹配到多个协会，请指定准确的 shId 或完整协会名称。'), {
+        code: 'AMBIGUOUS_ASSOCIATION', candidates,
+      });
+    }
+    if (!candidates.length) {
+      throw Object.assign(new Error('未找到与名称匹配的本地协会信息，请核对协会名称或编号。'), {
+        code: includeMms ? 'MMS_NOT_FOUND' : 'SESSION_NOT_FOUND',
+      });
+    }
+    return candidates[0];
+  }
+
+  // C4: resolve exactly one matching association identity; fail fast on ambiguity or mismatch.
+  function resolveAdminSession({ chamber, shId, branchId, adminId, allowExpired = false } = {}) {
+    let matches = matchAssociationRows(listAdminRaw(), chamber, shId);
     if (branchId !== undefined && branchId !== null && branchId !== '') {
       matches = matches.filter(r => r.session.branchId === String(branchId));
     }
@@ -543,9 +572,17 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     return { total: rows.length, items: rows.slice(0, Math.max(1, Math.min(50, limit))).map(publicMmsIdentity) };
   }
 
-  function resolveMmsSession({ shId, userId, memberId, offerId, companyId, level } = {}) {
-    if (!shId) throw Object.assign(new Error('MMS 操作必须显式指定 shId。'), { code: 'TARGET_REQUIRED' });
-    let matches = listMmsRaw().filter(r => r.session.shId === String(shId));
+  function resolveMmsSession({ chamber, shId, userId, memberId, offerId, companyId, level } = {}) {
+    const applicants = listMmsRaw();
+    shId = String(shId ?? '').trim();
+    let resolvedName;
+    if (String(chamber ?? '').trim()) {
+      const association = resolveAssociation({ chamber, shId, includeMms: true }, applicants);
+      shId = association.shId;
+      resolvedName = association.chamberName;
+    }
+    if (!shId) throw Object.assign(new Error('MMS 操作需要指定协会名称或 shId。'), { code: 'TARGET_REQUIRED' });
+    let matches = applicants.filter(r => r.session.shId === shId);
     for (const [k, v] of [['userId', userId], ['memberId', memberId], ['offerId', offerId], ['companyId', companyId], ['level', level]]) {
       if (v !== undefined && v !== null && v !== '') matches = matches.filter(r => r.session[k] === String(v));
     }
@@ -559,7 +596,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     if (valid.length > 1) {
       throw Object.assign(new Error('匹配到多个 MMS 申请人身份，请补充 userId/memberId/offerId/level 消歧。'), { code: 'AMBIGUOUS_MMS', candidates: valid.map(r => publicMmsIdentity(r.session)) });
     }
-    return valid[0];
+    return resolvedName ? { ...valid[0], chamberName: resolvedName } : valid[0];
   }
 
   function saveMmsSession(session) {
@@ -612,6 +649,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     mmsDir,
     listAdmin,
     listWorkbenchAdmin,
+    resolveAssociation,
     resolveAdminSession,
     saveAdminSession,
     expireAdminSession,

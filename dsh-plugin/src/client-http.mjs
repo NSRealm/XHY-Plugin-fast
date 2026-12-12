@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseLosslessJson, redact } from './dpapi.mjs';
-import { buildSignedRequest, safePath, scopeAdminParams } from './sign.mjs';
+import { buildSignedRequest, safePath, scopeAdminParams, scopeMmsParams } from './sign.mjs';
 import { DEFAULT_CONSOLE_VERSION, publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
 import { catalogRequestPath, pathMatchesEntry } from './catalog.mjs';
+import { executeLocalStep } from './local-steps.mjs';
 
 function getByPath(obj, dotPath) {
   if (!dotPath) return obj;
@@ -38,30 +39,59 @@ function matchesFilter(row, filter) {
   return true;
 }
 
-function resolveTemplateValue(val, ctx) {
-  if (typeof val === 'string' && val.startsWith('$')) {
-    const expr = val.slice(1);
+function resolveTemplateValue(val, ctx, reference = '') {
+  if (typeof val === 'string' && /^\$(?:steps\.|prev\b|find\()/.test(val)) {
+    const expr = val.slice(1).trim();
     const findMatch = expr.match(/^find\(([^,]+),([^,]+),([^,]+),([^)]+)\)$/);
     if (findMatch) {
       const [, arrPath, matchField, matchVal, extractField] = findMatch.map(s => s.trim());
       const arr = getByPath(ctx, arrPath);
-      if (!Array.isArray(arr)) return undefined;
-      const hit = arr.find(item => String(getByPath(item, matchField) ?? '') === matchVal) ||
-        arr.find(item => String(getByPath(item, matchField) ?? '').includes(matchVal));
-      return hit ? getByPath(hit, extractField) : undefined;
+      if (!Array.isArray(arr)) throw stepReferenceError(`步骤引用 ${val} 指向的数组不存在（${arrPath}）。`, 'STEP_REFERENCE_MISSING', val);
+      const readField = item => String(getByPath(item, matchField) ?? '');
+      let hits = arr.filter(item => readField(item) === matchVal);
+      if (!hits.length) hits = arr.filter(item => readField(item).includes(matchVal));
+      if (!hits.length) throw stepReferenceError(`步骤引用 ${val} 未匹配到「${matchVal}」。`, 'STEP_REFERENCE_MISSING', val);
+      if (hits.length > 1) {
+        const values = new Set(hits.map(item => JSON.stringify(getByPath(item, extractField))));
+        if (values.size > 1) {
+          throw stepReferenceError(`步骤引用 ${val} 匹配到 ${hits.length} 条不同记录，已在发出请求前停止。请用更精确的条件筛选。`, 'STEP_REFERENCE_AMBIGUOUS', val);
+        }
+      }
+      const value = getByPath(hits[0], extractField);
+      if (value === undefined) throw stepReferenceError(`步骤引用 ${val} 的字段 ${extractField} 不存在。`, 'STEP_REFERENCE_MISSING', val);
+      return value;
     }
-    return getByPath(ctx, expr);
+    const value = getByPath(ctx, expr);
+    if (value === undefined) throw stepReferenceError(`步骤引用 ${val} 未解析到值，已在发出请求前停止。`, 'STEP_REFERENCE_MISSING', val);
+    return value;
   }
-  if (Array.isArray(val)) return val.map(v => resolveTemplateValue(v, ctx));
+  if (Array.isArray(val)) return val.map(v => resolveTemplateValue(v, ctx, reference));
   if (val && typeof val === 'object') {
     const out = {};
     for (const [k, v] of Object.entries(val)) {
-      const rv = resolveTemplateValue(v, ctx);
-      if (rv !== undefined) out[k] = rv;
+      out[k] = resolveTemplateValue(v, ctx, reference ? `${reference}.${k}` : k);
     }
     return out;
   }
   return val;
+}
+
+function stepReferenceError(message, code, reference) {
+  return Object.assign(new Error(message), { code, reference });
+}
+
+function templateReferences(value, references = []) {
+  if (typeof value === 'string' && /^\$(?:steps\.|prev\b|find\()/.test(value)) {
+    const expr = value.slice(1).trim();
+    const findMatch = expr.match(/^find\(([^,]+),/);
+    const match = findMatch ? /^steps\.([^.]+)/.exec(findMatch[1].trim()) : /^steps\.([^.]+)/.exec(expr);
+    references.push({ raw: value, step: match ? match[1].trim() : undefined, prev: /^prev\b/.test(expr) });
+  } else if (Array.isArray(value)) {
+    for (const item of value) templateReferences(item, references);
+  } else if (value && typeof value === 'object') {
+    for (const item of Object.values(value)) templateReferences(item, references);
+  }
+  return references;
 }
 
 function sessionSecrets(session) {
@@ -134,12 +164,9 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
       let outerShId = shId !== undefined && shId !== null && String(shId).trim() !== '' ? String(shId).trim() : '';
       let chamberName = '';
       if (chamber) {
-        const resolved = credStore.resolveAdminSession({ chamber, allowExpired: true });
-        if (outerShId && outerShId !== resolved.session.shId) {
-          throw Object.assign(new Error(`外层 chamber(${chamber}, shId=${resolved.session.shId}) 与 shId(${outerShId}) 不一致，已拦截。`), { code: 'ASSOCIATION_MISMATCH' });
-        }
-        outerShId = resolved.session.shId;
-        chamberName = resolved.session.chamberName || '';
+        const association = credStore.resolveAssociation({ chamber, shId: outerShId });
+        outerShId = association.shId;
+        chamberName = association.chamberName;
       }
       const paramShId = params && !Array.isArray(params) && params.shId !== undefined && params.shId !== null && String(params.shId).trim() !== ''
         ? String(params.shId).trim()
@@ -163,12 +190,12 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
       };
     }
     if (service === 'mms') {
-      const { session } = credStore.resolveMmsSession({ shId, userId, memberId, offerId, companyId, level });
+      const { session, chamberName } = credStore.resolveMmsSession({ chamber, shId, userId, memberId, offerId, companyId, level });
       return {
         service,
         authKind: 'mms',
         session,
-        target: { service: 'mms', ...publicMmsIdentity(session) },
+        target: { service: 'mms', ...publicMmsIdentity(session), ...(chamberName ? { chamberName } : {}) },
         onExpired: () => credStore.expireMmsSession(session),
       };
     }
@@ -193,7 +220,8 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
       if (!selected) throw Object.assign(new Error('未确认目标协会，本次操作已停止。'), { code: 'USER_CANCELLED' });
       const context = resolveExecutionContext({ ...target, chamber: selected.chamberName, shId: selected.shId });
       // C4: reject conflicting business parameters before snapshot reads, write approval or registration.
-      if (target.params) scopeAdminParams(target.params, context.session);
+      if (target.params && context.authKind === 'mms') scopeMmsParams(target.params, context.session);
+      else if (target.params && context.authKind === 'admin') scopeAdminParams(target.params, context.session);
       return context;
     }
   }
@@ -374,7 +402,23 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     };
   }
 
-  async function executeSingleRead({ op, path: routePath, service, method, encoding, params = {}, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, pickFields, maxItems, paginate, exportName, _withRaw = false }, chooseAssociation, defaultAssociation) {
+  // C1: the catalog contract caps a few list endpoints below the generic 500-row ceiling.
+  function pageSizeLimit(spec) {
+    return isMemberList(spec) ? 200 : 500;
+  }
+
+  function isMemberList(spec) {
+    const requestPath = catalogRequestPath(spec.service || 'admin', spec.routePath || '');
+    return spec.opId === 'user.memberList' || /\/user\/memberList$/.test(String(requestPath).replace(/\/+$/, ''));
+  }
+
+  function pageDigest(rows) {
+    return JSON.stringify([rows.length, rows[0] ?? null, rows[rows.length - 1] ?? null]);
+  }
+
+  // C1: a paged read yields both the model-facing summary and the private complete dataset
+  // used by later steps, so a short page or a changed total can never pass as a full set.
+  async function readSingle({ op, path: routePath, service, method, encoding, params = {}, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, pickFields, maxItems, paginate, exportName, _selectors, _checkIdentity }, chooseAssociation, defaultAssociation, signal) {
     const spec = resolveOperationSpec({ op, path: routePath, service, method, encoding });
     // C6: never allow SMS code or credential-issuing endpoints via xhy_read.
     assertNotInternalSecretPath(spec.routePath);
@@ -382,11 +426,18 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     if (spec.effect !== 'read') {
       throw Object.assign(new Error(`操作「${spec.opId || spec.routePath}」属性为 ${spec.effect}，不属于已确认只读接口，请通过 xhy_write 执行。`), { code: 'NOT_READ_OPERATION' });
     }
-    const ctx = await resolveConfirmedContext({ service: spec.service, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, params }, chooseAssociation, defaultAssociation);
+    const directSelectors = {};
+    for (const [key, value] of Object.entries({ chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level })) {
+      if (value !== undefined) directSelectors[key] = value;
+    }
+    const extraSelectors = typeof _selectors === 'function' ? _selectors(spec.service) : (_selectors || {});
+    const ctx = await resolveConfirmedContext({ service: spec.service, ...extraSelectors, ...directSelectors, params }, chooseAssociation, defaultAssociation);
+    if (typeof _checkIdentity === 'function') _checkIdentity(ctx.target);
     params = normalizeParams(spec.entry, params);
 
     if (!paginate) {
-      const res = await dispatchRaw({ ...spec, params, ...ctx });
+      signal?.throwIfAborted?.();
+      const res = await dispatchRaw({ ...spec, params, ...ctx, signal });
       const rawData = res.data ?? null;
       let data = rawData;
       const readReceiptId = ledger.recordReadReceipt({
@@ -403,38 +454,139 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
         else if (Array.isArray(data?.list)) data = { ...data, list: data.list.map(r => projectRow(r, pickFields)) };
         else if (data && typeof data === 'object') data = projectRow(data, pickFields);
       }
-      if (maxItems && Array.isArray(data?.list) && data.list.length > maxItems) {
-        data = { ...data, list: data.list.slice(0, maxItems), truncated: true, totalReturned: maxItems };
-      } else if (maxItems && Array.isArray(data) && data.length > maxItems) {
-        data = { items: data.slice(0, maxItems), total: data.length, truncated: true };
+      if (maxItems !== undefined) {
+        const limit = Math.max(0, Number(maxItems) || 0);
+        if (Array.isArray(data?.list) && data.list.length > limit) {
+          data = { ...data, list: data.list.slice(0, limit), truncated: true, totalReturned: limit };
+        } else if (Array.isArray(data) && data.length > limit) {
+          data = { items: data.slice(0, limit), total: data.length, truncated: true };
+        }
       }
       const result = { ok: true, op: spec.opId || spec.routePath, readReceiptId, identity: ctx.target, data };
-      return _withRaw ? { result, rawData } : result;
+      return { result, dataset: rawData };
     }
 
     const pageParam = paginate.pageParam || 'page';
     const sizeParam = paginate.sizeParam || 'size';
-    const size = Math.max(1, Math.min(500, Number(paginate.size) || 200));
+    const size = Math.max(1, Math.min(pageSizeLimit(spec), Number(paginate.size) || 200));
     const maxPages = Math.max(1, Math.min(200, Number(paginate.maxPages) || 100));
     const listPath = paginate.listPath || 'list';
     const totalPath = paginate.totalPath || 'count';
     const collected = [];
+    const digests = new Set();
     let total = null;
     let pagesFetched = 0;
+    let complete = null;
+    let stopReason = 'unknown';
 
     for (let page = 1; page <= maxPages; page++) {
+      signal?.throwIfAborted?.();
       const pageParams = { ...params, [pageParam]: page, [sizeParam]: size };
-      const res = await dispatchRaw({ ...spec, params: pageParams, ...ctx });
+      const res = await dispatchRaw({ ...spec, params: pageParams, ...ctx, signal });
       pagesFetched++;
       const rows = getByPath(res.data, listPath);
-      if (total === null) {
-        const t = getByPath(res.data, totalPath) ?? getByPath(res.data, 'total');
-        if (Number.isFinite(Number(t))) total = Number(t);
+      if (!Array.isArray(rows)) {
+        complete = false;
+        stopReason = 'list-path-invalid';
+        break;
       }
-      if (!Array.isArray(rows) || !rows.length) break;
+      const reported = getByPath(res.data, totalPath) ?? getByPath(res.data, 'total');
+      const reportedText = reported === null || reported === undefined ? '' : String(reported).trim();
+      if (reportedText !== '' && Number.isFinite(Number(reportedText))) {
+        const value = Number(reportedText);
+        if (total === null) total = value;
+        else if (value !== total) {
+          complete = false;
+          stopReason = 'server-total-changed';
+          break;
+        }
+      }
+      if (!rows.length) {
+        if (total === 0) {
+          complete = true;
+          stopReason = 'total-reached';
+        } else if (total !== null && collected.length === total) {
+          complete = true;
+          stopReason = 'total-reached';
+        } else if (total !== null && collected.length > total) {
+          complete = false;
+          stopReason = 'total-mismatch';
+        } else if (total !== null) {
+          complete = false;
+          stopReason = 'empty-page';
+        } else {
+          complete = null;
+          stopReason = 'no-server-total';
+        }
+        break;
+      }
+      const digest = pageDigest(rows);
+      if (digests.has(digest)) {
+        complete = false;
+        stopReason = 'duplicate-page';
+        break;
+      }
+      digests.add(digest);
       collected.push(...rows);
-      if (rows.length < size) break;
-      if (total !== null && collected.length >= total) break;
+      if (total !== null) {
+        if (collected.length === total) {
+          complete = true;
+          stopReason = 'total-reached';
+          break;
+        }
+        if (collected.length > total) {
+          complete = false;
+          stopReason = 'total-mismatch';
+          break;
+        }
+        if (page === maxPages) {
+          complete = false;
+          stopReason = 'page-limit';
+        }
+        continue;
+      }
+      if (rows.length < size) {
+        complete = null;
+        stopReason = 'no-server-total';
+        break;
+      }
+      if (page === maxPages) {
+        complete = null;
+        stopReason = 'page-limit-unverified';
+      }
+    }
+
+    if (complete === true && total !== null && collected.length !== total) {
+      complete = false;
+      stopReason = 'total-mismatch';
+    }
+
+    let keyCheck = null;
+    if (isMemberList(spec)) {
+      // C4: verify the real primary key, and say so when the contract fields differ from memberId.
+      const hasMemberId = collected.some(row => row && typeof row === 'object' && Object.hasOwn(row, 'memberId'));
+      const hasId = collected.some(row => row && typeof row === 'object' && Object.hasOwn(row, 'id'));
+      const field = hasMemberId ? 'memberId' : hasId ? 'id' : null;
+      const keys = field ? collected.map(row => String(getByPath(row, field) ?? '').trim()) : [];
+      const missing = field ? keys.filter(key => !key).length : collected.length;
+      const distinct = field ? new Set(keys.filter(Boolean)).size : 0;
+      const duplicates = field ? collected.length - missing - distinct : 0;
+      keyCheck = {
+        field,
+        rows: collected.length,
+        distinct,
+        missing,
+        duplicates,
+        ...(field && field !== 'memberId' ? { alternativeField: true } : {}),
+      };
+      // C4: a server-confirmed empty list stays complete; non-empty rows still need a real primary key.
+      if (complete === true && collected.length > 0 && field === null) {
+        complete = false;
+        stopReason = 'member-key-missing';
+      } else if (complete === true && collected.length > 0 && (missing > 0 || duplicates > 0)) {
+        complete = false;
+        stopReason = missing > 0 ? 'member-id-missing' : 'member-id-duplicated';
+      }
     }
 
     const filtered = paginate.filter ? collected.filter(r => matchesFilter(r, paginate.filter)) : collected;
@@ -448,57 +600,321 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     }
 
     let exportedFile = null;
+    let exportSkipped = null;
     if (exportName) {
-      const safeName = path.basename(String(exportName)).replace(/[^a-zA-Z0-9._\u4e00-\u9fa5-]/g, '_');
-      const exportDir = path.join(ledger.stateDir, 'exports');
-      fs.mkdirSync(exportDir, { recursive: true });
-      exportedFile = path.join(exportDir, safeName.endsWith('.json') ? safeName : `${safeName}.json`);
-      fs.writeFileSync(exportedFile, JSON.stringify({ identity: ctx.target, total: filtered.length, counts, rows: filtered }, null, 2), 'utf8');
+      if (complete !== true) {
+        // C4: a partial or unproven page set must not be delivered as a complete list.
+        exportSkipped = { reason: `数据未证明完整（${stopReason}），未导出文件，避免被当作完整名单。` };
+      } else {
+        const safeName = path.basename(String(exportName)).replace(/[^a-zA-Z0-9._\u4e00-\u9fa5-]/g, '_');
+        const exportDir = path.join(ledger.stateDir, 'exports');
+        fs.mkdirSync(exportDir, { recursive: true });
+        exportedFile = path.join(exportDir, safeName.endsWith('.json') ? safeName : `${safeName}.json`);
+        fs.writeFileSync(exportedFile, JSON.stringify({ identity: ctx.target, total: filtered.length, counts, complete, stopReason, rows: filtered }, null, 2), 'utf8');
+      }
     }
 
     const sampleLimit = Number(maxItems ?? 10);
     const sample = sampleLimit > 0 ? filtered.slice(0, sampleLimit).map(r => projectRow(r, pickFields)) : [];
-    return {
+    const result = {
       ok: true,
       op: spec.opId || spec.routePath,
       identity: ctx.target,
+      pageSize: size,
       pagesFetched,
       totalFetched: collected.length,
       totalMatched: filtered.length,
       serverTotal: total,
+      complete,
+      stopReason,
+      ...(keyCheck ? { keyCheck } : {}),
       ...(counts ? { counts } : {}),
       ...(exportedFile ? { exportedFile } : {}),
+      ...(exportSkipped ? { exportSkipped } : {}),
       sample,
+    };
+    const dataset = {
+      rows: filtered,
+      totalFetched: collected.length,
+      totalMatched: filtered.length,
+      pagesFetched,
+      serverTotal: total,
+      complete,
+      stopReason,
+      ...(keyCheck ? { keyCheck } : {}),
+    };
+    return { result, dataset };
+  }
+
+  const LOCAL_ACTIONS = new Set(['readTable', 'diff', 'deduplicate', 'groupBy', 'export']);
+  // C1: plan/reference errors already name the failing step; everything else keeps its original code and payload.
+  const STEP_REFERENCE_CODES = new Set([
+    'STEP_REFERENCE_MISSING', 'STEP_REFERENCE_AMBIGUOUS', 'STEP_REFERENCE_ORDER', 'STEP_REFERENCE_INVALID',
+    'STEP_ACTION_UNSUPPORTED', 'STEP_PLAN_INVALID',
+  ]);
+  const ADMIN_FIELDS = ['branchId', 'adminId'];
+  const MMS_FIELDS = ['userId', 'memberId', 'offerId', 'companyId', 'level'];
+  const IDENTITY_FIELDS = ['shId', ...ADMIN_FIELDS, ...MMS_FIELDS];
+
+  function pickIdentityFields(source, fields = IDENTITY_FIELDS) {
+    const out = {};
+    if (!source) return out;
+    for (const key of fields) {
+      const value = source[key];
+      if (value !== undefined && value !== null && String(value) !== '') out[key] = String(value);
+    }
+    return out;
+  }
+
+  function identityKey(target) {
+    if (!target) return '';
+    return JSON.stringify({ service: String(target.service || ''), ...pickIdentityFields(target) });
+  }
+
+  function describeIdentity(target) {
+    if (!target) return '未确定身份';
+    const parts = [`service=${target.service || 'admin'}`, `shId=${target.shId || '?'}`];
+    if (target.chamberName) parts.push(`协会=${target.chamberName}`);
+    if (target.branchId !== undefined) parts.push(`分会=${target.branchId}`);
+    if (target.adminId) parts.push(`管理员=${target.adminId}`);
+    if (target.userId) parts.push(`申请人=${target.userId}`);
+    return parts.join(', ');
+  }
+
+  function identitySummary(target) {
+    if (!target) return undefined;
+    const out = { service: String(target.service || 'admin'), shId: String(target.shId || '') };
+    for (const key of ['branchId', 'adminId', 'userId', 'chamberName']) {
+      if (target[key] !== undefined && target[key] !== null && String(target[key]) !== '') out[key] = String(target[key]);
+    }
+    return out;
+  }
+
+  // C4: use only this service's selectors. First use inherits the original scope; explicit step fields win.
+  function stepSelectors(service, memory, outer, step) {
+    const first = !memory.shId;
+    const scope = pickIdentityFields(first ? { ...outer, ...step } : step, ['shId', 'chamber']);
+    if (scope.shId) scope.shId = scope.shId.trim();
+    if (!first && !scope.shId && service !== 'super') {
+      scope.shId = scope.chamber
+        ? credStore.resolveAssociation({ chamber: scope.chamber, includeMms: service === 'mms' }).shId
+        : memory.shId;
+    }
+    if (service === 'super' || service === 'super-admin-path') return scope;
+    const role = service === 'mms' ? 'mms' : 'admin';
+    const fields = role === 'mms' ? MMS_FIELDS : ADMIN_FIELDS;
+    const sameOuter = memory.outerShId ? scope.shId === memory.outerShId
+      : first && !(outer.chamber && step.chamber && outer.chamber !== step.chamber);
+    const inherited = memory[role].get(scope.shId) ?? (sameOuter ? outer : null);
+    return { ...scope, ...pickIdentityFields(inherited, fields), ...pickIdentityFields(step, fields) };
+  }
+
+  function provenanceForValue(value, meta, prevId) {
+    const refs = templateReferences(value)
+      .map(reference => ({ step: reference.prev ? prevId : reference.step }))
+      .filter(reference => reference.step);
+    if (!refs.length) {
+      return { complete: null, identities: [], columns: [], steps: [], reason: '内联数据没有可核对的完整度来源' };
+    }
+    const sources = [...new Map(refs.map(reference => [reference.step, reference])).values()]
+      .map(reference => ({ step: reference.step, meta: meta.get(reference.step) }))
+      .filter(item => item.meta);
+    if (!sources.length) return { complete: null, identities: [], columns: [], steps: [], reason: '引用的步骤没有完整度记录' };
+    const complete = sources.every(item => item.meta.complete === true)
+      ? true
+      : sources.some(item => item.meta.complete === false) ? false : null;
+    const identities = [];
+    for (const item of sources) {
+      if (!item.meta.identity) continue;
+      const summary = identitySummary(item.meta.identity);
+      if (!identities.some(existing => identityKey(existing) === identityKey(summary))) identities.push(summary);
+    }
+    const columns = [...new Set(sources.flatMap(item => item.meta.columns || []))];
+    return {
+      complete,
+      identities,
+      columns,
+      steps: sources.map(item => item.step),
+      reason: sources.map(item => `${item.step}:${item.meta.reason || (item.meta.complete === true ? '完整' : item.meta.complete === false ? '不完整' : '未知')}`).join('；'),
     };
   }
 
-  async function executeRead(args, chooseAssociation, defaultAssociation) {
+  // C1: dataset column names let a later export accept a header-only result without guessing.
+  function datasetColumns(dataset) {
+    const rows = Array.isArray(dataset) ? dataset
+      : Array.isArray(dataset?.rows) ? dataset.rows
+      : Array.isArray(dataset?.list) ? dataset.list
+      : dataset && typeof dataset === 'object' ? [dataset] : [];
+    const columns = new Set();
+    for (const row of rows.slice(0, 20)) {
+      if (!row || typeof row !== 'object') continue;
+      for (const key of Object.keys(row)) if (!key.startsWith('__')) columns.add(key);
+    }
+    return [...columns];
+  }
+
+  function assertStepPlan(steps) {
+    if (!Array.isArray(steps) || !steps.length) throw new Error('steps 必须是非空数组。');
+    const names = new Set();
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i];
+      if (!step || typeof step !== 'object' || Array.isArray(step)) {
+        throw Object.assign(new Error(`第 ${i + 1} 步必须是对象。`), { code: 'STEP_PLAN_INVALID' });
+      }
+      const id = step.as === undefined ? `s${i + 1}` : step.as;
+      if (typeof id !== 'string' || !id.trim() || /[.\s]/.test(id)) {
+        throw Object.assign(new Error(`第 ${i + 1} 步的 as 必须是不含句点和空白的非空名称。`), { code: 'STEP_PLAN_INVALID' });
+      }
+      if (names.has(id)) throw Object.assign(new Error(`步骤名「${id}」重复。`), { code: 'STEP_PLAN_INVALID' });
+      const isLocal = step.action !== undefined;
+      if (isLocal) {
+        if (!LOCAL_ACTIONS.has(step.action)) throw Object.assign(new Error(`不支持本地步骤 action「${step.action}」。可用：${[...LOCAL_ACTIONS].join('、')}`), { code: 'STEP_ACTION_UNSUPPORTED' });
+        if (step.op !== undefined || step.path !== undefined) throw Object.assign(new Error(`步骤「${id}」不能同时使用 action 与 op/path。`), { code: 'STEP_PLAN_INVALID' });
+      } else if (!step.op && !step.path) {
+        throw Object.assign(new Error(`步骤「${id}」需要 op、path 或 action。`), { code: 'STEP_PLAN_INVALID' });
+      }
+      for (const reference of templateReferences(step)) {
+        if (reference.prev) continue;
+        if (!reference.step) throw Object.assign(new Error(`步骤「${id}」的引用 ${reference.raw} 无法识别，只支持 $steps.<步骤名>、$find(steps.<步骤名>, …) 和 $prev。`), { code: 'STEP_REFERENCE_INVALID' });
+        if (!names.has(reference.step)) throw Object.assign(new Error(`步骤「${id}」引用了未在它之前定义的步骤「${reference.step}」。`), { code: 'STEP_REFERENCE_ORDER' });
+      }
+      names.add(id);
+    }
+  }
+
+  async function executeRead(args, chooseAssociation, defaultAssociation, signal) {
     if (Array.isArray(args.steps) && args.steps.length) {
+      assertStepPlan(args.steps);
       const ctxBag = { steps: {}, prev: null };
+      const meta = new Map();
       const summaries = [];
+      const outerSelectors = { ...pickIdentityFields(args), ...(args.chamber ? { chamber: String(args.chamber) } : {}) };
+      // C4: remember the confirmed association separately from each service identity.
+      const memory = { shId: null, outerShId: outerSelectors.shId?.trim(), admin: new Map(), mms: new Map() };
+      let prevId = null;
       for (let i = 0; i < args.steps.length; i++) {
         const st = args.steps[i];
         const id = st.as || `s${i + 1}`;
-        const resolvedParams = resolveTemplateValue(st.params || {}, ctxBag);
-        const stepRes = await executeSingleRead({
-          chamber: args.chamber,
-          shId: args.shId,
-          branchId: args.branchId,
-          adminId: args.adminId,
-          ...st,
-          params: resolvedParams,
-          _withRaw: !st.paginate,
-        }, chooseAssociation, defaultAssociation);
-        const res = stepRes?.result || stepRes;
-        const stepContextData = stepRes?.result ? stepRes.rawData : res.data;
-        // C1: keep full rawData in pipeline context so pickFields on an earlier step never breaks downstream $steps/$find references.
-        ctxBag.steps[id] = stepContextData;
-        ctxBag.prev = stepContextData;
-        summaries.push({ step: id, op: res.op, readReceiptId: res.readReceiptId, ...(st.returnData === false ? { saved: true } : { data: res.data }) });
+        signal?.throwIfAborted?.();
+        try {
+          const referenced = [...new Map(templateReferences(st)
+            .map(reference => ({ step: reference.prev ? prevId : reference.step }))
+            .filter(reference => reference.step)
+            .map(reference => [reference.step, reference])).values()];
+          if (st.action !== undefined) {
+            const inputs = {};
+            for (const argument of ['left', 'right', 'source']) {
+              if (st[argument] !== undefined) inputs[argument] = provenanceForValue(st[argument], meta, prevId);
+            }
+            const resolved = resolveTemplateValue(st, ctxBag);
+            const local = executeLocalStep(resolved, { stateDir: ledger.stateDir, signal, inputs });
+            ctxBag.steps[id] = local.dataset;
+            ctxBag.prev = local.dataset;
+            const localMeta = local.meta || { complete: null, identities: [] };
+            meta.set(id, {
+              complete: localMeta.complete,
+              identities: localMeta.identities || [],
+              identity: localMeta.identities?.length === 1 ? localMeta.identities[0] : null,
+              columns: localMeta.columns || [],
+              reason: localMeta.complete === true ? '本地步骤已核对' : (localMeta.reason || '本地步骤完整度未知'),
+              steps: [id],
+            });
+            prevId = id;
+            const summary = { step: id, action: st.action, ...local.result };
+            if (st.returnData === false) {
+              delete summary.data;
+              summary.saved = true;
+            }
+            summaries.push(summary);
+            continue;
+          }
+          const explicitSelectors = { ...pickIdentityFields(st), ...(st.chamber ? { chamber: String(st.chamber) } : {}) };
+          const checkIdentity = target => {
+            for (const reference of referenced) {
+              const source = meta.get(reference.step);
+              if (!source?.identity) continue;
+              if (identityKey(source.identity) !== identityKey(target)) {
+                throw Object.assign(new Error(`步骤「${id}」引用了步骤「${reference.step}」的数据（${describeIdentity(source.identity)}），但本次请求目标是 ${describeIdentity(target)}。已在发出请求前停止，未跨身份发送数据。`), {
+                  code: 'STEP_IDENTITY_MISMATCH',
+                  referenceStep: reference.step,
+                  sourceIdentity: identitySummary(source.identity),
+                  targetIdentity: identitySummary(target),
+                });
+              }
+            }
+          };
+          const resolvedParams = resolveTemplateValue(st.params || {}, ctxBag);
+          const { chamber: _chamber, shId: _shId, branchId: _branchId, adminId: _adminId, userId: _userId,
+            memberId: _memberId, offerId: _offerId, companyId: _companyId, level: _level, ...rest } = st;
+          const { result: res, dataset } = await readSingle({
+            ...rest,
+            params: resolvedParams,
+            _selectors: service => stepSelectors(service, memory, outerSelectors, explicitSelectors),
+            _checkIdentity: checkIdentity,
+          }, chooseAssociation, defaultAssociation, signal);
+          // C4: record the confirmed association and the identity of the service that answered.
+          const identity = res.identity || {};
+          const identityService = String(identity.service || '');
+          const identityShId = String(identity.shId ?? '').trim();
+          if (identityShId) {
+            memory.shId = identityShId;
+            memory.outerShId ??= identityShId;
+            if (identityService === 'mms') memory.mms.set(identityShId, identity);
+            else if (identity.adminId !== undefined) memory.admin.set(identityShId, identity);
+          }
+          // C1: keep the full dataset in the pipeline context so pickFields on an earlier step never breaks downstream $steps references.
+          ctxBag.steps[id] = dataset;
+          ctxBag.prev = dataset;
+          meta.set(id, {
+            identity: res.identity,
+            complete: st.paginate ? res.complete : null,
+            columns: datasetColumns(dataset),
+            reason: st.paginate
+              ? `分页${res.complete === true ? '已取全' : res.complete === false ? '不完整' : '完整度未知'}（${res.stopReason}）`
+              : '单次查询未分页，未证明全量',
+            steps: [id],
+          });
+          prevId = id;
+          const summary = { step: id, op: res.op, readReceiptId: res.readReceiptId, identity: identitySummary(res.identity) };
+          if ('data' in res) {
+            if (st.returnData === false) summary.saved = true;
+            else summary.data = res.data;
+          } else {
+            Object.assign(summary, {
+              complete: res.complete,
+              stopReason: res.stopReason,
+              pageSize: res.pageSize,
+              pagesFetched: res.pagesFetched,
+              serverTotal: res.serverTotal,
+              totalFetched: res.totalFetched,
+              totalMatched: res.totalMatched,
+              ...(res.keyCheck ? { keyCheck: res.keyCheck } : {}),
+            });
+            if (st.returnData === false) summary.saved = true;
+            else summary.sample = res.sample;
+          }
+          summaries.push(summary);
+        } catch (err) {
+          if (STEP_REFERENCE_CODES.has(err?.code)) throw err;
+          if (err && typeof err === 'object') {
+            err.step = id;
+            err.message = `步骤「${id}」失败：${err.message || err}`;
+            throw err;
+          }
+          throw err;
+        }
       }
       return { ok: true, pipeline: summaries };
     }
-    return executeSingleRead(args, chooseAssociation, defaultAssociation);
+    return (await readSingle(args, chooseAssociation, defaultAssociation, signal)).result;
+  }
+
+  // C1: workflows reuse the same private dataset path as steps without exposing raw rows to the model.
+  async function executeReadDataset(args, chooseAssociation, defaultAssociation, signal) {
+    if (Array.isArray(args?.steps) && args.steps.length) {
+      throw Object.assign(new Error('executeReadDataset 只接受单次查询参数。'), { code: 'STEP_PLAN_INVALID' });
+    }
+    return readSingle(args || {}, chooseAssociation, defaultAssociation, signal);
   }
 
   // C4, C5, C6: write with the resolved identity, redact output, and block duplicate dispatch.
@@ -667,5 +1083,5 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     }
   }
 
-  return { executeRead, executeWrite, dispatchRaw, resolveExecutionContext, resolveConfirmedContext };
+  return { executeRead, executeReadDataset, executeWrite, dispatchRaw, resolveExecutionContext, resolveConfirmedContext };
 }
