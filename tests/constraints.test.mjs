@@ -2814,6 +2814,7 @@ test('C1, C4, C5, C6: site inspect design projection, preview P0/P1 audit, compo
   assert.equal(newsRoot.kind, 'container');
   assert.equal(newsRoot.children[0].coverRate, 1);
   assert.equal(newsRoot.children[0].sampleCover, 'https://file.xiehuiyi.com/cover.jpg');
+  assert.equal(newsRoot.children[0].listUrl, '/article/13_1301_0_0.html?siteId=1166');
   const aboutRoot = designInspected.categoryTree.find(c => c.sn === '11');
   assert.equal(aboutRoot.children[0].kind, 'single_page');
   assert.ok(designInspected.guide.visualDesign.antiClutter && designInspected.guide.visualChecklist.length >= 4);
@@ -2852,7 +2853,7 @@ test('C1, C4, C5, C6: site inspect design projection, preview P0/P1 audit, compo
           slotKey: 'bad-mod',
           widthType: 2,
           moduleWidth: 1240,
-          html: '<section class="xhy-bad"><style>body{margin:0} .web-header{display:none}</style><div x-for="(item, i) in xhyDataSources.news">{{ item.title }}</div></section>',
+          html: '<section class="xhy-bad"><style>body{margin:0} .web-header{display:none}</style><a href="/article/1301_0_0_0.html?siteId=1166">更多</a><div x-for="(item, i) in xhyDataSources.news">{{ item.title }}{{ xhy$formatTime(item.publishTime, \'YYYY-MM-DD\') }}</div></section>',
           xhyDataSources: [{ key: 'news', url: '/pcWeb/infoApp/article/list?categorySn=13&page=1&size=5' }],
         },
       ],
@@ -2865,6 +2866,8 @@ test('C1, C4, C5, C6: site inspect design projection, preview P0/P1 audit, compo
   assert.ok(preflightFail.errors.some(e => e.field === 'css'));
   assert.ok(preflightFail.errors.some(e => e.code === 'INVALID_DATASOURCE_PARAM'));
   assert.ok(preflightFail.errors.some(e => e.code === 'CONTAINER_CATEGORY_NOT_QUERYABLE' && e.availableChildren.some(c => c.sn === '1301')));
+  assert.ok(preflightFail.errors.some(e => e.field === 'template' && e.message.includes('xhy$formatTime')));
+  assert.ok(preflightFail.errors.some(e => e.code === 'INVALID_ARTICLE_LINK_HIERARCHY' && e.suggested === '/article/13_1301_0_0.html?siteId=1166'));
   assert.equal(cosPutCount, 0);
   assert.equal(writeOps.length, 0);
 

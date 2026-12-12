@@ -34,9 +34,9 @@ description: 使用协会易 MCP 工具（xhy_find / xhy_read / xhy_write / xhy_
 - **会员名单核对**：`workflow.member.reconcile` 读取本机名单表（`inputFile`），按该协会会员字段定义与全量会员列表逐行比对，一次调用返回已匹配/未找到/待复核数量、可复核行号并生成遮盖证件号与手机号的本地明细表；会员数据未取全、身份/证据冲突时不给“查不到”结论。后台字段有歧义时返回 `FIELD_MAPPING_AMBIGUOUS`（含字段 ID），显式映射解析失败返回 `FIELD_MAPPING_INVALID`，用 `fieldMap` 指定字段 ID/名称后重试；`checkMemberNo:false` 时摘要与明细都显示未核对编号。
 - **会员统计**：`workflow.member.stats` 一键按职务/分会统计会员人数。
 - **协会官网搭建与调整**：
-  1. 先运行 `workflow.site.inspect(view="design")` 盘点站点配置、精简导航与带真实有图率/标题/封面样本的栏目树；
-  2. 整页搭建或大幅改版使用 `workflow.site.compose_apply`（支持 `htmlFile` 本地草稿直传、`:root` `--xhy-*` 共享变量、前置 CSS 隔离与数据源栏目可达性校验、基线快照留底及批量落盘）；局部小改仍可用 `workflow.site.public_update` / `workflow.site.custom_module_save`；
-  3. 修改核对后，必须运行 `workflow.site.preview` 自动截取首页与内页预览图并查看 `auditSummary`（P0/P1 网络与 DOM 体检），**先自行看图把关并修掉问题复拍确认**，再交付预览链接。
+  1. 先运行 `workflow.site.inspect(view="design")` 盘点站点配置、精简导航与带真实有图率/标题/封面样本及标准栏目路由 `listUrl` 的栏目树；
+  2. 整页搭建或大幅改版使用 `workflow.site.compose_apply`（支持 `htmlFile` 本地草稿直传、`:root` `--xhy-*` 共享变量、前置 CSS 隔离、数据源栏目可达性、三级栏目链接路径与 `xhy$formatTime` 占位符校验、基线快照留底及批量落盘）；`showType=100` 运行时 `dataSources.<key>` 已解包为数组（勿写 `.list`），`xhy$formatTime(时间)` 默认 `{y}-{m}-{d}`（勿传 `YYYY-MM-DD`），栏目与详情链接直接复用 `listUrl`（详情页将末尾 `_0.html` 改为 `_{{ item.id }}.html`），多栏目紧凑切换可用纯 CSS `radio + :checked` Tab；按协会气质区分权威门户/产业服务/品牌展示构图，去廉价噪音的同时保留克制的功能标签与标题层级反差；局部小改仍可用 `workflow.site.public_update` / `workflow.site.custom_module_save`；
+  3. 修改核对后，必须运行 `workflow.site.preview` 自动截取首页与内页预览图并查看 `auditSummary`（P0/P1 网络与 DOM 体检），**先自行看图把关（含人像比例与全部“更多”/详情链接有效性）并修掉问题复拍确认**，再交付预览链接。
 - **SSL 证书部署**：`workflow.ssl.deploy` 必须先 `dryRun: true` 校验预览；正式部署（`dryRun: false`）为不可逆操作，须由技术支持人工确认。
 - **上传与回滚**：`workflow.cos.upload` 上传静态资源；`workflow.snapshot.list` / `workflow.snapshot.restore` 查看与还原改前快照。
 

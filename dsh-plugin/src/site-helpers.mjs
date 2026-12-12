@@ -250,6 +250,93 @@ export function extractArticleListSns(url) {
   };
 }
 
+export function buildCategoryChain(sn, catBySn) {
+  const chain = [];
+  const seen = new Set();
+  let cur = String(sn ?? '').trim();
+  while (cur && cur !== '0' && !seen.has(cur) && chain.length < 6) {
+    seen.add(cur);
+    chain.unshift(cur);
+    const node = catBySn.get(cur);
+    if (!node) break;
+    cur = String(node.parentSn ?? '0').trim();
+  }
+  return chain;
+}
+
+export function buildCategoryRouteUrls(chain, siteId = '', { includeDetail = true } = {}) {
+  const segs = Array.isArray(chain) ? chain.filter(Boolean) : [];
+  if (!segs.length) return {};
+  const l1 = segs[0] || '0';
+  const l2 = segs[1] || '0';
+  const l3 = segs[2] || '0';
+  const suffix = siteId ? `?siteId=${siteId}` : '';
+  return {
+    listUrl: `/article/${l1}_${l2}_${l3}_0.html${suffix}`,
+    ...(includeDetail ? { detailUrl: `/article/${l1}_${l2}_${l3}_{{ item.id }}.html${suffix}` } : {}),
+  };
+}
+
+const ARTICLE_HREF_RE = /\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/gi;
+const ARTICLE_PATH_RE = /^\/article\/(\d+)_(\d+)_(\d+)_([^.?#]+)\.html(?:\?[^#]*)?(?:#.*)?$/i;
+
+export function validateArticleLinks(html, categories = [], siteId = '') {
+  if (!Array.isArray(categories) || !categories.length) return { ok: true, issues: [] };
+  const source = String(html || '')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
+    .replace(/<style\b[\s\S]*?(?:<\/style\s*>|$)/gi, ' ');
+  const catBySn = new Map(categories.map(c => [String(c.categorySn), c]));
+  const issues = [];
+  const seen = new Set();
+
+  for (const m of source.matchAll(ARTICLE_HREF_RE)) {
+    const rawHref = String(m[1] ?? m[2] ?? '').trim();
+    if (!rawHref) continue;
+    const pm = ARTICLE_PATH_RE.exec(rawHref);
+    if (!pm) continue;
+    const [, l1, l2, l3, articleId] = pm;
+    const targetSn = l3 !== '0' ? l3 : (l2 !== '0' ? l2 : l1);
+    if (!targetSn || targetSn === '0') continue;
+
+    const targetCat = catBySn.get(targetSn);
+    if (!targetCat) continue;
+
+    if (targetCat.online === 0) {
+      const key = `offline:${rawHref}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        issues.push({
+          code: 'OFFLINE_ARTICLE_LINK_CATEGORY',
+          href: rawHref,
+          message: `链接 ${rawHref} 指向已下线栏目「${targetCat.categoryName || targetSn}」(${targetSn})。`,
+        });
+      }
+      continue;
+    }
+
+    const chain = buildCategoryChain(targetSn, catBySn);
+    const exp1 = chain[0] || '0';
+    const exp2 = chain[1] || '0';
+    const exp3 = chain[2] || '0';
+    if (l1 !== exp1 || l2 !== exp2 || l3 !== exp3) {
+      const suffix = siteId ? `?siteId=${siteId}` : '';
+      const suggested = `/article/${exp1}_${exp2}_${exp3}_${articleId}.html${suffix}`;
+      const key = `hier:${rawHref}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        issues.push({
+          code: 'INVALID_ARTICLE_LINK_HIERARCHY',
+          href: rawHref,
+          suggested,
+          message: `链接 ${rawHref} 缺少完整三级栏目路径（前台路由将无法跳转或丢失侧栏），请改为 ${suggested}`,
+        });
+      }
+    }
+    if (issues.length >= 10) break;
+  }
+  return { ok: issues.length === 0, issues };
+}
+
 export function collectQueryableDescendants(childrenByParent, parentSn) {
   const out = [];
   const queue = [...(childrenByParent.get(String(parentSn)) || [])];
@@ -368,25 +455,31 @@ export function buildDesignProjection({
     childrenMap.get(p).push(c);
   }
 
+  const siteIdStr = String(site?.id ?? '').trim();
   const roots = categories.filter(c => String(c.parentSn ?? '0') === '0');
   const seen = new Set();
-  function toTree(nodes) {
+  function toTree(nodes, ancestorSns = []) {
     const out = [];
     for (const c of nodes) {
       const sn = String(c.categorySn);
       if (seen.has(sn)) continue;
       seen.add(sn);
-      const kids = toTree(childrenMap.get(sn) || []);
+      const chain = [...ancestorSns, sn];
+      const kids = toTree(childrenMap.get(sn) || [], chain);
       const isListNum = c.isList !== undefined && c.isList !== null ? Number(c.isList) : null;
       const kind = isListNum === 2 ? 'container' : (isListNum === 0 ? 'single_page' : 'list');
       const queryable = c.online !== 0 && isListNum !== 2;
       const stats = sampledStats.get(sn);
+      const routes = queryable
+        ? buildCategoryRouteUrls(chain, siteIdStr, { includeDetail: false })
+        : {};
       const node = {
         sn,
         name: String(c.categoryName || ''),
         ...(kind !== 'list' ? { kind } : {}),
         ...(!queryable ? { queryable: false } : {}),
         ...(c.online === 0 ? { online: 0 } : {}),
+        ...routes,
         ...(stats || {}),
         ...(kids.length ? { children: kids } : {}),
       };
@@ -395,7 +488,7 @@ export function buildDesignProjection({
     return out;
   }
 
-  const categoryTree = toTree(roots);
+  const categoryTree = toTree(roots, []);
   const slideCovers = (slides?.rows || [])
     .map(r => r?.imgUrl || r?.slideImg || r?.thumbImg || r?.img || '')
     .filter(u => typeof u === 'string' && /^https?:\/\//i.test(u))

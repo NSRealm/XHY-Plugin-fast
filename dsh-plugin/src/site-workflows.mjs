@@ -13,6 +13,7 @@ import {
   extractArticleListSns,
   readSafeHtmlFile,
   runWithConcurrency,
+  validateArticleLinks,
   validateScopedCss,
 } from './site-helpers.mjs';
 
@@ -178,20 +179,20 @@ export const SITE_BUILD_GUIDE = Object.freeze({
   moduleSelection: {
     preferCustom100: '新建自定义视觉区、通栏 Banner、定制卡片、以及需定制排版的动态列表（配 xhyDataSources，如 /pcWeb/infoApp/article/list?categorySns=...、/pcWeb/activity/list、/pcWeb/chamber/branchList）默认优先使用 showType=100，替代 showType=19。',
     keepNativeWhenNeeded: '需要 JS 交互的模块（如 showType=1 首页轮播及其他轮播/查询/图表）、容器骨架（showType=0）、以及协会运营需在可视化表单里频繁调整参数的简单列表，仍选用对应原生模块。自定义页尾（foot.botType=5）走公共页尾配置，不属于首页模块。',
-    custom100Syntax: '支持 {{ 表达式 }}、x-for="(item, idx) in 列表"、x-if="条件"、辅助函数 xhy$formatTime(时间, 格式) / xhy$thumb(图片, 宽度) 及 <style>；严禁 <script>、on* 事件属性、javascript: 链接、未闭合注释或未配平 {{ }}；动效用纯 CSS/SVG 实现。容器内子模块(parentId!=0)强制 widthType=2。',
+    custom100Syntax: '支持 {{ 表达式 }}、x-for="(item, idx) in dataSources.<key>"（运行时 dataSources.<key> 已解包为数组，勿再写 .list）、x-if="条件"、辅助函数 xhy$formatTime(时间)（默认 {y}-{m}-{d}，勿传 YYYY-MM-DD）/ xhy$thumb(图片, 宽度) 及 <style>；栏目与详情链接须用完整三级路径 /article/{L1}_{L2}_{L3}_{articleId}.html?siteId=<siteId>（可直接复用 design 盘点 categoryTree 中的 listUrl，详情页将末尾 _0.html 改为 _{{ item.id }}.html）；多栏目紧凑切换可用纯 CSS radio + :checked 实现无 JS Tab；严禁 <script>、on* 事件属性、javascript: 链接、未闭合注释或未配平 {{ }}。容器内子模块(parentId!=0)强制 widthType=2。',
   },
   visualDesign: {
-    antiClutter: '消除装饰噪音：区块直接用主标题开头，不硬加英文小眉标、无交互的胶囊/角标/状态徽章、无意义的 01/02 编号或假 LIVE 装饰；不搞卡片套卡片，改用留白、1px 细分割线或浅底色区分组；单块最多 1 个主行动按钮，不堆按钮墙。',
-    typography: '字号纪律：首屏以下正文收敛在最多 3 个字号阶梯（区块标题/正文/辅助），靠字重与颜色拉层次；首屏不放小于 13px 的小字；日期、序号与会员计数统一用 font-variant-numeric: tabular-nums 对齐，优先稳定中文字体栈（不强依赖外网字体）。',
-    colorAndBrand: '主题克制：从目标协会行业气质与正式 Logo/素材提取配色，避免千篇一律默认蓝白或米白砖红套路；全站统一主底色、次级底色、高对比主文/次文（满足清晰可读）与 1 个主强调色。保留协会官方名称、党建/公告/入会/备案等合规刚性信息，不用生成图替代正式 Logo 或真实照片。',
-    openingAndRhythm: '首屏与整页节奏：资讯/门户型协会首屏直出核心要闻与焦点内容，不强塞空洞占屏大图；品牌展示型协会可用 showType=100 整屏铺开（widthType=1）做大构图，避免固定 50/50 左文右图 + 底部 4 列数据条套路；不硬压平台公共页头（headSetting 独立跨页复用）；首屏以下用全宽色带、非对称图文与聚焦阅读区交替推进，避免往下全成清一色三列白卡片。',
-    motionAndImagery: '动效与图片：动效走纯 CSS/SVG，过渡写明具体属性（transform/opacity/clip-path，禁 transition: all），140ms-240ms 顺滑缓出并尊重 @media (prefers-reduced-motion: reduce)，不做无意义晃动循环；图片宽高比匹配容器，文字压图区保证干净留白与对比度，绝不编造外链图。',
+    antiClutter: '去廉价噪音、留功能质感：避免无意义的英文小眉标、假 LIVE 徽章、01/02 装饰编号、卡片套卡片与按钮墙；但允许克制的功能性分类标签、低饱和几何/行业 SVG 细线底纹与高对比强调条，用留白、1px 分割线和微质感拉开信息层次。',
+    typography: '字号与层级张力：首屏以下正文收敛在 3 个以内清晰阶梯（区块标题/正文/辅助），同时鼓励主视觉/区块主标题与正文拉开鲜明字号与字重反差（如权威机构可用衬线展示标题配无衬线正文）；首屏不放小于 13px 的小字；日期、序号与统计数字用 font-variant-numeric: tabular-nums 对齐，优先稳定中文字体栈。',
+    colorAndBrand: '主题克制与品牌辨识：从目标协会行业气质与正式 Logo/素材提取配色，避免千篇一律默认蓝白或米白砖红套路；全站统一主底色、次级底色、高对比主文/次文与 1 个主强调色（必要时配 1 个低占比暖/冷点缀色）。保留协会官方名称、党建/公告/入会/备案等合规刚性信息，不用生成图替代正式 Logo 或真实照片。',
+    openingAndRhythm: '按协会气质定构图与节奏：区分三类正向范式——①权威门户型（首屏焦点要闻/公告直出 + 纯 CSS Tab 紧凑切换多栏目，避免无限平铺拉长）、②产业服务型（核心资质/标准/培训入口直达 + 实景/装备精选陈列）、③品牌展示型（widthType=1 整屏通栏大构图 + 行业价值主张）；避免固定 50/50 左文右图配底部 4 列数据条套路，不硬压平台公共页头，首屏以下用全宽色带、非对称图文与聚焦阅读区交替推进。',
+    motionAndImagery: '动效与图片：动效走纯 CSS/SVG，过渡写明具体属性（transform/opacity/clip-path，禁 transition: all），140ms-240ms 顺滑缓出并尊重 @media (prefers-reduced-motion: reduce)，不做无意义晃动循环；图片宽高比匹配容器（人像优先 1:1 或 3:4 防拉伸，统一 object-fit: cover），文字压图区保证渐变遮罩与对比度，绝不编造外链图。',
   },
   visualChecklist: [
-    '首屏与整页节奏：桌面首屏打开即见重点，整页层次延续至页尾，未退化成重复三列白卡片或空洞占屏大图。',
-    '字体与配色：正文不超过 3 个字号层级，日期/数字对齐（tabular-nums），无小于 13px 首屏小字，文字与背景反差清晰。',
-    '零装饰噪音：无冗余英文眉标、无交互胶囊标签、无卡片套卡片、无按钮墙、无重复页头或页尾。',
-    '多端核验：已实际查看桌面首屏、桌面整页与页尾、390px 窄屏及内页截图，确认无断图、无水平溢出、无遮挡错位。',
+    '首屏与整页节奏：桌面首屏打开即见重点，按协会气质匹配构图并用纯 CSS Tab 或非对称布局控制纵向紧凑度，未退化成重复三列白卡片。',
+    '字体与配色：展示标题与正文有清晰反差，正文不超过 3 个字号层级，日期/数字对齐（tabular-nums），无小于 13px 首屏小字，文字与背景反差清晰。',
+    '去噪与链接有效：无廉价装饰噪音与重复页头/页尾；全部“更多”及文章详情链接均为完整三级路径且未指向空白/下线栏目。',
+    '多端核验：已实际查看桌面首屏、桌面整页与页尾、390px 窄屏及内页截图，确认无断图、无人像拉伸、无水平溢出、无遮挡错位。',
   ],
   apiRules: {
     modules: '已实测 showType: 100(自定义动态模块，默认替代19)、0(容器)、3(文字列表)、4(图文列表)、5(图文轮播列表)、19(存量富文本)。新建/更新 showType=100 优先用 workflow.site.custom_module_save；其余模块 addModule 传 parentId/showType/settings，updateModule 传 id/parentId/showType 及完整 settings；deleteModule 传 id；updateModuleStatus 无 online 参数，调用即切换状态，务必先查当前状态，禁止盲重试。',
@@ -209,6 +210,7 @@ const CUSTOM_FOR_RE = /^\s*\(?\s*([A-Za-z_$][\w$]*)\s*(?:,\s*([A-Za-z_$][\w$]*)\
 const CUSTOM_RESERVED_VAR_RE = /^(__proto__|prototype|constructor)$/;
 const CUSTOM_GLOBAL_RE = /(?<![.\w$])(process|globalThis|window|document|require|module|exports|eval|Function|import)\b/;
 const CUSTOM_PROTO_RE = /\b(constructor|__proto__|prototype)\b/;
+const CUSTOM_BAD_DATE_FMT_RE = /xhy\$formatTime\s*\([^)]*['"`][^'"`]*(?:YYYY|MM|DD)[^'"`]*['"`]/;
 const CUSTOM_EXPR_RE = /\{\{([\s\S]*?)\}\}/g;
 const CUSTOM_FORBIDDEN_TAG_RE = /<\/?(?:meta|base|object|embed|applet)\b/i;
 const CUSTOM_EVENT_ATTR_RE = /\s(?:on[a-z]+|srcdoc)\s*=/i;
@@ -256,6 +258,7 @@ export function validateCustomModuleTemplate(html) {
     if (expr.length > CUSTOM_MAX_EXPR_LENGTH) return `${label}过长（上限 ${CUSTOM_MAX_EXPR_LENGTH} 字符）。`;
     if (CUSTOM_GLOBAL_RE.test(expr)) return `${label}不允许引用全局对象（process/window/document/require/eval 等）。`;
     if (CUSTOM_PROTO_RE.test(expr)) return `${label}不允许访问 constructor/__proto__/prototype。`;
+    if (CUSTOM_BAD_DATE_FMT_RE.test(expr)) return `${label}中的 xhy$formatTime 占位符应为 {y}-{m}-{d}（默认可省略第二参数），请勿使用 YYYY-MM-DD。`;
     return '';
   };
 
@@ -1371,13 +1374,14 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
     const siteParams = { shId: target.shId, siteId };
 
     const hasDataSources = rawModules.some(m => Array.isArray(m?.xhyDataSources) && m.xhyDataSources.length > 0);
+    const hasArticleLinks = rawModules.some(m => typeof m?.html === 'string' && /\/article\/\d+_\d+_\d+_/.test(m.html));
     const [globalRes, headRes, footRes, navRes, modRes, catRes] = await Promise.all([
       http.executeRead({ op: 'infoApp.web.globalSetting', ...target, params: siteParams }),
       http.executeRead({ op: 'infoApp.web.headSetting', ...target, params: siteParams }),
       http.executeRead({ op: 'infoApp.web.footSetting', ...target, params: siteParams }),
       http.executeRead({ op: 'infoApp.web.navBars', ...target, params: siteParams }),
       loadAllSiteModules(target, siteId),
-      hasDataSources ? loadAllCategories(target) : Promise.resolve({ categories: [], complete: true }),
+      (hasDataSources || hasArticleLinks) ? loadAllCategories(target) : Promise.resolve({ categories: [], complete: true }),
     ]);
 
     const currentPublic = {
@@ -1555,6 +1559,19 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
           if (!scopeCheck.ok) {
             for (const msg of scopeCheck.issues) {
               preflightErrors.push({ slotKey, field: 'css', message: msg });
+            }
+          }
+          const linkCheck = validateArticleLinks(htmlText, catRes.categories, siteId);
+          if (!linkCheck.ok) {
+            for (const issue of linkCheck.issues) {
+              preflightErrors.push({
+                slotKey,
+                field: 'links',
+                code: issue.code,
+                href: issue.href,
+                ...(issue.suggested ? { suggested: issue.suggested } : {}),
+                message: issue.message,
+              });
             }
           }
         }
