@@ -35,8 +35,11 @@ description: 使用协会易 MCP 工具（xhy_find / xhy_read / xhy_write / xhy_
 - **会员统计**：`workflow.member.stats` 一键按职务/分会统计会员人数。
 - **协会官网搭建与调整**：
   1. 先运行 `workflow.site.inspect(view="design")` 盘点站点配置、精简导航与带真实有图率/标题/封面样本及标准栏目路由 `listUrl` 的栏目树；
-  2. 整页搭建或大幅改版使用 `workflow.site.compose_apply`（支持 `htmlFile` 本地草稿直传、`:root` `--xhy-*` 共享变量、前置 CSS 隔离、数据源栏目可达性、三级栏目链接路径与 `xhy$formatTime` 占位符校验、基线快照留底及批量落盘）；`showType=100` 运行时 `dataSources.<key>` 已解包为数组（勿写 `.list`），`xhy$formatTime(时间)` 默认 `{y}-{m}-{d}`（勿传 `YYYY-MM-DD`），栏目与详情链接直接复用 `listUrl`（详情页将末尾 `_0.html` 改为 `_{{ item.id }}.html`），多栏目紧凑切换可用纯 CSS `radio + :checked` Tab；按协会气质区分权威门户/产业服务/品牌展示构图，去廉价噪音的同时保留克制的功能标签与标题层级反差；局部小改仍可用 `workflow.site.public_update` / `workflow.site.custom_module_save`；
-  3. 修改核对后，必须运行 `workflow.site.preview` 自动截取首页与内页预览图并查看 `auditSummary`（P0/P1 网络与 DOM 体检），**先自行看图把关（含人像比例与全部“更多”/详情链接有效性）并修掉问题复拍确认**，再交付预览链接。
+  2. 按协会实际行业和正式素材设计主视觉与图标。自主绘制 SVG，用路径、分层色块、渐变与留白形成统一的视觉语言。不要用生成图替代正式 Logo、真实活动或人物照。用 viewBox 保持比例，装饰图加 aria-hidden，内容图加 title，文字和按钮独立排版，窄屏重新构图，CSS 动效尊重减少动态效果偏好。
+  3. 先调用 `workflow.site.local_preview`。整页传 `siteId`、`publicSettings`、`navigation`、`modules`，默认整页替换，增量传 `mode="upsert"`。单模块直接传 `html` 或 `htmlFile`，公共配置传 `section` 和 `patch` 或 `navBars`。模块中直接写 SVG 或放 `<!--xhy-art:hero-->` 并在同一模块传 `artwork: {hero: {svgFile: "绝对路径.svg"}}` 或 SVG 字符串。图中 ID 自动隔离。模块 CSS 挂根类名，共享变量用 :root 的 --xhy-*。动态列表用 `x-for="item in dataSources.news"`，日期用 `{{ xhy$formatTime(item.publishTime) }}`，栏目链接复用 listUrl，详情链接将 _0.html 换为 _{{ item.id }}.html。外部数据源用模块内 `previewData: {news: [...]}` 的公开样本，仅限预览。
+  4. 亲自看本地桌面、窄屏截图和体检单。检查首屏焦点、行业辨识度、图文遮挡、人物比例、长标题、留白与裁切。改稿后反复调用 local_preview，改了本地文件可以只传原协会、siteId 和 `previousDraftId`（上一轮 draftId）复拍，对照上一轮看图，直到无明显问题。无法看图时说明原因并停在草稿。只看效果时交付本地网页和截图，不上传、不写后台。
+  5. 看图通过才调用返回的 `applyWorkflow`（整页 compose_apply、单模块 custom_module_save、公共配置 public_update），只传原协会、siteId、最新 localPreviewId、visualReview（具体看图结论）和按需填写的写入原因。不要用直接接口跳过看图。核对 verified 和 orderVerified，写入失败先查现状，按需恢复快照。
+  6. 本地预览仅模拟平台外框和原生模块。写后必须调用 `workflow.site.preview` 检查真实首页与内页、全部“更多”和详情链接；自行看图检查 P0/P1 问题，修正也要先本地预览，复拍通过后才交付预览链接和改动清单。
 - **SSL 证书部署**：`workflow.ssl.deploy` 必须先 `dryRun: true` 校验预览；正式部署（`dryRun: false`）为不可逆操作，须由技术支持人工确认。
 - **上传与回滚**：`workflow.cos.upload` 上传静态资源；`workflow.snapshot.list` / `workflow.snapshot.restore` 查看与还原改前快照。
 

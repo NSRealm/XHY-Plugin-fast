@@ -61,6 +61,8 @@
   },
   "dependencies": {
     "cos-nodejs-sdk-v5": "3.0.0",
+    "jsep": "1.4.0",
+    "parse5": "7.3.0",
     "patchright": "1.63.0"
   }
 }

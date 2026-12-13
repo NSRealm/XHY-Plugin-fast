@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
 
 // C1, C4: guarantee every tool return value is strictly lossless JSON (no undefined/NaN/Infinity/BigInt) and matches output.schema.
@@ -63,6 +65,21 @@ function findCatalog(catalog, requestIndex, { mode, domain, query, service, effe
 // C1: self-contained 5-tool surface with compact outputs and zero dependency on host source files or external docs.
 export function createXhyTools({ catalog, credStore, authService, http, workflows, ledger, workbenchSessions, requestApproval, askUser, requestIndex }) {
   const outSpec = { schema: { type: 'object', additionalProperties: true }, render: (_a, v) => compactText(v) };
+  // C6, C10: only attach the two locally captured page images to the model's preview result.
+  function renderWorkflow(args, value) {
+    const blocks = compactText(value);
+    if (!['workflow.site.local_preview', 'site.local_preview'].includes(args?.name) || value?.stage !== 'local_preview') return blocks;
+    const root = path.join(ledger.stateDir, 'site-drafts');
+    if (path.dirname(value.screenshotDir) !== root) return blocks;
+    for (const shot of value.screenshots) {
+      if (shot.view !== 'full' || ![1440, 390].includes(shot.width)) continue;
+      const file = path.join(value.screenshotDir, 'draft-' + shot.width + '-full.png');
+      if (file === shot.path && fs.existsSync(file) && fs.realpathSync(file) === path.join(fs.realpathSync(root), path.basename(value.screenshotDir), path.basename(file))) {
+        blocks.push({ type: 'image', mimeType: 'image/png', data: fs.readFileSync(file, 'base64') });
+      }
+    }
+    return blocks;
+  }
   const textSpec = { schema: { type: 'string' }, render: (_a, v) => compactText(v) };
   const wrapObj = fn => async (args, exec) => toLosslessJson(await fn(args, exec));
   const defaultAssociation = exec => workbenchSessions?.get(exec?.agent?.id);
@@ -275,7 +292,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     },
     {
       name: 'xhy_workflow',
-      description: '执行高频多步组合工作流：workflow.member.reconcile（会员名单核对：读本地名单表，按协会字段定义与全量在册会员一次比对出已匹配/未找到/待复核，并生成遮盖证件号与手机号的本地明细表；当前仅个人会员）、workflow.member.stats（一键按等级/分支统计会员人数）、workflow.site.inspect（官网搭建盘点与 view="design" 紧凑设计投影）、workflow.site.compose_apply（官网整页前置校验、并发COS上传与批量落盘）、workflow.site.public_update（官网公共配置/导航安全更新与回查）、workflow.site.custom_module_save（官网单个自定义动态模块 showType=100 模板校验、正文上传与保存回查）、workflow.site.preview（官网首页/内页多视口截图与 P0/P1 体检）、workflow.ssl.deploy（官网SSL校验与部署）、workflow.cos.upload（COS文件上传）、workflow.article.convert（微信文章离线转换）、workflow.wechat.crawl（公众号文章抓取）、workflow.snapshot.list / workflow.snapshot.restore（查看与还原改前快照，含整页基线复合还原）。',
+      description: '执行高频多步组合工作流：workflow.member.reconcile（会员名单核对：读本地名单表，按协会字段定义与全量在册会员一次比对出已匹配/未找到/待复核，并生成遮盖证件号与手机号的本地明细表；当前仅个人会员）、workflow.member.stats（一键按等级/分支统计会员人数）、workflow.site.inspect（官网搭建盘点与 view="design" 紧凑设计投影）、workflow.site.local_preview（建站必先用，原参数传 modules 或单模块 html / 公共 section，自绘 SVG、只读本地预览、看图精修复拍），workflow.site.compose_apply（整页写入，须提供最新 localPreviewId 和 visualReview，单模块和公共配置同样适用）、workflow.site.public_update（官网公共配置/导航安全更新与回查）、workflow.site.custom_module_save（官网单个自定义动态模块 showType=100 模板校验、正文上传与保存回查）、workflow.site.preview（官网首页/内页多视口截图与 P0/P1 体检）、workflow.ssl.deploy（官网SSL校验与部署）、workflow.cos.upload（COS文件上传）、workflow.article.convert（微信文章离线转换）、workflow.wechat.crawl（公众号文章抓取）、workflow.snapshot.list / workflow.snapshot.restore（查看与还原改前快照，含整页基线复合还原）。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -285,7 +302,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
           params: { type: 'object', additionalProperties: true, description: '工作流参数对象' },
         },
       },
-      output: outSpec,
+      output: { ...outSpec, render: renderWorkflow },
       isParallelSafe: args => ['workflow.member.stats', 'member.stats', 'workflow.member.reconcile', 'member.reconcile', 'workflow.snapshot.list', 'snapshot.list', 'workflow.article.convert', 'article.convert', 'workflow.site.inspect', 'site.inspect', 'workflow.site.preview', 'site.preview'].includes(args?.name),
       timeoutMs: 300000,
       execute: wrapObj(async (args, exec) => {

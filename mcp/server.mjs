@@ -392,7 +392,9 @@ export function createMcpServer({
           signal: controller.signal,
         });
         return {
-          content: formatToolOutput(result),
+          content: name === 'xhy_workflow' && result?.stage === 'local_preview'
+            ? tool.output.render(args, result)
+            : formatToolOutput(result),
           isError: false,
         };
       } catch (err) {

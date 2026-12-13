@@ -32,24 +32,26 @@ const ALLOWED_HTML_EXT_RE = /\.(?:html?|txt)$/i;
 const SENSITIVE_NAME_RE = /^(?:\.env(?:\.|$)|credentials\b|id_rsa|id_ed25519)|\.(?:pem|key|p12|pfx|dpapi)$/i;
 
 // C6: allow reading local HTML drafts only from non-credential files with explicit HTML/text extensions.
-export function readSafeHtmlFile(filePath, { credRoot = localCredRoot() } = {}) {
+export function readSafeHtmlFile(filePath, { credRoot = localCredRoot(), svg = false } = {}) {
+  const allowed = svg ? /\.svg$/i : ALLOWED_HTML_EXT_RE;
+  const label = svg ? 'svgFile' : 'htmlFile';
   const raw = String(filePath || '').trim();
-  if (!raw) throw Object.assign(new Error('htmlFile 不能为空。'), { code: 'INVALID_HTML_FILE' });
+  if (!raw) throw Object.assign(new Error(`${label} 不能为空。`), { code: 'INVALID_HTML_FILE' });
   const resolved = path.resolve(raw);
-  if (!ALLOWED_HTML_EXT_RE.test(resolved)) {
-    throw Object.assign(new Error(`htmlFile 仅支持 .html/.htm/.txt 文件：${path.basename(resolved)}`), { code: 'INVALID_HTML_FILE' });
+  if (!allowed.test(resolved)) {
+    throw Object.assign(new Error(`${label} 仅支持 ${svg ? '.svg' : '.html/.htm/.txt'} 文件：${path.basename(resolved)}`), { code: 'INVALID_HTML_FILE' });
   }
   const baseName = path.basename(resolved);
   if (SENSITIVE_NAME_RE.test(baseName)) {
-    throw Object.assign(new Error(`禁止通过 htmlFile 读取敏感文件：${baseName}`), { code: 'SECRET_PATH_BLOCKED' });
+    throw Object.assign(new Error(`禁止通过 ${label} 读取敏感文件：${baseName}`), { code: 'SECRET_PATH_BLOCKED' });
   }
   if (!fs.existsSync(resolved)) {
-    throw Object.assign(new Error(`htmlFile 不存在：${raw}`), { code: 'HTML_FILE_NOT_FOUND' });
+    throw Object.assign(new Error(`${label} 不存在：${raw}`), { code: 'HTML_FILE_NOT_FOUND' });
   }
   const real = fs.realpathSync(resolved);
   const realBase = path.basename(real);
-  if (!ALLOWED_HTML_EXT_RE.test(real) || SENSITIVE_NAME_RE.test(realBase)) {
-    throw Object.assign(new Error(`禁止通过 htmlFile 读取该目标文件：${realBase}`), { code: 'SECRET_PATH_BLOCKED' });
+  if (!allowed.test(real) || SENSITIVE_NAME_RE.test(realBase)) {
+    throw Object.assign(new Error(`禁止通过 ${label} 读取该目标文件：${realBase}`), { code: 'SECRET_PATH_BLOCKED' });
   }
   const blockedDirs = [...new Set([credRoot, localCredRoot()].filter(Boolean))];
   for (const dir of blockedDirs) {
@@ -66,7 +68,7 @@ export function readSafeHtmlFile(filePath, { credRoot = localCredRoot() } = {}) 
   }
   const stat = fs.statSync(real);
   if (!stat.isFile()) {
-    throw Object.assign(new Error(`htmlFile 必须是普通文件：${raw}`), { code: 'INVALID_HTML_FILE' });
+    throw Object.assign(new Error(`${label} 必须是普通文件：${raw}`), { code: 'INVALID_HTML_FILE' });
   }
   return fs.readFileSync(real, 'utf8');
 }
@@ -161,7 +163,7 @@ function extractCssBlocks(css) {
 
 const FORBIDDEN_HOST_CLASS_RE = /(?:^|[\s>+~,(])(?:\.header|\.footer|\.nav-top-wrap|\.nav-top-new-warp|\.nav-box|\.nav-wrap|\.nav-child-box|\.mobile-nav-bar|\.web-header|\.web-footer|\.site-header|\.site-footer|\.page-header|\.page-footer|\.page-warp|\.page-content|\.sr-platform|\.module-box|\.module-wrap)(?=$|[\s>+~.:#[,)])/;
 const BARE_HOST_NAV_RE = /^\.nav-item(?=$|[\s>+~.:#[,)])/;
-const BARE_GLOBAL_LEAD_RE = /^(?:\*|html|body|header|footer|nav|main|section|article|aside|a|p|div|span|ul|ol|li|img|button|input|textarea|select|table|h[1-6])(?=$|[\s>+~:.[])/i;
+const BARE_GLOBAL_LEAD_RE = /^(?:\*|html|body|header|footer|nav|main|section|article|aside|a|p|div|span|ul|ol|li|img|button|input|textarea|select|table|h[1-6]|svg|path|g|circle|rect|ellipse|line|polygon|polyline|text|use|stop)(?=$|[\s>+~:.[])/i;
 
 function checkCssDeclarationsAreXhyVarsOnly(body) {
   const decls = splitTopLevel(body, ';').map(s => s.trim()).filter(Boolean);
@@ -563,13 +565,13 @@ export function buildDesignProjection({
 export function evaluatePageAuditInBrowser() {
   const imgs = Array.from(document.querySelectorAll('img'));
   const brokenImages = imgs
-    .filter(img => img.src && !img.src.startsWith('data:') && img.complete && img.naturalWidth === 0)
-    .map(img => img.src)
+    .filter(img => img.src && img.complete && img.naturalWidth === 0)
+    .map(img => img.src.startsWith('data:') ? '内嵌图片' : img.src)
     .slice(0, 10);
 
   const distortedImages = [];
   for (const img of imgs) {
-    if (!img.src || img.src.startsWith('data:') || /\.svg(\?|$)/i.test(img.src)) continue;
+    if (!img.src || img.src.startsWith('data:image/svg') || /\.svg(\?|$)/i.test(img.src)) continue;
     if (!img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) continue;
     const r = img.getBoundingClientRect();
     if (r.width < 48 || r.height < 48) continue;
@@ -580,7 +582,7 @@ export function evaluatePageAuditInBrowser() {
     const ratioDiff = Math.max(natRatio / renRatio, renRatio / natRatio);
     if (ratioDiff > 2.0) {
       distortedImages.push({
-        src: img.src.slice(0, 120),
+        src: img.src.startsWith('data:') ? '内嵌图片' : img.src.slice(0, 120),
         ratioDiff: Math.round(ratioDiff * 10) / 10,
         objectFit: style.objectFit || 'fill',
       });
@@ -662,7 +664,7 @@ export function evaluatePageAuditInBrowser() {
     const r = target.getBoundingClientRect();
     const textLen = (target.innerText || '').trim().length;
     const mediaCount = target.querySelectorAll('img, svg, video').length;
-    if (isCustom100 && (r.height === 0 || (textLen < 10 && mediaCount === 0))) {
+    if (isCustom100 && (r.height === 0 || (textLen < (target.hasAttribute('data-draft') ? 1 : 10) && mediaCount === 0))) {
       moduleAnomalies.push({ level: 'P0', reason: `自定义模块空渲染或高度为0(height=${Math.round(r.height)}, textLen=${textLen})` });
     } else if (clientWidth >= 1024 && r.height > 2400) {
       moduleAnomalies.push({ level: 'info', reason: `单模块桌面高度偏高(${Math.round(r.height)}px)` });
@@ -719,7 +721,7 @@ export function classifyPageAudit({ pageSpec, width, httpStatus, loadError, dom,
 
   if (loadError) p0.push(`加载失败: ${loadError}`);
   if (httpStatus && httpStatus >= 400) p0.push(`HTTP ${httpStatus}`);
-  if (!loadError && dom.textLength < 20) p0.push('页面正文内容过少或空白');
+  if (!loadError && dom.textLength < 20 && pageSpec.kind !== 'draft') p0.push('页面正文内容过少或空白');
   if (dom.brokenImages?.length) p0.push(`存在 ${dom.brokenImages.length} 张断图`);
   if (overflowPx > 4) {
     const topEl = dom.overflowElements?.[0];

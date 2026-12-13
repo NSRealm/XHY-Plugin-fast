@@ -71,7 +71,7 @@ function convertWechatArticlesLocal({ inputFile, outputDir, shId, categoryIds, p
 }
 
 export function createWorkflowService({ http, ledger, credRoot, fetcher = fetch, COS: injectedCOS, launchBrowser }) {
-  const site = createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS: injectedCOS });
+  const site = createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fetcher, COS: injectedCOS });
   const memberReconcile = createMemberReconcile({ http, ledger });
   async function memberStats({ chamber, shId, branchId, adminId, jobName = '', memberType = 0, includeAllLevels } = {}, chooseAssociation) {
     const wantAll = includeAllLevels === true || !String(jobName || '').trim();
@@ -305,14 +305,9 @@ export function createWorkflowService({ http, ledger, credRoot, fetcher = fetch,
     if (name === 'workflow.site.inspect' || name === 'site.inspect') {
       return site.inspect(params, chooseAssociation, defaultAssociation);
     }
-    if (name === 'workflow.site.public_update' || name === 'site.public_update') {
-      return site.publicUpdate({ ...params, requestApproval, signal }, chooseAssociation, defaultAssociation);
-    }
-    if (name === 'workflow.site.custom_module_save' || name === 'site.custom_module_save') {
-      return site.customModuleSave({ ...params, requestApproval, signal }, chooseAssociation, defaultAssociation);
-    }
-    if (name === 'workflow.site.compose_apply' || name === 'site.compose_apply') {
-      return site.composeApply({ ...params, requestApproval, signal }, chooseAssociation, defaultAssociation);
+    const change = /^(?:workflow\.)?site\.(local_preview|public_update|custom_module_save|compose_apply)$/.exec(name);
+    if (change) {
+      return site.changeSite(change[1], { ...params, requestApproval, signal }, chooseAssociation, defaultAssociation);
     }
     if (name === 'workflow.site.preview' || name === 'site.preview') {
       return site.preview(params, chooseAssociation, defaultAssociation);

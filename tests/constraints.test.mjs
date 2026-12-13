@@ -1938,6 +1938,164 @@ test('C1, C4, C5, C6: enabled operations follow their frontend request and ident
   assert.ok(approvalReasons.every(reason => !reason.includes('p7')));
 });
 
+// C10: existing workflow fixtures render local drafts before exercising the write path.
+function draftContext({ viewport }) {
+  return {
+    async newPage() {
+      return {
+        async setContent() {},
+        async evaluate() {
+          return { textLength: 100, scrollWidth: viewport.width, clientWidth: viewport.width, scrollHeight: 1500 };
+        },
+        async screenshot({ path: file }) { fs.writeFileSync(file, 'preview-image'); },
+      };
+    },
+    async close() {},
+  };
+}
+
+async function reviewedSiteWrite(tool, { name, params }, exec) {
+  const preview = await tool.execute({ name: 'workflow.site.local_preview', params }, exec);
+  assert.equal(preview.readyForReview, true, JSON.stringify(preview));
+  assert.equal(preview.applyWorkflow, name);
+  const { siteId, chamber } = params;
+  return tool.execute({ name, params: {
+    siteId, chamber, localPreviewId: preview.localPreviewId, visualReview: '已核对桌面和窄屏首屏、正文及页尾。',
+  } }, exec);
+}
+
+test('C4, C5, C6, C10: only the last locally rendered and reviewed artwork can reach the selected site', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const uploaded = [], writes = [], saved = [];
+  let overflow = true;
+  let authCount = 0;
+  class COS {
+    async putObject(params, done) {
+      let html = '';
+      for await (const part of params.Body) html += part.toString();
+      uploaded.push(html);
+      done(null, { statusCode: 200 });
+    }
+  }
+  const launchBrowser = async () => ({
+    newContext(opts) {
+      assert.equal(opts.offline, true);
+      assert.equal(opts.javaScriptEnabled, false);
+      const ctx = draftContext(opts);
+      const page = ctx.newPage();
+      ctx.newPage = async () => {
+        const current = await page;
+        const audit = current.evaluate;
+        current.evaluate = async () => {
+          const result = await audit();
+          if (overflow && opts.viewport.width === 390) result.scrollWidth = 470;
+          return result;
+        };
+        return current;
+      };
+      return ctx;
+    },
+    async close() {},
+  });
+  const fetcher = async (url, init) => {
+    const p = new URL(url).pathname;
+    let data;
+    if (p.endsWith('/domainSites')) data = [{ id: '91', name: '本地绘图示例' }, { id: '92', name: '副站' }];
+    else if (p.endsWith('/getModules')) data = saved;
+    else if (p.endsWith('/articleCategories')) data = [{ categorySn: '11', categoryName: '动态', isList: 1 }];
+    else if (p.endsWith('/parent_list')) data = [];
+    else if (p.endsWith('/article/list')) {
+      assert.equal(JSON.parse(init.body).publishStatus, 1);
+      data = { list: [{ id: '8', title: '标题 & <示例>', publishTime: '2026-12-11 08:00:00', token: 'not-for-template' }] };
+    } else if (p.endsWith('/cos/authV2')) {
+      authCount++;
+      data = { key: 'shy/991/fullInput/a.txt', credentials: { tmpSecretId: 'sid', tmpSecretKey: 'sk', sessionToken: 'session' } };
+    } else if (p.endsWith('/addModule')) {
+      const body = JSON.parse(init.body);
+      writes.push(body);
+      saved.push({ ...body, id: '12' });
+      data = { id: '12' };
+    } else if (!/\/(globalSetting|headSetting|footSetting|navBars)$/.test(p)) {
+      throw new Error('Unexpected request ' + p);
+    }
+    return Response.json({ errno: 0, data });
+  };
+  const rt = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher, COS, launchBrowser });
+  for (const shId of ['991', '992']) rt.credStore.saveAdminSession({ shId, branchId: '0', adminId: '55', chamberName: '测试' + shId, token: 'test-session' });
+  const tools = createXhyTools(rt);
+  const tool = tools.find(t => t.name === 'xhy_workflow');
+  const find = tools.find(t => t.name === 'xhy_find');
+  assert.match(await find.execute({ query: '官网本地预览' }), /workflow\.site\.local_preview/);
+  const svgFile = path.join(stateDir, 'drawing.svg');
+  const htmlFile = path.join(stateDir, 'draft.html');
+  const art = '<svg viewBox="0 0 200 100"><defs><linearGradient id="sky"><stop stop-color="#016868"/></linearGradient></defs><path fill="url(#sky)" d="M0 100L200 0V100Z"/></svg>';
+  fs.writeFileSync(svgFile, art);
+  const html = '<section><!--xhy-art:hero--><!--xhy-art:hero--><article x-for="(item, i) in dataSources.news"><b x-if="i === 0">{{ item.title }}</b>{{ xhy$formatTime(item.publishTime) }}{{ item.token }}</article></section>';
+  fs.writeFileSync(htmlFile, html);
+  const target = { shId: '991', siteId: '91' };
+  const params = { ...target, modules: [{ htmlFile, artwork: { hero: { svgFile } }, xhyDataSources: [{ key: 'news', url: '/pcWeb/infoApp/article/list?categorySns=11' }] }] };
+  const previewArgs = { name: 'workflow.site.local_preview', params };
+  const apply = args => tool.execute({ name: 'site.compose_apply', params: { ...target, visualReview: '窄屏标题已分行，插画完整。', ...args } });
+  assert.equal((await apply(params)).code, 'LOCAL_PREVIEW_REQUIRED');
+  const mcp = createMcpServer({ runtime: rt, desktopApproval: false });
+  const response = await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'xhy_workflow', arguments: previewArgs } });
+  assert.deepEqual(response.result.content.map(block => block.type), ['text', 'image', 'image']);
+  const rejected = JSON.parse(response.result.content[0].text);
+  assert.equal(rejected.readyForReview, false);
+  assert.equal(rejected.localPreviewId, undefined);
+  assert.equal((await apply({ localPreviewId: rejected.draftId })).code, 'LOCAL_PREVIEW_REQUIRED');
+  assert.match(rejected.auditSummary.p0.join(' '), /80px/);
+  overflow = false;
+  const reshoot = previousDraftId => tool.execute({ name: 'site.local_preview', params: { ...target, previousDraftId } });
+  const first = await reshoot(rejected.draftId);
+  assert.equal(first.round, 2);
+  assert.equal(first.readyForReview, true);
+  const blocks = tool.output.render(previewArgs, first);
+  assert.deepEqual(blocks.map(b => b.type), ['text', 'image', 'image']);
+  const localHtml = fs.readFileSync(first.htmlPath, 'utf8');
+  assert.match(localHtml, /标题 &amp; &lt;示例&gt;/);
+  assert.match(localHtml, /2026-12-11/);
+  assert.doesNotMatch(localHtml, /x-for|x-if|not-for-template|test-session|\{\{|xhy-art:/);
+  const ids = [...localHtml.matchAll(/linearGradient id="([^"]+)"/g)].map(m => m[1]);
+  assert.equal(new Set(ids).size, 2);
+  for (const id of ids) assert.ok(localHtml.includes('url(#' + id + ')'));
+  const id = { localPreviewId: first.localPreviewId };
+  assert.equal((await apply({ ...id, visualReview: '' })).code, 'VISUAL_REVIEW_REQUIRED');
+  assert.equal((await apply({ ...id, shId: '992' })).code, 'LOCAL_PREVIEW_REQUIRED');
+  assert.equal((await apply({ ...id, siteId: '92' })).code, 'LOCAL_PREVIEW_REQUIRED');
+  fs.writeFileSync(svgFile, art.replace('#016868', '#113355'));
+  assert.equal((await apply(id)).code, 'LOCAL_PREVIEW_REQUIRED');
+  const second = await reshoot(first.draftId);
+  assert.match(fs.readFileSync(second.htmlPath, 'utf8'), /#113355/);
+  assert.notEqual(first.localPreviewId, second.localPreviewId);
+  assert.equal((await apply(id)).code, 'LOCAL_PREVIEW_REQUIRED');
+  fs.writeFileSync(htmlFile, html.replace('<section>', '<section class="refined">'));
+  assert.equal((await apply({ localPreviewId: second.localPreviewId })).code, 'LOCAL_PREVIEW_REQUIRED');
+  const third = await reshoot(second.draftId);
+  assert.equal(third.round, 4);
+  assert.equal(authCount, 0);
+  assert.equal(writes.length, 0);
+  assert.equal(uploaded.length, 0);
+  const [a, b] = await Promise.all([apply({ localPreviewId: third.localPreviewId }), apply({ localPreviewId: third.localPreviewId })]);
+  assert.equal([a, b].filter(r => r.verified).length, 1);
+  assert.equal([a, b].filter(r => r.code === 'LOCAL_PREVIEW_REQUIRED').length, 1);
+  assert.equal(writes.length, 1);
+  assert.equal(authCount, 1);
+  assert.equal(uploaded.length, 1);
+  assert.match(uploaded[0], /class="refined"/);
+  assert.match(uploaded[0], /#113355/);
+  assert.match(uploaded[0], /x-for/);
+  assert.doesNotMatch(uploaded[0], /本地绘图示例|xhy-art:|标题 &amp;/);
+  const secret = path.join(credRoot, 'test.svg');
+  fs.writeFileSync(secret, art);
+  await assert.rejects(() => tool.execute({ name: 'site.local_preview', params: { ...target, html, artwork: { hero: { svgFile: secret } } } }), { code: 'SECRET_PATH_BLOCKED' });
+  for (const invalid of ['<svg/>', art.replace('<path ', '<path onclick="x()" '), art.replace('url(#sky)', 'url(#missing)')]) {
+    const result = await tool.execute({ name: 'site.local_preview', params: { ...target, html, artwork: { hero: invalid } } });
+    assert.equal(result.stage, 'preflight');
+    assert.ok(result.errors.some(e => e.field === 'artwork'));
+  }
+});
+
 test('C1, C4, C5, C6: website workflows inspect, update public settings/nav, and capture scoped preview screenshots', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   const state = {
@@ -1960,6 +2118,7 @@ test('C1, C4, C5, C6: website workflows inspect, update public settings/nav, and
 
   const mockFetcher = async (url, init) => {
     const parsed = new URL(url);
+    if (parsed.pathname === '/logo.png') return new Response('png', { headers: { 'content-type': 'image/png' } });
     httpLog.push({ method: init.method, path: parsed.pathname, query: Object.fromEntries(parsed.searchParams), body: init.body });
     if (parsed.pathname === '/admin/infoApp/web/domainSites') {
       return new Response(JSON.stringify({ errno: 0, data: [{ id: '1133', name: '测试协会官网', domain: 'www.demo-assoc.org' }] }), { status: 200 });
@@ -2017,7 +2176,8 @@ test('C1, C4, C5, C6: website workflows inspect, update public settings/nav, and
 
   const visitedPages = [];
   const fakeBrowser = async () => ({
-    async newContext({ viewport }) {
+    async newContext({ viewport, offline }) {
+      if (offline) return draftContext({ viewport });
       return {
         async newPage() {
           let currentUrl = '';
@@ -2102,7 +2262,7 @@ test('C1, C4, C5, C6: website workflows inspect, update public settings/nav, and
   );
 
   // C5: updating an existing global setting preserves untouched fields and blocks duplicate writes.
-  const updGlobal = await wfTool.execute({
+  const updGlobal = await reviewedSiteWrite(wfTool, {
     name: 'workflow.site.public_update',
     params: { chamber: '测试协会', siteId: '1133', section: 'global', patch: { themeColor: '#1B5E20' } },
   }, exec);
@@ -2114,7 +2274,7 @@ test('C1, C4, C5, C6: website workflows inspect, update public settings/nav, and
   assert.ok(updGlobal.snapshotId);
   assert.equal(approvals.length, 0);
   await assert.rejects(
-    () => wfTool.execute({
+    () => reviewedSiteWrite(wfTool, {
       name: 'workflow.site.public_update',
       params: { chamber: '测试协会', siteId: '1133', section: 'global', patch: { themeColor: '#1B5E20' } },
     }, exec),
@@ -2128,7 +2288,7 @@ test('C1, C4, C5, C6: website workflows inspect, update public settings/nav, and
     }, exec),
     { code: 'PUBLIC_SETTING_NULL' },
   );
-  const initFoot = await wfTool.execute({
+  const initFoot = await reviewedSiteWrite(wfTool, {
     name: 'workflow.site.public_update',
     params: { chamber: '测试协会', siteId: '1133', section: 'foot', initialize: true, patch: { copyright: '测试协会版权所有' } },
   }, exec);
@@ -2138,7 +2298,7 @@ test('C1, C4, C5, C6: website workflows inspect, update public settings/nav, and
   assert.equal(approvals.length, 0);
 
   // C1: navigation update uses the bundled saveNavBars contract and verifies readback.
-  const updNav = await wfTool.execute({
+  const updNav = await reviewedSiteWrite(wfTool, {
     name: 'workflow.site.public_update',
     params: { chamber: '测试协会', siteId: '1133', section: 'navigation', navBars: [{ categorySn: '1001', children: [{ categorySn: '1002', children: [] }] }] },
   }, exec);
@@ -2173,7 +2333,7 @@ test('C1, C4, C5, C6: website workflows inspect, update public settings/nav, and
 
 test('C1, C4, C6: custom module (showType=100) validates template/datasources, uploads fullInput to COS, clamps container width, and verifies readback', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
-  const topModules = [];
+  const topModules = [{ id: '201', parentId: '0', showType: 0, settings: {} }];
   const childModules = [{ id: '401', parentId: '201', showType: 100, settings: { widthType: 2, moduleWidth: '50%', html: 'https://console.shanghuiyidisk.com/shy/989/fullInput/old.txt', xhyDataSources: [] } }];
   let cosPutCount = 0;
   let approvalDecision = 'denied';
@@ -2194,6 +2354,8 @@ test('C1, C4, C6: custom module (showType=100) validates template/datasources, u
     if (parsed.pathname === '/admin/infoApp/web/domainSites') {
       return new Response(JSON.stringify({ errno: 0, data: [{ id: '1133', name: '测试协会官网', domain: '' }] }), { status: 200 });
     }
+    if (parsed.pathname === '/admin/infoApp/category/articleCategories') return Response.json({ errno: 0, data: [{ categorySn: '1001', categoryName: '新闻', isList: 1 }] });
+    if (parsed.pathname === '/admin/infoApp/article/list') return Response.json({ errno: 0, data: { list: [{ id: '1', title: '新闻标题' }] } });
     if (parsed.pathname === '/resource/cos/authV2') {
       const form = new URLSearchParams(init.body);
       const fileName = form.get('fileName') || 'fullInput-1.txt';
@@ -2226,7 +2388,7 @@ test('C1, C4, C6: custom module (showType=100) validates template/datasources, u
     return new Response(JSON.stringify({ errno: 0, data: {} }), { status: 200 });
   };
 
-  const rt = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: mockFetcher, COS: FakeCOS });
+  const rt = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: mockFetcher, COS: FakeCOS, launchBrowser: async () => ({ newContext: draftContext, async close() {} }) });
   rt.credStore.saveAdminSession({ shId: '989', branchId: '0', adminId: '5001', chamberName: '测试协会', adminName: '管理员', token: 'tok-100', version: '5.10.0' });
   const tools = createXhyTools({
     ...rt,
@@ -2259,12 +2421,12 @@ test('C1, C4, C6: custom module (showType=100) validates template/datasources, u
   assert.equal(approvals.length, 0);
 
   // C6: uploading and creating a top-level module exposes no STS credentials.
-  const created = await wfTool.execute({
+  const created = await reviewedSiteWrite(wfTool, {
     name: 'workflow.site.custom_module_save',
     params: {
       chamber: '测试协会', siteId: '1133', widthType: 1, moduleWidth: '50%',
       html: '<section><style>.x{color:red}</style><div x-for="(item, idx) in xhyDataSources.news">{{ item.title }}</div></section>',
-      xhyDataSources: [{ key: 'news', url: '/pcWeb/article/list?sn=1001' }],
+      xhyDataSources: [{ key: 'news', url: '/pcWeb/infoApp/article/list?categorySns=1001' }],
     },
   }, exec);
   assertLosslessJson(created);
@@ -2280,7 +2442,7 @@ test('C1, C4, C6: custom module (showType=100) validates template/datasources, u
   assert.equal(cosPutCount, 1);
 
   const approvalCountBeforeUpdate = approvals.length;
-  const updated = await wfTool.execute({
+  const updated = await reviewedSiteWrite(wfTool, {
     name: 'workflow.site.custom_module_save',
     params: {
       chamber: '测试协会', siteId: '1133', id: '401', parentId: '201', widthType: 1, moduleWidth: '50%',
@@ -2739,7 +2901,8 @@ test('C1, C4, C5, C6: site inspect design projection, preview P0/P1 audit, compo
   };
 
   const fakeBrowser = async () => ({
-    async newContext({ viewport }) {
+    async newContext({ viewport, offline }) {
+      if (offline) return draftContext({ viewport });
       return {
         async newPage() {
           const handlers = {};
@@ -2808,7 +2971,7 @@ test('C1, C4, C5, C6: site inspect design projection, preview P0/P1 audit, compo
   assert.equal(designInspected.view, 'design');
   assert.equal(designInspected.visualContext.head.isNull, true);
   assert.equal(designInspected.coverage.sampledLeaves, 15);
-  assert.ok(JSON.stringify(designInspected).length < 10000);
+  assert.ok(JSON.stringify(designInspected).length < 10000, String(JSON.stringify(designInspected).length));
   const newsRoot = designInspected.categoryTree.find(c => c.sn === '13');
   assert.equal(newsRoot.queryable, false);
   assert.equal(newsRoot.kind, 'container');
@@ -2898,7 +3061,7 @@ test('C1, C4, C5, C6: site inspect design projection, preview P0/P1 audit, compo
   const heroFile = path.join(draftDir, '01-hero.html');
   fs.writeFileSync(heroFile, '<section class="xhy-hero"><style>.xhy-hero a{color:var(--xhy-brand)}.xhy-hero .nav-item{padding:4px}</style><a href="/article/13_1301_0_0.html" x-for="(item, idx) in xhyDataSources.news">{{ item.title }}</a></section>', 'utf8');
 
-  const applied = await wfTool.execute({
+  const applied = await reviewedSiteWrite(wfTool, {
     name: 'workflow.site.compose_apply',
     params: {
       chamber: '中国工业清洗协会',
@@ -3051,7 +3214,7 @@ test('C1, C4, C5: compose_apply guards empty modules replace_all, preserves keep
     return new Response(JSON.stringify({ errno: 0, data: {} }), { status: 200 });
   };
 
-  const rt = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: mockFetcher, COS: FakeCOS });
+  const rt = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: mockFetcher, COS: FakeCOS, launchBrowser: async () => ({ newContext: draftContext, async close() {} }) });
   rt.credStore.saveAdminSession({ shId: '995', branchId: '0', adminId: '5001', chamberName: '中国工业清洗协会', adminName: '管理员', token: 'tok-reg', version: '5.10.0' });
   const tools = createXhyTools({ ...rt });
   const wfTool = tools.find(t => t.name === 'xhy_workflow');
@@ -3072,7 +3235,7 @@ test('C1, C4, C5: compose_apply guards empty modules replace_all, preserves keep
   assert.equal(emptyBlocked.ok, false);
   assert.equal(emptyBlocked.errors[0].code, 'EMPTY_MODULES_REPLACE_BLOCKED');
 
-  const publicOnly = await wfTool.execute({
+  const publicOnly = await reviewedSiteWrite(wfTool, {
     name: 'workflow.site.compose_apply',
     params: { chamber: '中国工业清洗协会', siteId: '1166', publicSettings: { global: { patch: { themeColor: '#123456' } } } },
   }, exec);
@@ -3082,7 +3245,7 @@ test('C1, C4, C5: compose_apply guards empty modules replace_all, preserves keep
 
   // C5: keepModuleIds preserves native/container modules + ancestors; concurrent COS uploads have unique filenames;
   // mixed new+updated declaration order flags orderVerified=false when backend keeps old position.
-  const applied = await wfTool.execute({
+  const applied = await reviewedSiteWrite(wfTool, {
     name: 'workflow.site.compose_apply',
     params: {
       chamber: '中国工业清洗协会',

@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { Readable } from 'node:stream';
+import { composeArtwork } from './site-artwork.mjs';
+import { createDraftReviews } from './site-draft.mjs';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
 import {
   buildDesignProjection,
@@ -170,9 +172,9 @@ export const SITE_BUILD_GUIDE = Object.freeze({
     adjustExisting: '调整现有站点时基于当前盘点快照做最小差异改动，保留未涉及配置与模块；存量旧站的 showType=19 富文本做小改时原地修改即可，不强制迁移。',
   },
   stagedBuildFlow: [
-    '1. 范围盘点与视觉取数：调用 workflow.site.inspect(view="design") 并发获取 visualContext、精简导航、栏目树与核心叶子有图率/标题/封面样本。仅预览时停在设计说明，不发任何写请求。',
-    '2. 整页视觉设计与批量落盘：依据真实指标自主确定整页设计系统（可在 :root 定义 --xhy-* 变量，选择器挂载模块根类名）与模块 HTML/CSS（优先使用 htmlFile 写本地草稿或传 html 源码），通过 workflow.site.compose_apply 一次性完成前置校验、并发上传、公共配置/导航与整页模块落盘。',
-    '3. 公共配置与局部微调：null 配置首次接管须显式 initialize:true；保存导航前须确保页头已初始化；单模块或单分区微调仍可用 workflow.site.custom_module_save / workflow.site.public_update。',
+    '1. 调用 workflow.site.inspect(view="design")，按协会行业、正式素材和栏目样本设计首页，自绘主视觉和配套图标。优先用 htmlFile 写模块草稿。',
+    '2. 用 workflow.site.local_preview 传 siteId 和整页的 publicSettings、navigation、modules，或单模块 html/htmlFile，或公共 section。查看返回的桌面和窄屏图，逐轮修正构图、图文比例、溢出和体检问题，每次改稿必须重新预览。只看效果时交付本地文件并停止。',
+    '3. 看图通过才调用返回的 applyWorkflow（整页为 workflow.site.compose_apply），传原协会、siteId、最新 localPreviewId 和 visualReview 看图结论。无法看图则停在草稿。首次接管 null 配置须 initialize:true，导航需先初始化页头。',
     '4. 旧模块清理与回滚保障：compose_apply 的 replace_all 模式会在新模块回查就绪后按先子后父自动清理旧模块，并保留整页改前基线快照支持 workflow.snapshot.restore 整页还原。',
     '5. 自动截图与 DOM/网络体检并交付：调用 workflow.site.preview 自动截取首页与内页（桌面/窄屏及页尾）预览图并产出 P0/P1 体检单，先实际看图并修掉 P0/P1 问题复拍确认后，再交付预览链接与改动清单。',
   ],
@@ -182,6 +184,8 @@ export const SITE_BUILD_GUIDE = Object.freeze({
     custom100Syntax: '支持 {{ 表达式 }}、x-for="(item, idx) in dataSources.<key>"（运行时 dataSources.<key> 已解包为数组，勿再写 .list）、x-if="条件"、辅助函数 xhy$formatTime(时间)（默认 {y}-{m}-{d}，勿传 YYYY-MM-DD）/ xhy$thumb(图片, 宽度) 及 <style>；栏目与详情链接须用完整三级路径 /article/{L1}_{L2}_{L3}_{articleId}.html?siteId=<siteId>（可直接复用 design 盘点 categoryTree 中的 listUrl，详情页将末尾 _0.html 改为 _{{ item.id }}.html）；多栏目紧凑切换可用纯 CSS radio + :checked 实现无 JS Tab；严禁 <script>、on* 事件属性、javascript: 链接、未闭合注释或未配平 {{ }}。容器内子模块(parentId!=0)强制 widthType=2。',
   },
   visualDesign: {
+    artwork: '主动提炼一个行业图形母题，用 SVG 路径、分层色面、渐变和留白绘制原创主视觉及同风格服务图标。正式 Logo、人物与活动照片用原素材。标题和按钮用 HTML，装饰图 aria-hidden="true"，主体图加 title，设置 viewBox，窄屏重新构图。用模块根类控制颜色和轻动效，照顾减少动态效果偏好。',
+    artworkInput: '可直接写内联 SVG，或在模块 html/htmlFile 放 <!--xhy-art:hero-->，同一模块传 artwork:{hero:{svgFile:"绝对路径.svg"}} 或 artwork:{hero:"<svg viewBox=…>…</svg>"}。自动隔离渐变和裁剪 ID。列表用 x-for="item in dataSources.news" 和 {{ item.title }}。外部数据源只传 previewData:{news:[…]} 展示样本。',
     antiClutter: '去廉价噪音、留功能质感：避免无意义的英文小眉标、假 LIVE 徽章、01/02 装饰编号、卡片套卡片与按钮墙；但允许克制的功能性分类标签、低饱和几何/行业 SVG 细线底纹与高对比强调条，用留白、1px 分割线和微质感拉开信息层次。',
     typography: '字号与层级张力：首屏以下正文收敛在 3 个以内清晰阶梯（区块标题/正文/辅助），同时鼓励主视觉/区块主标题与正文拉开鲜明字号与字重反差（如权威机构可用衬线展示标题配无衬线正文）；首屏不放小于 13px 的小字；日期、序号与统计数字用 font-variant-numeric: tabular-nums 对齐，优先稳定中文字体栈。',
     colorAndBrand: '主题克制与品牌辨识：从目标协会行业气质与正式 Logo/素材提取配色，避免千篇一律默认蓝白或米白砖红套路；全站统一主底色、次级底色、高对比主文/次文与 1 个主强调色（必要时配 1 个低占比暖/冷点缀色）。保留协会官方名称、党建/公告/入会/备案等合规刚性信息，不用生成图替代正式 Logo 或真实照片。',
@@ -528,7 +532,8 @@ async function launchHeadlessBrowser(injectedLaunch) {
   throw new Error(`无法启动本机无头浏览器截取官网预览图（已尝试 Edge/Chrome/内置 Chromium）：${lastError?.message || '未知错误'}`);
 }
 
-export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS: injectedCOS }) {
+export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fetcher = fetch, COS: injectedCOS }) {
+  const reviews = createDraftReviews({ http, fetcher, isCustomHtmlUrl, stateDir: ledger.stateDir, launch: () => launchHeadlessBrowser(launchBrowser) });
   let uploadSeq = 0;
 
   async function uploadFullInputHtml(ctx, htmlText) {
@@ -820,11 +825,14 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
       const designGuide = bound.includeGuide !== false
         ? {
           stagedBuildFlow: [
-            '1. 已完成 design 盘点：查看 visualContext、navigation、categoryTree（含 coverRate/layoutHint/样本标题封面）与 existingModules。',
-            '2. 整页设计后用 workflow.site.compose_apply 一次性批量落盘（支持 htmlFile、publicSettings、navigation 与 modules）。',
-            '3. 调用 workflow.site.preview 获取多视口截图与 P0/P1 体检单，先看图把关并修掉明显问题。',
+            '按栏目样本和协会气质自绘 SVG，写 htmlFile，传 siteId、modules、可选 publicSettings 和 navigation 给 workflow.site.local_preview。默认整页替换，增量选 upsert。',
+            '看桌面和窄屏图，修正后重拍，直到满意。只看效果或无法看图时停止。写入用返回的 applyWorkflow，传原协会、siteId、最新 localPreviewId 和 visualReview 看图结论。',
+            '回查后运行 workflow.site.preview，复核真实首页、内页和链接，修好再交付。',
           ],
-          visualDesign: SITE_BUILD_GUIDE.visualDesign,
+          visualDesign: {
+            ...SITE_BUILD_GUIDE.visualDesign,
+            openingAndRhythm: '门户突出焦点要闻和公告；产业服务突出资质、标准、培训入口；品牌展示用通栏大构图。按栏目有图率选版式，避免重复平铺。',
+          },
           visualChecklist: SITE_BUILD_GUIDE.visualChecklist,
         }
         : undefined;
@@ -895,32 +903,16 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
     };
   }
 
-  async function publicUpdate(params = {}, chooseAssociation, defaultAssociation) {
-    const bound = withDefaultAssociation(params, defaultAssociation, 'admin');
-    const section = String(bound.section || '').trim();
+  async function writePublic({ bound, identity, target, siteId, siteParams, previewUrls, currentReceipts, plannedPublic, desiredNavTree }) {
+    const section = bound.section;
     const spec = PUBLIC_OP_MAP[section];
-    if (!spec) throw new Error('section 必须为 global、head、foot 或 navigation 之一。');
-    const siteId = requireNumericId(bound.siteId, 'siteId');
-
-    const { identity, target, sites } = await resolveSite(bound, chooseAssociation);
-    const site = findUniqueSite(sites, siteId);
-    const previewUrls = buildPreviewUrls(site, siteId);
-    const siteParams = { shId: target.shId, siteId };
-
     if (section === 'navigation') {
-      const [headRes, navRes] = await Promise.all([
-        http.executeRead({ op: 'infoApp.web.headSetting', ...target, params: siteParams }),
-        http.executeRead({ op: 'infoApp.web.navBars', ...target, params: siteParams }),
-      ]);
-      if (!headRes.data || typeof headRes.data !== 'object') {
-        throw new Error('当前站点尚未初始化页头（headSetting 为 null），请先保存或初始化页头后再更新导航。');
-      }
-      const desiredTree = normalizeNavTree(bound.navBars);
+      const desiredTree = desiredNavTree;
       const writeRes = await http.executeWrite({
         op: spec.writeOp,
         ...target,
         params: { shId: target.shId, siteId, navBars: JSON.stringify(wireNavTree(desiredTree)) },
-        beforeReadId: navRes.readReceiptId,
+        beforeReadId: currentReceipts.navigation,
         idempotencyKey: bound.idempotencyKey,
         reason: bound.reason || `更新站点 ${siteId} 官网导航栏`,
         requestApproval: bound.requestApproval,
@@ -943,14 +935,12 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
       };
     }
 
-    const beforeRes = await http.executeRead({ op: spec.readOp, ...target, params: siteParams });
-    const built = buildPublicUpdatePayload(section, beforeRes.data ?? null, bound.patch, { shId: target.shId, siteId }, { initialize: bound.initialize === true });
-
+    const built = plannedPublic.get(section);
     const writeRes = await http.executeWrite({
       op: spec.writeOp,
       ...target,
       params: built.params,
-      ...(built.initializedFromNull ? {} : { beforeReadId: beforeRes.readReceiptId }),
+      ...(built.initializedFromNull ? {} : { beforeReadId: currentReceipts[section] }),
       idempotencyKey: bound.idempotencyKey,
       reason: bound.reason || `${built.initializedFromNull ? '初始化' : '更新'}站点 ${siteId} 官网${spec.label}`,
       requestApproval: bound.requestApproval,
@@ -1215,54 +1205,8 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
     };
   }
 
-  async function customModuleSave(params = {}, chooseAssociation, defaultAssociation) {
-    const bound = withDefaultAssociation(params, defaultAssociation, 'admin');
-    const siteId = requireNumericId(bound.siteId, 'siteId');
-    const parentId = bound.parentId === undefined || bound.parentId === null || String(bound.parentId).trim() === ''
-      ? '0'
-      : requireNumericId(bound.parentId, 'parentId');
-    const moduleId = bound.id !== undefined && bound.id !== null && String(bound.id).trim() !== ''
-      ? requireNumericId(bound.id, 'id')
-      : null;
-
-    const rawHtml = String(bound.html ?? '').trim();
-    if (!rawHtml) throw new Error('必须提供自定义模块正文模板（html）或当前协会的 fullInput .txt 地址。');
-
-    const xhyDataSources = normalizeCustomDataSources(bound.xhyDataSources ?? []);
-    const { identity, target, sites } = await resolveSite(bound, chooseAssociation);
-    const site = findUniqueSite(sites, siteId);
-    const previewUrls = buildPreviewUrls(site, siteId);
-
-    const alreadyUrl = isCustomHtmlUrl(rawHtml, target.shId);
-    if (!alreadyUrl) {
-      if (/^https?:\/\/\S+$/i.test(rawHtml)) {
-        throw new Error('html 若传地址，必须为当前协会的 console.shanghuiyidisk.com/shy/<shId>/fullInput/...txt 地址；传源码请直接传 HTML 模板文本。');
-      }
-      const check = validateCustomModuleTemplate(rawHtml);
-      if (!check.ok) throw new Error(check.message);
-    }
-
-    // Mirror moduleUpdate.vue: child modules inside a container cannot expand full-width.
-    let widthType = Number(bound.widthType ?? 2) === 1 ? 1 : 2;
-    let moduleWidth = String(bound.moduleWidth || '100%').trim() || '100%';
-    if (parentId !== '0') widthType = 2;
-    if (widthType === 1) moduleWidth = '100%';
-
-    let beforeReadId;
-    if (moduleId) {
-      const listRes = await http.executeRead({
-        op: 'infoApp.web.getModules',
-        ...target,
-        params: { shId: target.shId, siteId, parentId },
-      });
-      const rows = Array.isArray(listRes.data) ? listRes.data : [];
-      const existing = rows.find(r => String(r?.id) === moduleId);
-      if (!existing) {
-        throw Object.assign(new Error(`在站点 ${siteId}（parentId=${parentId}）未找到模块 id=${moduleId}。`), { code: 'SCOPE_MISMATCH' });
-      }
-      beforeReadId = listRes.readReceiptId;
-    }
-
+  async function writeModule({ bound, identity, target, siteId, previewUrls, preparedModules, chooseAssociation }) {
+    const [{ id: moduleId, parentId, widthType, moduleWidth, htmlText: rawHtml, alreadyUrl, xhyDataSources }] = preparedModules;
     let htmlUrl = rawHtml;
     if (!alreadyUrl) {
       const adminCtx = await http.resolveConfirmedContext({ service: 'admin', ...target }, chooseAssociation);
@@ -1278,7 +1222,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
       op: moduleId ? 'infoApp.web.updateModule' : 'infoApp.web.addModule',
       ...target,
       params: writeParams,
-      ...(beforeReadId ? { beforeReadId } : {}),
+      ...(moduleId ? { snapshot: { op: 'infoApp.web.getModules', params: { shId: target.shId, siteId, parentId } } } : {}),
       idempotencyKey: bound.idempotencyKey,
       reason: bound.reason || `${moduleId ? '更新' : '新增'}站点 ${siteId} 官网自定义模块（showType=100）`,
       requestApproval: bound.requestApproval,
@@ -1342,9 +1286,35 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
   }
 
   // C1, C4, C5, C6: batch site composition with preflight validation, baseline snapshot, concurrent COS upload, and ordered sync.
-  async function composeApply(params = {}, chooseAssociation, defaultAssociation) {
-    const bound = withDefaultAssociation(params, defaultAssociation, 'admin');
-    const siteId = requireNumericId(bound.siteId, 'siteId');
+  async function changeSite(action, params = {}, chooseAssociation, defaultAssociation) {
+    const request = withDefaultAssociation(params, defaultAssociation, 'admin');
+    const siteId = requireNumericId(request.siteId, 'siteId');
+    const { identity, target, sites } = await resolveSite(request, chooseAssociation);
+    const site = findUniqueSite(sites, siteId);
+    const previewOnly = action === 'local_preview';
+    const revision = previewOnly ? reviews.begin(target, siteId, request.previousDraftId) : reviews.lookup(target, siteId, request.localPreviewId);
+    const keys = ['section', 'navBars', 'initialize', 'patch', 'mode', 'modules', 'publicSettings', 'navigation',
+      'sharedCss', 'allowClearAllModules', 'keepModuleIds', 'id', 'parentId', 'widthType', 'moduleWidth',
+      'html', 'htmlFile', 'artwork', 'xhyDataSources', 'previewData'];
+    const provided = Object.fromEntries(keys.filter(k => Object.hasOwn(request, k)).map(k => [k, request[k]]));
+    const draft = Object.keys(provided).length ? structuredClone(provided) : revision?.draft;
+    if (!draft) return { ok: false, stage: 'review', code: 'LOCAL_PREVIEW_REQUIRED', message: '请传入当前站点的草稿参数运行 workflow.site.local_preview，查看最新截图。' };
+    const kind = previewOnly
+      ? (draft.section ? 'public_update' : draft.html !== undefined || draft.htmlFile !== undefined ? 'custom_module_save' : 'compose_apply')
+      : action;
+    const bound = { ...request, ...draft };
+    if (kind === 'public_update') {
+      const { section, patch, initialize, navBars } = draft;
+      if (!Object.hasOwn(PUBLIC_OP_MAP, section)) throw new Error('section 必须为 global、head、foot 或 navigation 之一。');
+      bound.mode = 'upsert';
+      bound.publicSettings = section === 'navigation' ? undefined : { [section]: { patch, initialize } };
+      bound.navigation = section === 'navigation' ? navBars : undefined;
+      bound.modules = undefined;
+    } else if (kind === 'custom_module_save') {
+      bound.mode = 'upsert';
+      bound.modules = [draft];
+      bound.publicSettings = bound.navigation = undefined;
+    }
     const mode = bound.mode === undefined ? 'replace_all' : String(bound.mode);
     if (!['replace_all', 'upsert'].includes(mode)) {
       throw new Error('mode 必须为 replace_all 或 upsert。');
@@ -1368,20 +1338,18 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
       throw new Error('compose_apply 至少需要提供 publicSettings、navigation 或非空 modules 之一。');
     }
 
-    const { identity, target, sites } = await resolveSite(bound, chooseAssociation);
-    const site = findUniqueSite(sites, siteId);
     const previewUrls = buildPreviewUrls(site, siteId);
     const siteParams = { shId: target.shId, siteId };
 
     const hasDataSources = rawModules.some(m => Array.isArray(m?.xhyDataSources) && m.xhyDataSources.length > 0);
-    const hasArticleLinks = rawModules.some(m => typeof m?.html === 'string' && /\/article\/\d+_\d+_\d+_/.test(m.html));
+    const hasArticleLinks = rawModules.some(m => m?.htmlFile || typeof m?.html === 'string' && /\/article\/\d+_\d+_\d+_/.test(m.html));
     const [globalRes, headRes, footRes, navRes, modRes, catRes] = await Promise.all([
       http.executeRead({ op: 'infoApp.web.globalSetting', ...target, params: siteParams }),
       http.executeRead({ op: 'infoApp.web.headSetting', ...target, params: siteParams }),
       http.executeRead({ op: 'infoApp.web.footSetting', ...target, params: siteParams }),
       http.executeRead({ op: 'infoApp.web.navBars', ...target, params: siteParams }),
       loadAllSiteModules(target, siteId),
-      (hasDataSources || hasArticleLinks) ? loadAllCategories(target) : Promise.resolve({ categories: [], complete: true }),
+      (hasDataSources || hasArticleLinks || hasNav) ? loadAllCategories(target) : Promise.resolve({ categories: [], complete: true }),
     ]);
 
     const currentPublic = {
@@ -1482,6 +1450,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
     }
 
     const preparedModules = [];
+    const updatedIds = new Set();
     let sharedCssInjected = false;
     for (let idx = 0; idx < rawModules.length; idx++) {
       const m = rawModules[idx] || {};
@@ -1495,13 +1464,19 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
         preflightErrors.push({ slotKey, field: 'parentId', message: err.message });
       }
       let moduleId = null;
+      if (parentId !== '0' && currentModMap.get(parentId)?.showType !== 0) {
+        preflightErrors.push({ slotKey, field: 'parentId', message: `站点 ${siteId} 未找到父容器 ${parentId}。` });
+      }
       if (m.id !== undefined && m.id !== null && String(m.id).trim() !== '') {
         try {
           moduleId = requireNumericId(m.id, 'id');
           const existing = currentModMap.get(moduleId);
-          if (!existing || String(existing.parentId) !== parentId) {
-            preflightErrors.push({ slotKey, field: 'id', message: `在站点 ${siteId}（parentId=${parentId}）未找到模块 id=${moduleId}` });
+          if (updatedIds.has(moduleId)) {
+            preflightErrors.push({ slotKey, field: 'id', message: `同一模块 ${moduleId} 不能重复提交。` });
+          } else if (!existing || String(existing.parentId) !== parentId) {
+            preflightErrors.push({ slotKey, field: 'id', code: 'SCOPE_MISMATCH', message: `在站点 ${siteId}（parentId=${parentId}）未找到模块 id=${moduleId}` });
           }
+          updatedIds.add(moduleId);
         } catch (err) {
           preflightErrors.push({ slotKey, field: 'id', message: err.message });
         }
@@ -1538,6 +1513,12 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
         }
       }
 
+      try {
+        htmlText = composeArtwork(htmlText, m.artwork, idx, credRoot);
+      } catch (err) {
+        if (err?.code === 'SECRET_PATH_BLOCKED') throw err;
+        preflightErrors.push({ slotKey, field: 'artwork', message: err.message });
+      }
       const alreadyUrl = isCustomHtmlUrl(htmlText, target.shId);
       if (htmlText && !alreadyUrl) {
         if (/^https?:\/\/\S+$/i.test(htmlText)) {
@@ -1637,7 +1618,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
         preflightErrors.push({ slotKey, field: 'xhyDataSources', message: err.message });
       }
 
-      preparedModules.push({ slotKey, id: moduleId, parentId, widthType, moduleWidth, htmlText, alreadyUrl, xhyDataSources });
+      preparedModules.push({ slotKey, id: moduleId, parentId, widthType, moduleWidth, htmlText, alreadyUrl, xhyDataSources, previewData: m.previewData });
     }
 
     if (sharedCss && !sharedCssInjected && rawModules.length > 0) {
@@ -1645,6 +1626,10 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
     }
 
     if (preflightErrors.length) {
+      if (!previewOnly && kind !== 'compose_apply') {
+        const first = preflightErrors[0];
+        throw Object.assign(new Error(first.message), { code: first.code });
+      }
       return {
         ok: false,
         stage: 'preflight',
@@ -1655,6 +1640,31 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
       };
     }
 
+    const replace = mode === 'replace_all' && (preparedModules.length > 0 || bound.allowClearAllModules === true);
+    const keepIds = new Set(keepModuleIdSet);
+    for (const mod of preparedModules) {
+      if (mod.id) keepIds.add(mod.id);
+      if (mod.parentId !== '0') keepIds.add(mod.parentId);
+    }
+    for (const id of keepIds) {
+      const parent = currentModMap.get(id)?.parentId;
+      if (parent && parent !== '0') keepIds.add(parent);
+    }
+    const plan = {
+      target, siteId, kind, mode, replace, keepIds: [...keepIds], site: { name: site.name || site.siteName },
+      currentModules, currentPublic, currentNav, preparedModules,
+      changes: Object.fromEntries(plannedPublic), desiredNavTree,
+      settings: Object.fromEntries(['global', 'head', 'foot'].map(k => [k, plannedPublic.get(k)?.params ?? currentPublic[k] ?? {}])),
+      navigation: desiredNavTree ?? currentNav,
+      categories: catRes.categories.map(({ categorySn, categoryName }) => ({ categorySn, categoryName })),
+    };
+    bound.signal?.throwIfAborted();
+    if (previewOnly) return { identity, ...await reviews.preview(revision, plan, draft) };
+    const denied = reviews.consume(plan, bound.localPreviewId, bound.visualReview);
+    if (denied) return denied;
+    const context = { bound, identity, target, siteId, previewUrls };
+    if (kind === 'public_update') return writePublic({ ...context, siteParams, currentReceipts, plannedPublic, desiredNavTree });
+    if (kind === 'custom_module_save') return writeModule({ ...context, preparedModules, chooseAssociation });
     const adminCtx = await http.resolveConfirmedContext({ service: 'admin', ...target }, chooseAssociation);
 
     const baselineSnapshot = ledger.saveSnapshot({
@@ -1728,7 +1738,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
         completedSteps.push('navigation');
       }
 
-      const keptIds = new Set(keepModuleIdSet);
+      const keptIds = new Set(keepIds);
       for (let i = 0; i < preparedModules.length; i++) {
         const mod = preparedModules[i];
         const htmlUrl = uploadedUrls[i];
@@ -1790,22 +1800,11 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
         }
         if (mr.moduleId) keptIds.add(mr.moduleId);
       }
-      // Preserve parent containers of any kept/updated modules so child-first cleanup never deletes an active parent.
-      for (const kid of [...keptIds]) {
-        let cur = currentModMap.get(String(kid));
-        const seenAnc = new Set();
-        while (cur && String(cur.parentId ?? '0') !== '0' && !seenAnc.has(String(cur.parentId))) {
-          const pid = String(cur.parentId);
-          seenAnc.add(pid);
-          keptIds.add(pid);
-          cur = currentModMap.get(pid);
-        }
-      }
       const allNewPresent = moduleResults.every(mr =>
         midModules.modules.some(r => String(r.id) === String(mr.moduleId) && r.settings?.html === mr.htmlUrl),
       );
 
-      const shouldDeleteOld = mode === 'replace_all' && currentModules.length > 0 && (preparedModules.length > 0 || bound.allowClearAllModules === true);
+      const shouldDeleteOld = replace && currentModules.length > 0;
       if (shouldDeleteOld) {
         if (!allNewPresent) {
           throw new Error('新模块回查未全部确认就绪，已暂停清理旧模块以防页面缺失。');
@@ -2083,5 +2082,5 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, COS
     };
   }
 
-  return { inspect, publicUpdate, customModuleSave, composeApply, restoreComposeBaseline, preview };
+  return { inspect, changeSite, restoreComposeBaseline, preview };
 }
