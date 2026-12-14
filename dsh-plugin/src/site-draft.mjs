@@ -63,21 +63,40 @@ async function draftMarkup(plan, { http, fetcher, isCustomHtmlUrl }, notes, prob
     if (!res.ok) throw new Error('读取当前协会已上传的模板失败。');
     return res.text();
   }
+  const NATIVE_TYPE_LABELS = { 0: '容器', 1: '首页轮播', 2: '日期块文章列表', 3: '文字列表', 4: '图文列表', 5: '图文轮播列表', 8: '会刊', 9: '广告图', 10: '风采轮播', 11: '快捷入口', 19: '富文本' };
+  const names = new Map(categories.map(c => [String(c.categorySn), c.categoryName]));
   const modules = projectedModules(plan);
   const rendered = new Set();
   async function piece(mod) {
     const label = mod.slotKey || `模块 ${mod.id}`;
+    const showType = mod.existing ? mod.type : (mod.showType ?? 100);
     const width = /^\d+(\.\d+)?%$/.test(mod.moduleWidth) ? mod.moduleWidth : '100%';
     const style = `width:${width};max-width:${Number(mod.widthType) === 1 ? '100%' : 'var(--draft-width)'}`;
     if (mod.existing && Number(mod.online) === 0) return '';
-    if (mod.existing && mod.type === 0) {
-      return `<div class="draft-container" style="${style}">${await group(mod.id)}</div>`;
+    if (showType === 0) {
+      if (!mod.existing) rendered.add(mod);
+      return `<div class="draft-container" data-draft="${escape(label)}" style="${style}">${await group(mod.id || null, mod.existing ? null : mod.slotKey)}</div>`;
     }
     let content = '';
     try {
-      if (mod.existing && ![19, 100].includes(mod.type)) {
-        notes.add('保留的原生模块仅标出位置，实际尺寸和交互以写后复核为准。');
-        content = `<div class="draft-native">${escape(mod.title || label)} · 原生模块</div>`;
+      if (showType !== 100 && !(mod.existing && showType === 19)) {
+        const typeLabel = NATIVE_TYPE_LABELS[showType] ? `${NATIVE_TYPE_LABELS[showType]}(showType=${showType})` : `showType=${showType}`;
+        if (mod.existing) {
+          notes.add('保留的原生模块仅标出位置，实际尺寸和交互以写后复核为准。');
+          content = `<div class="draft-native">${escape(mod.title || label)} · 原生模块 ${escape(typeLabel)}</div>`;
+        } else {
+          notes.add('原生模块在本地预览仅标出位置与绑定摘要，实际样式与交互以写后 workflow.site.preview 复核为准。');
+          const ns = mod.nativeSettings || {};
+          const title = ns.title || label;
+          const rawSns = [ns.categorySn, ...(Array.isArray(ns.categorySns) ? ns.categorySns : String(ns.categorySns || '').split(','))]
+            .map(s => String(s ?? '').trim())
+            .filter(Boolean);
+          const catSummary = rawSns.length
+            ? ` · 栏目：${[...new Set(rawSns)].map(sn => names.get(sn) || sn).join('、')}`
+            : '';
+          content = `<div class="draft-native">${escape(title)} · 原生模块 ${escape(typeLabel)}${escape(catSummary)}</div>`;
+          rendered.add(mod);
+        }
       } else {
         const html = await source(mod.existing ? mod.html : mod.htmlText);
         if (!html || /^https?:\/\/\S+$/i.test(html)) throw new Error('未能读取模块正文。');
@@ -97,8 +116,10 @@ async function draftMarkup(plan, { http, fetcher, isCustomHtmlUrl }, notes, prob
     }
     return `<div class="${mod.existing ? 'draft-existing' : 'module-wrap'}" data-draft="${escape(label)}" style="${style}">${content}</div>`;
   }
-  async function group(parentId) {
-    const children = modules.filter(m => m.parentId === parentId);
+  async function group(parentId, parentSlotKey = null) {
+    const children = parentSlotKey
+      ? modules.filter(m => m.parentSlotKey === parentSlotKey || (parentId && m.parentId === parentId))
+      : modules.filter(m => !m.parentSlotKey && m.parentId === parentId);
     return (await runWithConcurrency(children, 4, piece)).join('');
   }
 
@@ -106,7 +127,6 @@ async function draftMarkup(plan, { http, fetcher, isCustomHtmlUrl }, notes, prob
   for (const mod of plan.preparedModules) {
     if (!rendered.has(mod)) problems.add(`${mod.slotKey} 未能展示，请检查父容器是否可见。`);
   }
-  const names = new Map(categories.map(c => [String(c.categorySn), c.categoryName]));
   const nav = navigation.map(n => `<li>${escape(n.categoryName || names.get(String(n.categorySn)) || n.categorySn)}</li>`).join('');
   const name = escape(site.name || site.siteName);
   const logo = head.logo ? `<img alt="" src="${escape(head.logo)}">` : '';

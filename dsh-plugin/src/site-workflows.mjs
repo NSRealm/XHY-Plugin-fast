@@ -179,8 +179,8 @@ export const SITE_BUILD_GUIDE = Object.freeze({
     '5. 自动截图与 DOM/网络体检并交付：调用 workflow.site.preview 自动截取首页与内页（桌面/窄屏及页尾）预览图并产出 P0/P1 体检单，先实际看图并修掉 P0/P1 问题复拍确认后，再交付预览链接与改动清单。',
   ],
   moduleSelection: {
-    preferCustom100: '新建自定义视觉区、通栏 Banner、定制卡片、以及需定制排版的动态列表（配 xhyDataSources，如 /pcWeb/infoApp/article/list?categorySns=...、/pcWeb/activity/list、/pcWeb/chamber/branchList）默认优先使用 showType=100，替代 showType=19。',
-    keepNativeWhenNeeded: '需要 JS 交互的模块（如 showType=1 首页轮播及其他轮播/查询/图表）、容器骨架（showType=0）、以及协会运营需在可视化表单里频繁调整参数的简单列表，仍选用对应原生模块。自定义页尾（foot.botType=5）走公共页尾配置，不属于首页模块。',
+    preferCustom100: '品牌主视觉区、定制通栏 Banner、定制信息卡片及需复杂定制排版/无 JS Tab 的动态列表（配 xhyDataSources，如 /pcWeb/infoApp/article/list?categorySns=...、/pcWeb/activity/list、/pcWeb/chamber/branchList）使用 showType=100（替代存量 showType=19）；避免所有区块一刀切堆砌 showType=100。',
+    keepNativeWhenNeeded: '原生能力可满足时优先混排原生模块，已实测 showType 及核心 settings：0=容器；1=首页轮播(配 homeSlide slideType=1)；2=日期块文章列表(左日期块右标题，title/categorySn/moduleWidth/moduleHeight必填/hasMore/moreTag/fontSize)；3=文字列表(title/categorySn支持逗号多栏目/articleGroupStyle 1单栏2多栏/moduleWidth/moduleHeight必填/fontSize/hasMore/moreTag/showTime/showBranchTags)；4=图文列表(左图右文含摘要与栏目角标，title/categorySn/moduleWidth/moduleHeight必填否则零高度/hasMore/moreTag/showTime/fontSize/articleGroupStyle)；5=图文轮播列表(四列横排图文轮播，title/categorySn/moduleWidth/hasMore/moreTag)；8=会刊(title/showTitle/journalStyle/branchShowType/hasMore/moreTag/moduleWidth)；9=广告图(title/adBanner/adLink/adModuleHeight/moduleWidth)；10=风采轮播(title/selectType/categorySn可关联文章栏目/articleIds/videoIds/showColumnsNum/moduleWidth)；11=快捷入口(title/iconType/linkList[{iconType,logo,text,url,iconClass}]/moduleWidth)；19=存量富文本(customerContent/moduleWidth)。其余未覆盖原生模块须以站点 existingModules 或后台实测为准，禁止臆造。local_preview 与 compose_apply 均支持在 modules[] 中按 showType + settings 混排原生模块与 showType=100（容器可配 slotKey 并在子模块用 parentSlotKey 关联）。自定义页尾（foot.botType=5）走公共页尾配置，不属于首页模块。',
     custom100Syntax: '支持 {{ 表达式 }}、x-for="(item, idx) in dataSources.<key>"（运行时 dataSources.<key> 已解包为数组，勿再写 .list）、x-if="条件"、辅助函数 xhy$formatTime(时间)（默认 {y}-{m}-{d}，勿传 YYYY-MM-DD）/ xhy$thumb(图片, 宽度) 及 <style>；栏目与详情链接须用完整三级路径 /article/{L1}_{L2}_{L3}_{articleId}.html?siteId=<siteId>（可直接复用 design 盘点 categoryTree 中的 listUrl，详情页将末尾 _0.html 改为 _{{ item.id }}.html）；多栏目紧凑切换可用纯 CSS radio + :checked 实现无 JS Tab；严禁 <script>、on* 事件属性、javascript: 链接、未闭合注释或未配平 {{ }}。容器内子模块(parentId!=0)强制 widthType=2。',
   },
   visualDesign: {
@@ -199,7 +199,7 @@ export const SITE_BUILD_GUIDE = Object.freeze({
     '多端核验：已实际查看桌面首屏、桌面整页与页尾、390px 窄屏及内页截图，确认无断图、无人像拉伸、无水平溢出、无遮挡错位。',
   ],
   apiRules: {
-    modules: '已实测 showType: 100(自定义动态模块，默认替代19)、0(容器)、3(文字列表)、4(图文列表)、5(图文轮播列表)、19(存量富文本)。新建/更新 showType=100 优先用 workflow.site.custom_module_save；其余模块 addModule 传 parentId/showType/settings，updateModule 传 id/parentId/showType 及完整 settings；deleteModule 传 id；updateModuleStatus 无 online 参数，调用即切换状态，务必先查当前状态，禁止盲重试。',
+    modules: '已实测 showType: 0(容器)、1(首页轮播，配 homeSlide slideType=1)、2(日期块文章列表: categorySn/moduleHeight必填)、3(文字列表: categorySn/articleGroupStyle/moduleHeight必填/fontSize/hasMore/moreTag/showTime/showBranchTags)、4(图文列表: categorySn/moduleHeight必填/hasMore/moreTag/showTime/fontSize)、5(图文轮播列表: categorySn/hasMore/moreTag)、8(会刊: journalStyle/branchShowType/showTitle/hasMore/moreTag)、9(广告图: adBanner/adLink/adModuleHeight)、10(风采轮播: selectType/categorySn/articleIds/videoIds/showColumnsNum)、11(快捷入口: iconType/linkList)、19(存量富文本: customerContent)、100(自定义动态模块，默认替代19)；其余未覆盖原生模块以实测为准。整页混排优先用 workflow.site.local_preview + workflow.site.compose_apply；单改 showType=100 用 workflow.site.custom_module_save；其余模块 addModule 传 parentId/showType/settings，updateModule 传 id/parentId/showType 及完整 settings；deleteModule 传 id；updateModuleStatus 无 online 参数，调用即切换状态，务必先查当前状态，禁止盲重试。',
     publicSettings: 'global.moduleStyle 须为 JSON 字符串；saveNavBars 的 navBars 须为递归 {categorySn,children} 的 JSON 字符串；普通修改务必使用 workflow.site.public_update 防止覆盖联系方式、邮编、备案或二维码。',
     homeSlides: '官网轮播 slideType=1（小程序为 0，不可混用）；按协会作用域生效，不含 siteId，多站点需注意共享影响。',
     articleMigration: '衔接文章迁移时复用栏目映射，按完整路径区分同名栏目，不擅自发布草稿或替换封面凑版面。',
@@ -825,10 +825,14 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
       const designGuide = bound.includeGuide !== false
         ? {
           stagedBuildFlow: [
-            '按栏目样本和协会气质自绘 SVG，写 htmlFile，传 siteId、modules、可选 publicSettings 和 navigation 给 workflow.site.local_preview。默认整页替换，增量选 upsert。',
-            '看桌面和窄屏图，修正后重拍，直到满意。只看效果或无法看图时停止。写入用返回的 applyWorkflow，传原协会、siteId、最新 localPreviewId 和 visualReview 看图结论。',
-            '回查后运行 workflow.site.preview，复核真实首页、内页和链接，修好再交付。',
+            '按栏目样本和协会气质规划原生与自定义模块混排（自定义写 htmlFile/SVG，原生传 showType+settings），提交 workflow.site.local_preview。',
+            '看桌面和窄屏图，修正后重拍。写入用返回的 applyWorkflow，传原协会、siteId、最新 localPreviewId 和 visualReview。',
+            '回查后运行 workflow.site.preview，复核首页、原生交互、内页和链接，修好再交付。',
           ],
+          moduleSelection: {
+            nativeFirst: '勿堆砌100：轮播(1)/容器(0)/列表(2/3/4/5)/会刊(8)/广告图(9)/风采轮播(10,可绑categorySn)/快捷入口(11)优先混排。',
+            showTypes: '0容器/1轮播/2日期列表/3文字/4图文/5图文轮播/8会刊/9广告图/10风采轮播/11快捷入口/19富文本/100自定义；2/3/4须传moduleHeight；容器配slotKey/parentSlotKey。',
+          },
           visualDesign: {
             ...SITE_BUILD_GUIDE.visualDesign,
             openingAndRhythm: '门户突出焦点要闻和公告；产业服务突出资质、标准、培训入口；品牌展示用通栏大构图。按栏目有图率选版式，避免重复平铺。',
@@ -1343,13 +1347,14 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
 
     const hasDataSources = rawModules.some(m => Array.isArray(m?.xhyDataSources) && m.xhyDataSources.length > 0);
     const hasArticleLinks = rawModules.some(m => m?.htmlFile || typeof m?.html === 'string' && /\/article\/\d+_\d+_\d+_/.test(m.html));
+    const hasNativeCategoryRef = rawModules.some(m => m?.settings && (m.settings.categorySn !== undefined || m.settings.categorySns !== undefined));
     const [globalRes, headRes, footRes, navRes, modRes, catRes] = await Promise.all([
       http.executeRead({ op: 'infoApp.web.globalSetting', ...target, params: siteParams }),
       http.executeRead({ op: 'infoApp.web.headSetting', ...target, params: siteParams }),
       http.executeRead({ op: 'infoApp.web.footSetting', ...target, params: siteParams }),
       http.executeRead({ op: 'infoApp.web.navBars', ...target, params: siteParams }),
       loadAllSiteModules(target, siteId),
-      (hasDataSources || hasArticleLinks || hasNav) ? loadAllCategories(target) : Promise.resolve({ categories: [], complete: true }),
+      (hasDataSources || hasArticleLinks || hasNativeCategoryRef || hasNav) ? loadAllCategories(target) : Promise.resolve({ categories: [], complete: true }),
     ]);
 
     const currentPublic = {
@@ -1449,13 +1454,53 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
       }
     }
 
+    const extractNativeCategorySns = settings => {
+      const sns = [];
+      const addVal = val => {
+        if (val === undefined || val === null) return;
+        if (Array.isArray(val)) {
+          for (const item of val) addVal(item);
+          return;
+        }
+        for (const part of String(val).split(',')) {
+          const trimmed = part.trim();
+          if (trimmed) sns.push(trimmed);
+        }
+      };
+      addVal(settings?.categorySn);
+      addVal(settings?.categorySns);
+      return [...new Set(sns)];
+    };
+
     const preparedModules = [];
     const updatedIds = new Set();
+    const seenSlotKeys = new Set();
+    const declaredContainers = new Map();
     let sharedCssInjected = false;
     for (let idx = 0; idx < rawModules.length; idx++) {
       const m = rawModules[idx] || {};
       const slotKey = String(m.slotKey || `module-${idx + 1}`);
+      if (seenSlotKeys.has(slotKey)) {
+        preflightErrors.push({ slotKey, field: 'slotKey', message: `模块 slotKey(${slotKey}) 重复，请为每个模块指定唯一标识。` });
+      }
+      seenSlotKeys.add(slotKey);
+
+      let showType = 100;
+      if (m.showType !== undefined && m.showType !== null && String(m.showType).trim() !== '') {
+        const parsedType = Number(m.showType);
+        if (!Number.isInteger(parsedType) || parsedType < 0) {
+          preflightErrors.push({ slotKey, field: 'showType', message: 'showType 必须为非负整数（自定义模块为 100，原生模块如 0/1/3/4/5 等）。' });
+        } else if (kind === 'custom_module_save' && parsedType !== 100) {
+          preflightErrors.push({ slotKey, field: 'showType', message: 'custom_module_save 仅用于 showType=100，原生模块请走 compose_apply。' });
+        } else {
+          showType = parsedType;
+        }
+      }
+
       let parentId = '0';
+      const parentSlotKey = m.parentSlotKey !== undefined && m.parentSlotKey !== null && String(m.parentSlotKey).trim() !== ''
+        ? String(m.parentSlotKey).trim()
+        : null;
       try {
         parentId = m.parentId !== undefined && m.parentId !== null && String(m.parentId).trim() !== ''
           ? requireNumericId(m.parentId, 'parentId')
@@ -1463,16 +1508,26 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
       } catch (err) {
         preflightErrors.push({ slotKey, field: 'parentId', message: err.message });
       }
-      let moduleId = null;
+      if (parentSlotKey) {
+        if (parentId !== '0') {
+          preflightErrors.push({ slotKey, field: 'parentSlotKey', message: 'parentSlotKey 与非零 parentId 不能同时传入。' });
+        } else if (!declaredContainers.has(parentSlotKey)) {
+          preflightErrors.push({ slotKey, field: 'parentSlotKey', message: `未找到先序声明的容器模块 slotKey=${parentSlotKey}（须先声明 showType=0 的父容器再声明子模块）。` });
+        }
+      }
       if (parentId !== '0' && currentModMap.get(parentId)?.showType !== 0) {
         preflightErrors.push({ slotKey, field: 'parentId', message: `站点 ${siteId} 未找到父容器 ${parentId}。` });
       }
+
+      let moduleId = null;
       if (m.id !== undefined && m.id !== null && String(m.id).trim() !== '') {
         try {
           moduleId = requireNumericId(m.id, 'id');
           const existing = currentModMap.get(moduleId);
           if (updatedIds.has(moduleId)) {
             preflightErrors.push({ slotKey, field: 'id', message: `同一模块 ${moduleId} 不能重复提交。` });
+          } else if (parentSlotKey) {
+            preflightErrors.push({ slotKey, field: 'parentSlotKey', message: '更新已有模块（含 id）时不能通过 parentSlotKey 变更父容器。' });
           } else if (!existing || String(existing.parentId) !== parentId) {
             preflightErrors.push({ slotKey, field: 'id', code: 'SCOPE_MISMATCH', message: `在站点 ${siteId}（parentId=${parentId}）未找到模块 id=${moduleId}` });
           }
@@ -1482,8 +1537,86 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
         }
       }
 
+      const inContainer = parentId !== '0' || Boolean(parentSlotKey);
+
+      if (showType !== 100) {
+        if (m.html !== undefined || m.htmlFile !== undefined || m.artwork !== undefined || m.xhyDataSources !== undefined) {
+          preflightErrors.push({ slotKey, field: 'settings', message: `原生模块(showType=${showType})请通过 settings 对象传参，不要传 html/htmlFile/artwork/xhyDataSources。` });
+        }
+        const rawSettings = m.settings === undefined && showType === 0 ? {} : m.settings;
+        if (!rawSettings || typeof rawSettings !== 'object' || Array.isArray(rawSettings)) {
+          preflightErrors.push({ slotKey, field: 'settings', message: `原生模块(showType=${showType})必须提供对象形式的 settings。` });
+        }
+        const nativeSettings = rawSettings && typeof rawSettings === 'object' && !Array.isArray(rawSettings)
+          ? structuredClone(rawSettings)
+          : {};
+        if (m.widthType !== undefined && nativeSettings.widthType === undefined) {
+          nativeSettings.widthType = Number(m.widthType) === 1 ? 1 : 2;
+        }
+        if (m.moduleWidth !== undefined && nativeSettings.moduleWidth === undefined) {
+          nativeSettings.moduleWidth = m.moduleWidth;
+        }
+        if (inContainer && Number(nativeSettings.widthType) === 1) {
+          nativeSettings.widthType = 2;
+        }
+        if (nativeSettings.moduleWidth !== undefined && nativeSettings.moduleWidth !== null && String(nativeSettings.moduleWidth).trim() !== '') {
+          const normalizedWidth = String(nativeSettings.moduleWidth).trim();
+          if (typeof nativeSettings.moduleWidth === 'number' || !/^(?:100|[1-9]?\d(?:\.\d+)?)%$/.test(normalizedWidth)) {
+            preflightErrors.push({
+              slotKey,
+              field: 'moduleWidth',
+              message: `moduleWidth(${JSON.stringify(nativeSettings.moduleWidth)}) 必须为百分比字符串（如 "100%" 或 "50%"），不能传像素或纯数字。`,
+            });
+          } else {
+            nativeSettings.moduleWidth = normalizedWidth;
+          }
+        }
+        if ([2, 3, 4].includes(showType)) {
+          const mh = Number(nativeSettings.moduleHeight);
+          if (!Number.isFinite(mh) || mh <= 0) {
+            preflightErrors.push({
+              slotKey,
+              field: 'moduleHeight',
+              code: 'NATIVE_MODULE_HEIGHT_REQUIRED',
+              message: `原生列表模块(showType=${showType})须在 settings 中提供正数 moduleHeight（如 360），否则线上可能零高度不可见。`,
+            });
+          }
+        }
+        for (const sn of extractNativeCategorySns(nativeSettings)) {
+          const cat = catBySn.get(sn);
+          if (!cat) {
+            preflightErrors.push({
+              slotKey,
+              field: 'settings',
+              message: `原生模块引用的栏目编号 ${sn} 在当前协会中不存在。`,
+            });
+          } else if (cat.online === 0) {
+            preflightErrors.push({
+              slotKey,
+              field: 'settings',
+              message: `原生模块引用的栏目「${cat.categoryName}」(${sn}) 已下线。`,
+            });
+          } else if (Number(cat.isList) === 2) {
+            const availableChildren = collectQueryableDescendants(childrenByParent, sn);
+            preflightErrors.push({
+              slotKey,
+              field: 'settings',
+              code: 'CONTAINER_CATEGORY_NOT_QUERYABLE',
+              message: `原生模块绑定了父容器栏目「${cat.categoryName}」(${sn}, isList=2)，请改用其可查子栏目：${availableChildren.map(c => `${c.sn}(${c.name})`).join('、') || '无可用子栏目'}`,
+              availableChildren,
+            });
+          }
+        }
+        const widthType = inContainer ? 2 : (Number(nativeSettings.widthType ?? 2) === 1 ? 1 : 2);
+        const moduleWidth = widthType === 1 ? '100%' : (typeof nativeSettings.moduleWidth === 'string' && nativeSettings.moduleWidth ? nativeSettings.moduleWidth : '100%');
+        const prepared = { slotKey, id: moduleId, parentId, parentSlotKey, showType, widthType, moduleWidth, nativeSettings };
+        if (showType === 0) declaredContainers.set(slotKey, prepared);
+        preparedModules.push(prepared);
+        continue;
+      }
+
       let widthType = Number(m.widthType ?? 2) === 1 ? 1 : 2;
-      if (parentId !== '0') widthType = 2;
+      if (inContainer) widthType = 2;
       let moduleWidth = m.moduleWidth === undefined || m.moduleWidth === null || String(m.moduleWidth).trim() === ''
         ? '100%'
         : String(m.moduleWidth).trim();
@@ -1618,11 +1751,11 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
         preflightErrors.push({ slotKey, field: 'xhyDataSources', message: err.message });
       }
 
-      preparedModules.push({ slotKey, id: moduleId, parentId, widthType, moduleWidth, htmlText, alreadyUrl, xhyDataSources, previewData: m.previewData });
+      preparedModules.push({ slotKey, id: moduleId, parentId, parentSlotKey, showType: 100, widthType, moduleWidth, htmlText, alreadyUrl, xhyDataSources, previewData: m.previewData });
     }
 
     if (sharedCss && !sharedCssInjected && rawModules.length > 0) {
-      preflightErrors.push({ field: 'sharedCss', message: '传入了 sharedCss，但没有可用于注入的源码模块（全部为已有 fullInput URL）。' });
+      preflightErrors.push({ field: 'sharedCss', message: '传入了 sharedCss，但没有可用于注入的源码模块（全部为原生模块或已有 fullInput URL）。' });
     }
 
     if (preflightErrors.length) {
@@ -1694,7 +1827,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
     });
 
     const uploadedUrls = await runWithConcurrency(preparedModules, 4, async mod => (
-      mod.alreadyUrl ? mod.htmlText : uploadFullInputHtml(adminCtx, mod.htmlText)
+      mod.showType !== 100 ? null : (mod.alreadyUrl ? mod.htmlText : uploadFullInputHtml(adminCtx, mod.htmlText))
     ));
 
     const batchReason = bound.reason || `整页更新站点 ${siteId} 官网（${mode}）`;
@@ -1739,18 +1872,49 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
       }
 
       const keptIds = new Set(keepIds);
+      const resolvedIdBySlotKey = new Map();
+      const matchesModuleRecord = (r, mr) => (
+        String(r.id) === String(mr.moduleId) &&
+        String(r.parentId ?? '0') === String(mr.parentId ?? '0') &&
+        (mr.showType === 100
+          ? r.settings?.html === mr.htmlUrl
+          : Number(r.showType) === mr.showType)
+      );
+
       for (let i = 0; i < preparedModules.length; i++) {
         const mod = preparedModules[i];
+        let effectiveParentId = mod.parentId;
+        if (mod.parentSlotKey) {
+          let resolvedParent = resolvedIdBySlotKey.get(mod.parentSlotKey);
+          if (!resolvedParent) {
+            const probe = await loadAllSiteModules(target, siteId);
+            const knownIds = new Set([...currentModMap.keys(), ...resolvedIdBySlotKey.values()]);
+            const candidate = probe.modules.find(r => !knownIds.has(String(r.id)) && Number(r.showType) === 0);
+            if (candidate) {
+              resolvedParent = String(candidate.id);
+              resolvedIdBySlotKey.set(mod.parentSlotKey, resolvedParent);
+              keptIds.add(resolvedParent);
+              const parentRes = moduleResults.find(mr => mr.slotKey === mod.parentSlotKey);
+              if (parentRes) parentRes.moduleId = resolvedParent;
+            }
+          }
+          if (!resolvedParent) {
+            throw new Error(`无法解析新建父容器 ${mod.parentSlotKey} 的模块 ID，已停止写入子模块 ${mod.slotKey}。`);
+          }
+          effectiveParentId = resolvedParent;
+        }
         const htmlUrl = uploadedUrls[i];
-        const settings = {
-          widthType: mod.widthType,
-          moduleWidth: mod.moduleWidth,
-          html: htmlUrl,
-          xhyDataSources: mod.xhyDataSources,
-        };
+        const settings = mod.showType === 100
+          ? {
+            widthType: mod.widthType,
+            moduleWidth: mod.moduleWidth,
+            html: htmlUrl,
+            xhyDataSources: mod.xhyDataSources,
+          }
+          : mod.nativeSettings;
         const writeParams = mod.id
-          ? { shId: target.shId, siteId, id: mod.id, parentId: mod.parentId, showType: 100, settings }
-          : { shId: target.shId, siteId, parentId: mod.parentId, showType: 100, settings };
+          ? { shId: target.shId, siteId, id: mod.id, parentId: effectiveParentId, showType: mod.showType, settings }
+          : { shId: target.shId, siteId, parentId: effectiveParentId, showType: mod.showType, settings };
         const writeRes = await http.executeWrite({
           op: mod.id ? 'infoApp.web.updateModule' : 'infoApp.web.addModule',
           ...target,
@@ -1758,7 +1922,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
           ...(mod.id ? {
             snapshot: {
               op: 'infoApp.web.getModules',
-              params: { shId: target.shId, siteId, parentId: mod.parentId },
+              params: { shId: target.shId, siteId, parentId: effectiveParentId },
             },
           } : {}),
           idempotencyKey: subKey(`mod:${i}:${mod.slotKey}`),
@@ -1768,15 +1932,20 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
         });
         if (mod.id) keptIds.add(mod.id);
         const createdId = writeRes.data?.id !== undefined && writeRes.data?.id !== null ? String(writeRes.data.id) : null;
-        if (createdId) keptIds.add(createdId);
+        const finalId = mod.id || createdId;
+        if (finalId) {
+          keptIds.add(finalId);
+          resolvedIdBySlotKey.set(mod.slotKey, finalId);
+        }
         moduleResults.push({
           slotKey: mod.slotKey,
           action: mod.id ? 'update' : 'create',
-          parentId: mod.parentId,
-          moduleId: mod.id || createdId,
-          htmlUrl,
-          widthType: mod.widthType,
-          moduleWidth: mod.moduleWidth,
+          showType: mod.showType,
+          parentId: effectiveParentId,
+          moduleId: finalId,
+          ...(mod.showType === 100
+            ? { htmlUrl, widthType: mod.widthType, moduleWidth: mod.moduleWidth }
+            : { settings: mod.nativeSettings }),
           writeId: writeRes.writeId,
           snapshotId: writeRes.snapshotId,
         });
@@ -1790,9 +1959,20 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
           const hit = midModules.modules.find(r =>
             !matchedIds.has(String(r.id)) &&
             !currentModMap.has(String(r.id)) &&
-            Number(r.showType) === 100 &&
-            r.settings?.html === mr.htmlUrl,
-          );
+            Number(r.showType) === mr.showType &&
+            String(r.parentId ?? '0') === String(mr.parentId ?? '0') &&
+            (mr.showType === 100
+              ? r.settings?.html === mr.htmlUrl
+              : (mr.settings?.title === undefined || r.settings?.title === mr.settings.title) &&
+                (mr.settings?.categorySn === undefined || String(r.settings?.categorySn ?? '') === String(mr.settings.categorySn))),
+          ) || (mr.showType !== 100
+            ? midModules.modules.find(r =>
+              !matchedIds.has(String(r.id)) &&
+              !currentModMap.has(String(r.id)) &&
+              Number(r.showType) === mr.showType &&
+              String(r.parentId ?? '0') === String(mr.parentId ?? '0'),
+            )
+            : null);
           if (hit) {
             mr.moduleId = String(hit.id);
             matchedIds.add(mr.moduleId);
@@ -1801,7 +1981,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
         if (mr.moduleId) keptIds.add(mr.moduleId);
       }
       const allNewPresent = moduleResults.every(mr =>
-        midModules.modules.some(r => String(r.id) === String(mr.moduleId) && r.settings?.html === mr.htmlUrl),
+        midModules.modules.some(r => matchesModuleRecord(r, mr)),
       );
 
       const shouldDeleteOld = replace && currentModules.length > 0;
@@ -1836,7 +2016,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
         ? await http.executeRead({ op: 'infoApp.web.navBars', ...target, params: siteParams })
         : null;
       const modulesVerified = moduleResults.every(mr =>
-        finalModRes.modules.some(r => String(r.id) === String(mr.moduleId) && r.settings?.html === mr.htmlUrl),
+        finalModRes.modules.some(r => matchesModuleRecord(r, mr)),
       );
       const navVerified = desiredNavTree === null
         ? true

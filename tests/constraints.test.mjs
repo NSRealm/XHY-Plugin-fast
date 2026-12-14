@@ -3997,3 +3997,165 @@ test('C4, C5: compact discovery distinguishes an import request from checking ex
   assert.equal(find('会员列表').items[0].id, 'user.memberList');
   assert.equal(find('这份名单里哪些人在会员列表里查不到').items[0].id, 'workflow.member.reconcile');
 });
+
+test('C1, C4, C5, C10: design view exposes native moduleSelection and compose_apply mixes native modules, containers, and custom 100', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const state = {
+    global: {
+      appletCodeSwitch: 3, articleShowType: 1, floatImage: '', floatLink: '', menuAside: 1, menuStyleType: 1,
+      themeColor: '#0B4F8A', openGrayStyle: false, allowCopy: true, viewDisplay: true, showForeword: true,
+      toppingColor: false, titleBackImg: '', titleStyle: 1, globalBgImg: null, floatType: 1, flipSpeed: 2,
+      themeWidth: 1240, moduleStyle: '{"verticalSpacing":10}',
+    },
+    head: {
+      logo: '', showWeather: false, navType: 1, bgImg: '', headHeight: 50, navFont: 'Microsoft YaHei',
+      navFontSize: 14, navSingleWidth: '', navWidth: 1, pcWebShowLogin: false, canUserApply: false,
+      bgColor: '', fontColor: '', pcWebShowSearch: false, showMemberCount: false,
+    },
+    foot: null,
+    navBars: [],
+    modules: [
+      { id: '901', parentId: '0', showType: 19, online: 1, settings: { html: '<p>旧富文本</p>' } },
+    ],
+  };
+
+  let nextModId = 700;
+  let cosUploadCount = 0;
+  const addCalls = [];
+  class FakeCOS {
+    putObject(_p, cb) {
+      cosUploadCount++;
+      cb(null, { statusCode: 200 });
+    }
+  }
+
+  const mockFetcher = async (url, init) => {
+    const parsed = new URL(url);
+    if (parsed.pathname === '/admin/infoApp/web/domainSites') {
+      return new Response(JSON.stringify({ errno: 0, data: [{ id: '1170', name: '副站点D', domain: '' }] }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/globalSetting') return new Response(JSON.stringify({ errno: 0, data: state.global }), { status: 200 });
+    if (parsed.pathname === '/admin/infoApp/web/headSetting') return new Response(JSON.stringify({ errno: 0, data: state.head }), { status: 200 });
+    if (parsed.pathname === '/admin/infoApp/web/footSetting') return new Response(JSON.stringify({ errno: 0 }), { status: 200 });
+    if (parsed.pathname === '/admin/infoApp/web/navBars') return new Response(JSON.stringify({ errno: 0, data: state.navBars }), { status: 200 });
+    if (parsed.pathname === '/admin/infoApp/web/getModules') {
+      const parentId = parsed.searchParams.get('parentId');
+      return new Response(JSON.stringify({ errno: 0, data: state.modules.filter(m => String(m.parentId) === String(parentId)) }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/category/articleCategories') {
+      return new Response(JSON.stringify({
+        errno: 0,
+        data: [{ id: '13', categorySn: '13', categoryName: '新闻中心', parentSn: '0', isList: 2, online: 1 }],
+      }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/category/parent_list') {
+      const parentSn = parsed.searchParams.get('parentSn');
+      const list = parentSn === '13'
+        ? [
+          { id: '1301', categorySn: '1301', categoryName: '行业动态', parentSn: '13', isList: 1, online: 1 },
+          { id: '1302', categorySn: '1302', categoryName: '风采专栏', parentSn: '13', isList: 1, online: 1 },
+        ]
+        : [];
+      return new Response(JSON.stringify({ errno: 0, data: { count: list.length, list } }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/article/list') {
+      return new Response(JSON.stringify({
+        errno: 0,
+        data: { count: 1, list: [{ id: '8801', title: '清洗行业年度简报', publishTime: '2026-12-01' }] },
+      }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/homeSlide/list') return new Response(JSON.stringify({ errno: 0, data: { count: 0, list: [] } }), { status: 200 });
+    if (parsed.pathname === '/resource/cos/authV2') {
+      const fileName = new URLSearchParams(init.body).get('fileName');
+      return new Response(JSON.stringify({
+        errno: 0,
+        data: { key: `shy/995/fullInput/${fileName}`, credentials: { tmpSecretId: 'SID', tmpSecretKey: 'SKEY', sessionToken: 'STOK' } },
+      }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/addModule') {
+      const body = JSON.parse(init.body);
+      const id = String(++nextModId);
+      addCalls.push(body);
+      state.modules.push({ id, parentId: String(body.parentId), showType: body.showType, online: 1, settings: body.settings });
+      return new Response(JSON.stringify({ errno: 0, data: { id } }), { status: 200 });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/deleteModule') {
+      const id = new URLSearchParams(init.body).get('id');
+      state.modules = state.modules.filter(m => String(m.id) !== String(id));
+      return new Response(JSON.stringify({ errno: 0, data: true }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ errno: 0, data: {} }), { status: 200 });
+  };
+
+  const rt = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: mockFetcher, COS: FakeCOS, launchBrowser: async () => ({ newContext: draftContext, async close() {} }) });
+  rt.credStore.saveAdminSession({ shId: '995', branchId: '0', adminId: '5001', chamberName: '中国工业清洗协会', adminName: '管理员', token: 'tok-mix', version: '5.10.0' });
+  const tools = createXhyTools({ ...rt });
+  const wfTool = tools.find(t => t.name === 'xhy_workflow');
+  const exec = { agent: { id: 'mix-agent' }, callId: 'mix-call' };
+
+  // C1: inspect(view="design") surfaces native/custom moduleSelection guidance.
+  const design = await wfTool.execute({
+    name: 'workflow.site.inspect',
+    params: { chamber: '中国工业清洗协会', siteId: '1170', view: 'design', maxSampledCategories: 5 },
+  }, exec);
+  assert.ok(design.guide?.moduleSelection?.nativeFirst);
+  assert.match(design.guide.moduleSelection.nativeFirst, /会刊\(8\).*风采轮播\(10/);
+  assert.match(design.guide.moduleSelection.showTypes, /parentSlotKey/);
+
+  // C1: preflight catches native module container category, html misuse, undeclared parentSlotKey, and numeric width with 0 COS/write calls.
+  const badNative = await wfTool.execute({
+    name: 'workflow.site.local_preview',
+    params: {
+      chamber: '中国工业清洗协会',
+      siteId: '1170',
+      modules: [
+        { slotKey: 'bad-cat', showType: 4, settings: { title: '动态', categorySn: '13', moduleWidth: 50 } },
+        { slotKey: 'bad-html', showType: 1, html: '<div>nope</div>', settings: {} },
+        { slotKey: 'bad-parent', showType: 3, parentSlotKey: 'missing-box', settings: { categorySn: '1301' } },
+      ],
+    },
+  }, exec);
+  assert.equal(badNative.ok, false);
+  assert.equal(badNative.stage, 'preflight');
+  assert.ok(badNative.errors.some(e => e.slotKey === 'bad-cat' && e.code === 'CONTAINER_CATEGORY_NOT_QUERYABLE'));
+  assert.ok(badNative.errors.some(e => e.slotKey === 'bad-cat' && e.field === 'moduleWidth'));
+  assert.ok(badNative.errors.some(e => e.slotKey === 'bad-cat' && e.code === 'NATIVE_MODULE_HEIGHT_REQUIRED'));
+  assert.ok(badNative.errors.some(e => e.slotKey === 'bad-html' && e.field === 'settings'));
+  assert.ok(badNative.errors.some(e => e.slotKey === 'bad-parent' && e.field === 'parentSlotKey'));
+  assert.equal(cosUploadCount, 0);
+  assert.equal(addCalls.length, 0);
+
+  // C5, C10: mixed native + container/child + custom 100 passes local_preview and compose_apply cleanly.
+  const mixed = await reviewedSiteWrite(wfTool, {
+    name: 'workflow.site.compose_apply',
+    params: {
+      chamber: '中国工业清洗协会',
+      siteId: '1170',
+      mode: 'replace_all',
+      modules: [
+        { slotKey: 'banner', showType: 1, settings: { title: '首页轮播', widthType: 1 } },
+        { slotKey: 'row-box', showType: 0, settings: { title: '双栏容器' } },
+        { slotKey: 'left-news', showType: 4, parentSlotKey: 'row-box', settings: { title: '行业动态', categorySn: '1301', widthType: 1, moduleWidth: '60%', moduleHeight: 360 } },
+        { slotKey: 'right-style', showType: 10, parentSlotKey: 'row-box', settings: { title: '风采展示', selectType: 2, categorySn: '1302', showColumnsNum: 10, moduleWidth: '40%' } },
+        { slotKey: 'journal', showType: 8, settings: { title: '协会会刊', showTitle: 1, journalStyle: 2, branchShowType: 1, hasMore: 1, moreTag: '', moduleWidth: '100%' } },
+        { slotKey: 'custom-cta', widthType: 2, moduleWidth: '100%', html: '<section class="xhy-cta"><h2>协会服务</h2></section>' },
+      ],
+    },
+  }, exec);
+  assert.equal(mixed.ok, true);
+  assert.equal(mixed.verified, true);
+  assert.equal(mixed.orderVerified, true);
+  assert.equal(cosUploadCount, 1);
+  assert.deepEqual(mixed.deletedModuleIds, ['901']);
+  assert.equal(addCalls.length, 6);
+  assert.equal(addCalls[0].showType, 1);
+  assert.equal(addCalls[1].showType, 0);
+  const boxId = mixed.moduleResults.find(m => m.slotKey === 'row-box').moduleId;
+  assert.equal(addCalls[2].parentId, boxId);
+  assert.equal(addCalls[2].showType, 4);
+  assert.equal(addCalls[2].settings.widthType, 2);
+  assert.equal(addCalls[3].parentId, boxId);
+  assert.equal(addCalls[3].showType, 10);
+  assert.equal(addCalls[4].showType, 8);
+  assert.equal(addCalls[5].showType, 100);
+});
