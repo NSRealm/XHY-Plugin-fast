@@ -5,7 +5,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { createRuntime, createXhyTools, SYSTEM_NOTE } from '../dsh-plugin/index.mjs';
 import { redact } from '../dsh-plugin/src/dpapi.mjs';
-import { toLosslessJson } from '../dsh-plugin/src/tools.mjs';
+import { toLosslessJson, isLocalPreview, localPreviewImageFiles } from '../dsh-plugin/src/tools.mjs';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PKG = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
@@ -391,12 +391,13 @@ export function createMcpServer({
           callId: String(id),
           signal: controller.signal,
         });
-        return {
-          content: name === 'xhy_workflow' && result?.stage === 'local_preview'
-            ? tool.output.render(args, result)
-            : formatToolOutput(result),
-          isError: false,
-        };
+        const content = formatToolOutput(result);
+        if (name === 'xhy_workflow' && isLocalPreview(args, result)) {
+          for (const file of localPreviewImageFiles(result, runtime.ledger.stateDir)) {
+            content.push({ type: 'image', mimeType: 'image/png', data: fs.readFileSync(file, 'base64') });
+          }
+        }
+        return { content, isError: false };
       } catch (err) {
         return formatToolError(err);
       } finally {

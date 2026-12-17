@@ -130,6 +130,15 @@ async function draftMarkup(plan, { http, fetcher, isCustomHtmlUrl }, notes, prob
   const nav = navigation.map(n => `<li>${escape(n.categoryName || names.get(String(n.categorySn)) || n.categorySn)}</li>`).join('');
   const name = escape(site.name || site.siteName);
   const logo = head.logo ? `<img alt="" src="${escape(head.logo)}">` : '';
+  // C10, C11: mirror the console's height allowance and proportional width limits.
+  const headHeight = px(head.headHeight, 50);
+  const singleRow = Number(head.navType ?? 1) === 1;
+  const logoHeight = Math.min(px(head.logoHeight, singleRow ? Math.round(headHeight * .6) : 70), Math.max(24, headHeight - 16));
+  const themeWidth = px(global.themeWidth, 1200);
+  const contentWidth = themeWidth <= 100 ? themeWidth + 'vw' : themeWidth + 'px';
+  const logoWidth = singleRow ? '560px' : `max(0px, calc(${contentWidth} - 241px))`;
+  const logoLeft = head.logoAlign === 2 ? '24px' : head.logoAlign === 1
+    ? `max(${singleRow ? 40 : 0}px, (100% - ${contentWidth}) / 2)` : '16px';
   const contact = foot.showContact === false ? [] : [foot.address, foot.mobile, foot.email];
   const codes = ['qrCode', 'minaCode', 'videoQrCode', 'tikTokQrCode'].filter(k => foot[k])
     .map(k => `<figure><img src="${escape(foot[k])}" width="100" height="100" alt=""><figcaption>${escape(foot[k + 'Title'])}</figcaption></figure>`).join('');
@@ -149,8 +158,8 @@ async function draftMarkup(plan, { http, fetcher, isCustomHtmlUrl }, notes, prob
 *{box-sizing:border-box}body{margin:0;font:16px/1.6 "Microsoft YaHei","PingFang SC",sans-serif;color:#172536}a{color:inherit;text-decoration:none}
 body>header{background:${color(head.bgColor, '#fff')};color:${color(head.fontColor, '#172536')};position:relative}
 body>header>div,body>nav>ul{max-width:var(--draft-width);margin:auto;padding:0 16px;display:flex;align-items:center;gap:16px;position:relative}
-body>header>div{min-height:${px(head.headHeight, 64)}px;font-size:clamp(18px,2.5vw,26px);font-weight:bold}
-body>header>div img{max-width:44%;height:${Math.min(64, px(head.headHeight,64)*.75)}px;object-fit:contain}
+body>header>div{min-height:${headHeight}px;font-size:clamp(18px,2.5vw,26px);font-weight:bold;${logo && head.logoAlign ? `max-width:none;padding-left:${logoLeft}` : ''}}
+body>header>div img{max-width:min(100%,${logoWidth});height:${logoHeight}px;object-fit:contain;object-position:left center;transform:translateX(${head.logoAlign ? Number(head.logoOffsetX) || 0 : 0}px)}
 .draft-bg{position:absolute;width:100%;height:100%;object-fit:cover}
 body>.draft-bg{position:fixed;z-index:-1}
 body>nav{background:${color(global.themeColor, '#255468')};color:white}

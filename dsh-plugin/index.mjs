@@ -104,12 +104,21 @@ export function apply(ctx, config = {}) {
       }, 'xhy-admin: approvals');
     });
 
+    let getAttachments;
+    ctx.inject(['attachments'], scoped => {
+      scoped.effect(() => {
+        getAttachments = () => scoped.get('attachments');
+        return () => { getAttachments = undefined; };
+      }, 'xhy-admin: preview image attachments');
+    });
+
     ctx.inject(['tools'], scoped => {
       const tools = createXhyTools({
         ...runtime,
         requestApproval: req => requestApproval?.(req) ?? 'unavailable',
         askUser: req => askUser?.(req),
         requestIndex,
+        getAttachments: () => getAttachments?.(),
       });
       for (const tool of tools) scoped.tools.register(tool);
       logger.info?.(`xhy-admin: registered ${tools.length} tools (${runtime.catalog.total} catalog operations)`);

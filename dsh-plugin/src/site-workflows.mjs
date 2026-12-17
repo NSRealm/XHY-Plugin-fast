@@ -46,6 +46,9 @@ export const PUBLIC_FIELDS = Object.freeze({
   }),
   head: Object.freeze({
     logo: 'string',
+    logoHeight: 'number',
+    logoAlign: 'number',
+    logoOffsetX: 'number',
     showWeather: 'boolean',
     navType: 'number',
     bgImg: 'string',
@@ -111,6 +114,9 @@ export const PUBLIC_DEFAULTS = Object.freeze({
   }),
   head: Object.freeze({
     logo: '',
+    logoHeight: null,
+    logoAlign: null,
+    logoOffsetX: null,
     showWeather: false,
     showMemberCount: false,
     navType: 1,
@@ -184,6 +190,7 @@ export const SITE_BUILD_GUIDE = Object.freeze({
     custom100Syntax: '支持 {{ 表达式 }}、x-for="(item, idx) in dataSources.<key>"（运行时 dataSources.<key> 已解包为数组，勿再写 .list）、x-if="条件"、辅助函数 xhy$formatTime(时间)（默认 {y}-{m}-{d}，勿传 YYYY-MM-DD）/ xhy$thumb(图片, 宽度) 及 <style>；栏目与详情链接须用完整三级路径 /article/{L1}_{L2}_{L3}_{articleId}.html?siteId=<siteId>（可直接复用 design 盘点 categoryTree 中的 listUrl，详情页将末尾 _0.html 改为 _{{ item.id }}.html）；多栏目紧凑切换可用纯 CSS radio + :checked 实现无 JS Tab；严禁 <script>、on* 事件属性、javascript: 链接、未闭合注释或未配平 {{ }}。容器内子模块(parentId!=0)强制 widthType=2。',
   },
   visualDesign: {
+    logo: 'logoHeight 24–140px',
     artwork: '主动提炼一个行业图形母题，用 SVG 路径、分层色面、渐变和留白绘制原创主视觉及同风格服务图标。正式 Logo、人物与活动照片用原素材。标题和按钮用 HTML，装饰图 aria-hidden="true"，主体图加 title，设置 viewBox，窄屏重新构图。用模块根类控制颜色和轻动效，照顾减少动态效果偏好。',
     artworkInput: '可直接写内联 SVG，或在模块 html/htmlFile 放 <!--xhy-art:hero-->，同一模块传 artwork:{hero:{svgFile:"绝对路径.svg"}} 或 artwork:{hero:"<svg viewBox=…>…</svg>"}。自动隔离渐变和裁剪 ID。列表用 x-for="item in dataSources.news" 和 {{ item.title }}。外部数据源只传 previewData:{news:[…]} 展示样本。',
     antiClutter: '去廉价噪音、留功能质感：避免无意义的英文小眉标、假 LIVE 徽章、01/02 装饰编号、卡片套卡片与按钮墙；但允许克制的功能性分类标签、低饱和几何/行业 SVG 细线底纹与高对比强调条，用留白、1px 分割线和微质感拉开信息层次。',
@@ -334,7 +341,11 @@ function isCustomHtmlUrl(value, shId) {
     !value.split('/').some(seg => seg === '.' || seg === '..');
 }
 
+// C11: the console saves automatic logo settings as null.
+const logoFields = ['logoHeight', 'logoAlign', 'logoOffsetX'];
+
 function isValidPublicField(section, key, value) {
+  if (section === 'head' && logoFields.includes(key) && value === null) return true;
   if (section === 'head' && key === 'navSingleWidth' && value === '') return true;
   const expectedType = PUBLIC_FIELDS[section]?.[key];
   return typeof value === expectedType && (expectedType !== 'number' || Number.isFinite(value));
@@ -387,6 +398,20 @@ export function buildPublicUpdatePayload(section, current, patch, target, { init
   }
 
   const merged = { ...base, ...normalized };
+  if (section === 'head') {
+    for (const [key, min, max] of [['logoHeight', 24, 140], ['logoAlign', 0, 2], ['logoOffsetX', -120, 120]]) {
+      const value = normalized[key];
+      if (value != null && (!Number.isFinite(value) || value < min || value > max || (key === 'logoAlign' && !Number.isInteger(value)))) {
+        throw new Error(`head.${key} 须在 ${min} 至 ${max} 之间，或传 null 跟随默认。`);
+      }
+    }
+    if (!merged.logoAlign && normalized.logoOffsetX) throw new Error('水平微调 Logo 前请设置 logoAlign 为 1 或 2。');
+    if (!merged.logoAlign) merged.logoOffsetX = null;
+    for (const key of logoFields) {
+      if (merged[key] === 0) merged[key] = null;
+      if (Object.hasOwn(normalized, key)) normalized[key] = merged[key];
+    }
+  }
   if (section === 'foot' && merged.botType === 5 && !isCustomHtmlUrl(merged.customerContent, target.shId)) {
     throw new Error('自定义页尾（botType=5）的 customerContent 须为当前协会的 fullInput .txt 资源地址。');
   }
@@ -957,6 +982,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
     const mismatches = [];
     for (const [k, expectedVal] of Object.entries(built.expectedPatch)) {
       if (section === 'head' && k === 'navSingleWidth' && expectedVal === '') continue;
+      if (currentAfter && section === 'head' && logoFields.includes(k) && expectedVal === null && (currentAfter[k] == null || currentAfter[k] === 0)) continue;
       if (!currentAfter || currentAfter[k] !== expectedVal) {
         mismatches.push(`${k}: 预期 ${JSON.stringify(expectedVal)}，回查为 ${JSON.stringify(currentAfter?.[k])}`);
       }
@@ -2131,6 +2157,10 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
       }
       const patch = {};
       for (const k of Object.keys(PUBLIC_FIELDS[section])) {
+        if (section === 'head' && logoFields.includes(k)) {
+          if (oldSec[k] != null || curPublic.head?.[k] != null) patch[k] = oldSec[k] || null;
+          continue;
+        }
         if (!Object.hasOwn(oldSec, k) || oldSec[k] === undefined || oldSec[k] === null) continue;
         if (section === 'head' && k === 'navSingleWidth' && oldSec[k] === '' && typeof curPublic.head?.navSingleWidth === 'number') continue;
         patch[k] = PUBLIC_FIELDS[section][k] === 'string' && typeof oldSec[k] === 'number'

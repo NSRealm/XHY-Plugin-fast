@@ -47,5 +47,6 @@ For a technical requirement, ask why and record only the real need behind it. Fo
 - C6. 绝不能泄露任何账号密码、登录凭证、验证码或私钥 — 因为泄露凭证或私钥会直接危及所有受支持协会与超管系统的安全。
 - C9. 插件必须支持通过 npm registry 安装，不依赖工作电脑预先安装 Git — 因为部分电脑没有安装 Git。
 - C10. 官网搭建要在本地预览、截图、看图精修后再写入后台 — 因为要在本地把关视觉效果，避免把试稿写进协会官网。
+- C11. 现在官网页头的 Logo 也可以设置大小了 — 因为搭建官网时需要按后台设置的大小预览和保存 Logo。
 
 ## Temporary

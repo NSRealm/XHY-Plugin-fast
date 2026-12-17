@@ -12,6 +12,7 @@ import { runInNewContext } from 'node:vm';
 import { apply, createApiHandler, createRuntime, createXhyTools } from '../dsh-plugin/index.mjs';
 import { isHostApproved } from '../dsh-plugin/src/approval.mjs';
 import { createCatalogIndex } from '../dsh-plugin/src/catalog.mjs';
+import { buildPublicUpdatePayload, PUBLIC_DEFAULTS } from '../dsh-plugin/src/site-workflows.mjs';
 import { buildRecords, readWorkbook, writeXlsxTable } from '../dsh-plugin/src/table-io.mjs';
 import { installCatalogDelivery } from '../dsh-plugin/src/catalog-delivery.mjs';
 import { redact } from '../dsh-plugin/src/dpapi.mjs';
@@ -1964,7 +1965,19 @@ async function reviewedSiteWrite(tool, { name, params }, exec) {
   } }, exec);
 }
 
-test('C4, C5, C6, C10: only the last locally rendered and reviewed artwork can reach the selected site', async () => {
+test('C11: preserve, resize and reset the header logo independently of its background', () => {
+  const current = { ...PUBLIC_DEFAULTS.head, logoHeight: 96, logoAlign: 1, logoOffsetX: -10 };
+  const update = patch => buildPublicUpdatePayload('head', current, patch, { shId: '991', siteId: '91' }).params;
+  const kept = update({ bgColor: '#fff' });
+  assert.equal(kept.logoHeight, 96);
+  assert.equal(kept.logoOffsetX, -10);
+  assert.equal(update({ logoHeight: 140 }).logoHeight, 140);
+  assert.equal(update({ logoHeight: null }).logoHeight, null);
+  assert.equal(update({ logoAlign: 0 }).logoOffsetX, null);
+  assert.throws(() => update({ logoHeight: 141 }), /logoHeight/);
+});
+
+test('C4, C5, C6, C10, C11: only the last locally rendered and reviewed artwork can reach the selected site', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   const uploaded = [], writes = [], saved = [];
   let overflow = true;
@@ -2015,14 +2028,24 @@ test('C4, C5, C6, C10: only the last locally rendered and reviewed artwork can r
       writes.push(body);
       saved.push({ ...body, id: '12' });
       data = { id: '12' };
-    } else if (!/\/(globalSetting|headSetting|footSetting|navBars)$/.test(p)) {
+    } else if (p.endsWith('/headSetting')) {
+      data = { ...PUBLIC_DEFAULTS.head, logoHeight: 96, headHeight: 100, logoAlign: 1, logoOffsetX: -8 };
+    } else if (!/\/(globalSetting|footSetting|navBars)$/.test(p)) {
       throw new Error('Unexpected request ' + p);
     }
     return Response.json({ errno: 0, data });
   };
   const rt = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher, COS, launchBrowser });
   for (const shId of ['991', '992']) rt.credStore.saveAdminSession({ shId, branchId: '0', adminId: '55', chamberName: '测试' + shId, token: 'test-session' });
-  const tools = createXhyTools(rt);
+  const savedAttachments = [];
+  const tools = createXhyTools({ ...rt, getAttachments: () => ({
+    async saveImages(inputs) {
+      return inputs.map((input, i) => {
+        savedAttachments.push(input);
+        return { attachmentId: 'sha256:preview-' + i, mediaType: input.mediaType, bytes: input.data.byteLength, width: 1440, height: 900, name: input.name };
+      });
+    },
+  }) });
   const tool = tools.find(t => t.name === 'xhy_workflow');
   const find = tools.find(t => t.name === 'xhy_find');
   assert.match(await find.execute({ query: '官网本地预览' }), /workflow\.site\.local_preview/);
@@ -2040,6 +2063,7 @@ test('C4, C5, C6, C10: only the last locally rendered and reviewed artwork can r
   const mcp = createMcpServer({ runtime: rt, desktopApproval: false });
   const response = await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'xhy_workflow', arguments: previewArgs } });
   assert.deepEqual(response.result.content.map(block => block.type), ['text', 'image', 'image']);
+  assert.ok(response.result.content.slice(1).every(block => block.mimeType === 'image/png' && typeof block.data === 'string' && block.data.length > 0));
   const rejected = JSON.parse(response.result.content[0].text);
   assert.equal(rejected.readyForReview, false);
   assert.equal(rejected.localPreviewId, undefined);
@@ -2052,7 +2076,26 @@ test('C4, C5, C6, C10: only the last locally rendered and reviewed artwork can r
   assert.equal(first.readyForReview, true);
   const blocks = tool.output.render(previewArgs, first);
   assert.deepEqual(blocks.map(b => b.type), ['text', 'image', 'image']);
+  assert.deepEqual(blocks.slice(1).map(b => b.attachment.attachmentId), ['sha256:preview-0', 'sha256:preview-1']);
+  assert.ok(blocks.slice(1).every(b => b.mimeType === undefined && b.data === undefined));
+  assert.equal(JSON.parse(blocks[0].text).previewImageAttachments, undefined);
+  assert.ok(savedAttachments.length >= 2 && savedAttachments.every(input => input.mediaType === 'image/png' && input.data.byteLength > 0));
+  assert.deepEqual(savedAttachments.map(input => input.name), ['draft-1440-full.png', 'draft-390-full.png']);
+  const { previewImageAttachments, ...draft } = first;
+  for (const getAttachments of [
+    () => undefined,
+    () => ({ async saveImages() { throw new Error('storage unavailable'); } }),
+    () => ({ async saveImages() { return [previewImageAttachments[0], null]; } }),
+  ]) {
+    const workflow = createXhyTools({ ...rt, workflows: { run: async () => draft }, getAttachments }).find(t => t.name === 'xhy_workflow');
+    const fallback = workflow.output.render(previewArgs, await workflow.execute(previewArgs));
+    assert.deepEqual(fallback.map(b => b.type), ['text']);
+    const summary = JSON.parse(fallback[0].text);
+    assert.match(summary.previewImageWarning, /read_image/);
+    assert.deepEqual(summary.screenshots, first.screenshots);
+  }
   const localHtml = fs.readFileSync(first.htmlPath, 'utf8');
+  assert.match(localHtml, /body>header>div img\{[^}]*height:84px;[^}]*translateX\(-8px\)/);
   assert.match(localHtml, /标题 &amp; &lt;示例&gt;/);
   assert.match(localHtml, /2026-12-11/);
   assert.doesNotMatch(localHtml, /x-for|x-if|not-for-template|test-session|\{\{|xhy-art:/);
@@ -2756,7 +2799,7 @@ test('C1: xhy_read pickFields projects single objects and isolates pipeline step
   assert.deepEqual(piped.pipeline[1].data.list, [{ userName: '张三' }]);
 });
 
-test('C1, C4, C5, C6: site inspect design projection, preview P0/P1 audit, compose_apply preflight/batch/restore', async () => {
+test('C1, C4, C5, C6, C11: site inspect design projection, preview P0/P1 audit, compose_apply preflight/batch/restore', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   const state = {
     global: {
@@ -3069,7 +3112,7 @@ test('C1, C4, C5, C6: site inspect design projection, preview P0/P1 audit, compo
       mode: 'replace_all',
       sharedCss: ':root { --xhy-brand: #0B4F8A; }',
       publicSettings: {
-        head: { initialize: true, patch: { navType: 2, headHeight: 110 } },
+        head: { initialize: true, patch: { navType: 2, headHeight: 110, logoHeight: 80 } },
         global: { patch: { themeColor: '#0B4F8A' } },
       },
       navigation: [{ categorySn: '13', children: [{ categorySn: '1301' }, { categorySn: '1302' }] }],
@@ -3096,6 +3139,7 @@ test('C1, C4, C5, C6: site inspect design projection, preview P0/P1 audit, compo
   assert.equal(applied.ok, true);
   assert.equal(applied.verified, true);
   assert.equal(cosPutCount, 2);
+  assert.equal(state.head.logoHeight, 80);
   assert.equal(applied.moduleResults.length, 2);
   assert.deepEqual(applied.deletedModuleIds, ['202', '201', '203']);
   assert.deepEqual(deleteOrder, ['202', '201', '203']);

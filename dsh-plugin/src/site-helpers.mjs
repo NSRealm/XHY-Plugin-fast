@@ -511,6 +511,9 @@ export function buildDesignProjection({
       : {
         isNull: false,
         logo: headSetting.logo || '',
+        logoHeight: headSetting.logoHeight || null,
+        logoAlign: headSetting.logoAlign || null,
+        logoOffsetX: headSetting.logoOffsetX || null,
         navType: headSetting.navType ?? 1,
         headHeight: headSetting.headHeight ?? 50,
         ...(headSetting.bgColor ? { bgColor: headSetting.bgColor } : {}),

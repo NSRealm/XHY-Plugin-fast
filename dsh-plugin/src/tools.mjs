@@ -24,6 +24,23 @@ function compactText(value) {
   return [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(toLosslessJson(value)) }];
 }
 
+export function isLocalPreview(args, value) {
+  return value?.stage === 'local_preview' && ['workflow.site.local_preview', 'site.local_preview'].includes(args?.name);
+}
+
+// C6, C10: only read the full desktop and mobile screenshots inside the local draft.
+export function localPreviewImageFiles(value, stateDir) {
+  const root = path.join(stateDir, 'site-drafts');
+  if (path.dirname(value.screenshotDir) !== root) return [];
+  const files = [];
+  for (const shot of value.screenshots || []) {
+    if (shot.view !== 'full' || ![1440, 390].includes(shot.width)) continue;
+    const file = path.join(value.screenshotDir, 'draft-' + shot.width + '-full.png');
+    if (file === shot.path && fs.existsSync(file) && fs.realpathSync(file) === path.join(fs.realpathSync(root), path.basename(value.screenshotDir), path.basename(file))) files.push(file);
+  }
+  return files;
+}
+
 function findCatalog(catalog, requestIndex, { mode, domain, query, service, effect, limit, ops, catalogRev, includeDetails }, exec) {
   const keyword = query?.trim() || '';
   const hasFilters = service !== undefined || effect !== undefined || limit !== undefined;
@@ -63,26 +80,37 @@ function findCatalog(catalog, requestIndex, { mode, domain, query, service, effe
 }
 
 // C1: self-contained 5-tool surface with compact outputs and zero dependency on host source files or external docs.
-export function createXhyTools({ catalog, credStore, authService, http, workflows, ledger, workbenchSessions, requestApproval, askUser, requestIndex }) {
+export function createXhyTools({ catalog, credStore, authService, http, workflows, ledger, workbenchSessions, requestApproval, askUser, requestIndex, getAttachments }) {
   const outSpec = { schema: { type: 'object', additionalProperties: true }, render: (_a, v) => compactText(v) };
-  // C6, C10: only attach the two locally captured page images to the model's preview result.
+  // C1, C10: only attach the two locally captured page images as DSH attachment references.
   function renderWorkflow(args, value) {
-    const blocks = compactText(value);
-    if (!['workflow.site.local_preview', 'site.local_preview'].includes(args?.name) || value?.stage !== 'local_preview') return blocks;
-    const root = path.join(ledger.stateDir, 'site-drafts');
-    if (path.dirname(value.screenshotDir) !== root) return blocks;
-    for (const shot of value.screenshots) {
-      if (shot.view !== 'full' || ![1440, 390].includes(shot.width)) continue;
-      const file = path.join(value.screenshotDir, 'draft-' + shot.width + '-full.png');
-      if (file === shot.path && fs.existsSync(file) && fs.realpathSync(file) === path.join(fs.realpathSync(root), path.basename(value.screenshotDir), path.basename(file))) {
-        blocks.push({ type: 'image', mimeType: 'image/png', data: fs.readFileSync(file, 'base64') });
-      }
+    if (!isLocalPreview(args, value)) return compactText(value);
+    const { previewImageAttachments = [], ...summary } = value;
+    const blocks = compactText(summary);
+    for (const attachment of previewImageAttachments) {
+      if (attachment?.attachmentId) blocks.push({ type: 'image', attachment });
     }
     return blocks;
   }
   const textSpec = { schema: { type: 'string' }, render: (_a, v) => compactText(v) };
   const wrapObj = fn => async (args, exec) => toLosslessJson(await fn(args, exec));
   const defaultAssociation = exec => workbenchSessions?.get(exec?.agent?.id);
+
+  async function withPreviewAttachments(args, value) {
+    if (!getAttachments || !isLocalPreview(args, value)) return value;
+    const fallback = { ...value, previewImageWarning: '截图未能附加到会话。请用 read_image 查看 screenshots 中的桌面和手机全页截图，确认效果后再写入。' };
+    try {
+      const store = getAttachments();
+      if (!store?.saveImages) return fallback;
+      const files = localPreviewImageFiles(value, ledger.stateDir);
+      if (!files.length) return fallback;
+      const refs = await store.saveImages(files.map(file => ({ data: fs.readFileSync(file), mediaType: 'image/png', name: path.basename(file) })));
+      if (refs.length !== files.length || refs.some(ref => !ref?.attachmentId)) return fallback;
+      return { ...value, previewImageAttachments: refs };
+    } catch {
+      return fallback;
+    }
+  }
 
   // C4: reuse a human choice only for the same conflicting selectors within this tool call.
   function associationPicker(exec) {
@@ -310,7 +338,8 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
         const approve = requestApproval && exec?.agent
           ? ({ reason, signal }) => requestApproval({ agent: exec.agent, toolName: 'xhy_workflow', callId: exec.callId, reason, signal })
           : undefined;
-        return workflows.run({ name: args.name, params: args.params || {}, requestApproval: approve, signal: exec?.signal, defaultAssociation: defaultAssociation(exec) }, associationPicker(exec));
+        const value = await workflows.run({ name: args.name, params: args.params || {}, requestApproval: approve, signal: exec?.signal, defaultAssociation: defaultAssociation(exec) }, associationPicker(exec));
+        return withPreviewAttachments(args, value);
       }),
     },
   ];
