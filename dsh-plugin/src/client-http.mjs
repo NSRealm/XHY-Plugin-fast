@@ -1,3 +1,5 @@
+import { migrateArticleMedia } from './article-media.mjs';
+import { uploadBytes } from './cos.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseLosslessJson, redact } from './dpapi.mjs';
@@ -156,7 +158,7 @@ function resolveUrlParams(spec, query, params, ctx) {
   return result;
 }
 
-export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch, onEvent = () => {} }) {
+export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = fetch, onEvent = () => {} }) {
   // C4: unify outer target association with params.shId for super-admin endpoints before approval and network dispatch.
   function resolveExecutionContext({ service, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, params }) {
     if (service === 'super' || service === 'super-admin-path') {
@@ -1063,12 +1065,19 @@ export function createHttpExecutor({ credStore, catalog, ledger, fetcher = fetch
     onEvent({ type: 'write:start', writeId: entry.writeId, op: spec.opId || spec.routePath, target: ctx.target });
 
     try {
+      // C4, C5, C12: resolve identity and reserve the original request before generating COS URLs.
+      let media;
+      if (spec.service === 'admin' && /^\/infoApp\/article\/(add|update)\/?$/.test(spec.routePath)) {
+        ({ params, media } = await migrateArticleMedia(params, fetcher, (fileName, bytes, typeName) =>
+          uploadBytes({ ctx, fileName, bytes, typeName, dispatchRaw, injectedCOS: COS }), signal));
+      }
       const res = await dispatchRaw({ ...spec, params, urlParams, files, ...ctx });
       ledger.finishWrite(key, { status: 'completed', snapshotId: capturedSnapshot?.snapshotId || null });
       onEvent({ type: 'write:done', writeId: entry.writeId, status: 'completed' });
       return {
         ok: true,
         writeId: entry.writeId,
+        ...(media ? { media } : {}),
         op: spec.opId || spec.routePath,
         autonomous: true,
         ...(capturedSnapshot ? { snapshotId: capturedSnapshot.snapshotId, restoreHint: capturedSnapshot.restoreHint } : {}),

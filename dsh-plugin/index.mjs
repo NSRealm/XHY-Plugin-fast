@@ -31,7 +31,7 @@ export function createRuntime({ credRoot, stateDir, catalogFile, fetcher, protec
   const ledger = createWriteLedger({ stateDir });
   const workbenchSettings = createWorkbenchSettings({ stateDir });
   const workbenchSessions = createWorkbenchSessions({ credStore, stateDir: ledger.stateDir });
-  const http = createHttpExecutor({ credStore, catalog, ledger, fetcher });
+  const http = createHttpExecutor({ credStore, catalog, ledger, fetcher, COS });
   const chamberDirectory = createChamberDirectory({ credStore, http });
   const authService = createAuthService({
     credStore,

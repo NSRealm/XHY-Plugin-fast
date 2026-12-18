@@ -1,3 +1,6 @@
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { uploadBytes } from './cos.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -57,7 +60,7 @@ function convertWechatArticlesLocal({ inputFile, outputDir, shId, categoryIds, p
       url,
       title,
       publishTime: String(r.publishTime || r.publish_date || r.publish_time || ''),
-      cover: r.cover || '',
+      cover: r.cover || r.thumbImg || '',
       summary: r.summary || '',
       bodyFile,
       bodySha256: crypto.createHash('sha256').update(content, 'utf8').digest('hex'),
@@ -138,34 +141,7 @@ export function createWorkflowService({ http, ledger, credRoot, fetcher = fetch,
     const bytes = fs.readFileSync(filePath);
     const ctx = await http.resolveConfirmedContext({ service: 'admin', chamber, shId, branchId, adminId }, chooseAssociation);
 
-    // C6: request resource service directly with admin identity; consume STS credentials strictly in memory.
-    const authRes = await http.dispatchRaw({
-      service: 'resource',
-      authKind: 'admin',
-      method: 'POST',
-      encoding: 'form',
-      routePath: '/cos/authV2',
-      params: { typeName, fileName, ...(bucketType ? { bucketType } : {}) },
-      session: ctx.session,
-      consoleVersion: ctx.consoleVersion,
-      onExpired: ctx.onExpired,
-      internalUnredacted: true,
-    });
-    const d = authRes.data;
-    const c = d?.credentials;
-    if (!c?.tmpSecretId || !c?.tmpSecretKey || !c?.sessionToken || !d?.key) {
-      throw new Error('COS 临时上传授权返回不完整。');
-    }
-    const COS = injectedCOS || require('cos-nodejs-sdk-v5');
-    const cos = new COS({ SecretId: c.tmpSecretId, SecretKey: c.tmpSecretKey, SecurityToken: c.sessionToken, FileParallelLimit: 1, ChunkRetryTimes: 0, Timeout: 30000, AutoSwitchHost: false });
-    await new Promise((resolve, reject) => {
-      cos.putObject({ Bucket: 'shy-prod-1-1256800999', Region: 'ap-shanghai', Key: d.key, Body: Readable.from([bytes]), ContentLength: bytes.length }, (err, result) => {
-        if (err || result?.statusCode !== 200) reject(new Error('COS 上传失败。'));
-        else resolve();
-      });
-    });
-    const url = 'https://file.xiehuiyi.com/' + String(d.key).split('/').map(encodeURIComponent).join('/');
-    return { ok: true, url, key: d.key, size: bytes.length, identity: ctx.target };
+    return uploadBytes({ ctx, fileName, bytes, typeName, bucketType, dispatchRaw: http.dispatchRaw, injectedCOS });
   }
 
   // C6: validate the X.509 certificate and private key locally without returning the private key.
@@ -243,15 +219,48 @@ export function createWorkflowService({ http, ledger, credRoot, fetcher = fetch,
     return redact({ ok: tlsCheck.verified === true, ...summary, deployStatus, tls: tlsCheck }, [deployPassword]);
   }
 
-  async function wechatCrawl({ args = [] }) {
+  async function wechatCrawl({ args = [], ...identity }, chooseAssociation, signal, defaultAssociation) {
     const script = path.join(ROOT_DIR, 'wechat-article', 'scripts', 'run_wechat_mp_article_crawl.py');
-    if (!fs.existsSync(script)) throw new Error('未找到本地 wechat-article 抓取脚本。');
-    return new Promise((resolve, reject) => {
-      execFile('python', [script, ...args.map(String)], { cwd: ROOT_DIR, encoding: 'utf8', windowsHide: true, timeout: 300000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
-        if (err) reject(new Error(`微信文章抓取失败：${(stderr || err.message).slice(0, 400)}`));
-        else resolve({ ok: true, output: stdout.slice(-2000) });
+    const argv = args.map(String);
+    const env = { ...process.env, PYTHONUTF8: '1' };
+    let server;
+    // C4, C6, C12: keep association and COS credentials in the plugin during the Python pipeline.
+    if (argv.includes('--push-articles') || argv.includes('--upload-cos')) {
+      const ids = argv.flatMap((arg, i) => arg === '--shid' ? [argv[i + 1]] : arg.startsWith('--shid=') ? [arg.slice(7)] : []);
+      if (ids.some(id => !/^\d+$/.test(id) || id !== ids[0])) throw new Error('请指定唯一的目标协会编号。');
+      const shId = ids[0] || identity.shId;
+      if (identity.shId && String(identity.shId) !== String(shId)) throw new Error('文章迁移的协会编号不一致。');
+      const ctx = await http.resolveConfirmedContext(withDefaultAssociation({ ...identity, shId, service: 'admin' }, defaultAssociation), chooseAssociation);
+      if (shId && String(ctx.target.shId) !== String(shId)) throw new Error('文章迁移的协会编号与登录会话不一致。');
+      if (!ids.length) argv.push('--shid', String(ctx.target.shId));
+      const token = crypto.randomBytes(32).toString('hex');
+      server = createServer(async (req, res) => {
+        if (req.method !== 'POST' || req.headers.authorization !== token) return res.writeHead(403).end();
+        try {
+          const fileName = path.basename(decodeURIComponent(req.url.slice(1)));
+          const size = Number(req.headers['content-length']);
+          if (!Number.isSafeInteger(size) || size <= 0) return res.writeHead(400).end();
+          const result = await uploadBytes({ ctx, fileName, stream: req, size, dispatchRaw: http.dispatchRaw, injectedCOS });
+          res.end(result.url);
+        } catch {
+          res.writeHead(502).end();
+        }
       });
-    });
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      env.XHY_MEDIA_PORT = String(server.address().port);
+      env.XHY_MEDIA_TOKEN = token;
+    }
+    try {
+      return await new Promise((resolve, reject) => {
+        execFile('python', [script, ...argv], { cwd: ROOT_DIR, env, signal, encoding: 'utf8', windowsHide: true, timeout: 300000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+          if (err) reject(new Error('微信文章抓取失败：' + (stderr || '请检查抓取参数和运行记录。').slice(0, 400)));
+          else resolve({ ok: true, output: stdout.slice(-2000) });
+        });
+      });
+    } finally {
+      server?.close();
+    }
   }
 
   async function restoreSnapshot({ snapshotId, restorePath, restoreMethod, restoreEncoding, restoreParams, snapshot, beforeReadId, requestApproval, signal }) {
@@ -294,7 +303,7 @@ export function createWorkflowService({ http, ledger, credRoot, fetcher = fetch,
     }
     if (name === 'workflow.ssl.deploy' || name === 'ssl.deploy') return sslDeploy({ ...params, requestApproval, signal });
     if (name === 'workflow.article.convert' || name === 'article.convert') return convertWechatArticlesLocal({ ...params, shId: params.shId || defaultAssociation?.shId });
-    if (name === 'workflow.wechat.crawl' || name === 'wechat.crawl') return wechatCrawl(params);
+    if (name === 'workflow.wechat.crawl' || name === 'wechat.crawl') return wechatCrawl(params, chooseAssociation, signal, defaultAssociation);
     if (name === 'workflow.cos.upload' || name === 'cos.upload') {
       return cosUpload({ ...withDefaultAssociation(params, defaultAssociation, 'admin'), requestApproval, signal }, chooseAssociation);
     }

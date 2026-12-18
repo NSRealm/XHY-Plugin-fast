@@ -82,7 +82,7 @@ def effective_category_ids(record, override_category_ids):
 
 
 def build_content_payload(article, category_ids):
-    thumb_img = article.get("thumbImg")
+    thumb_img = article.get("thumbImg") or article.get("cover")
     if not thumb_img:
         thumb_img = extract_thumb_img(article.get("content", ""))
     body = {
@@ -104,7 +104,7 @@ def build_outer_link_payload(article, category_ids):
         "title": article.get("title", ""),
         "categoryIds": normalized_category_ids,
         "publishTime": normalize_publish_time(article.get("publishTime") or article.get("publish_date")),
-        "thumbImg": article.get("thumbImg", ""),
+        "thumbImg": article.get("thumbImg") or article.get("cover", ""),
         "openOuterLink": True,
         "remoteUrl": remote_url,
         "oldHtmlId": article.get("oldHtmlId") or article.get("id"),
@@ -142,6 +142,7 @@ def push_records(
     retries=3,
     ledger_path=None,
     completed_keys=None,
+    uploader=None,
 ):
     results = []
     headers = {"Content-Type": "application/json"}
@@ -169,6 +170,16 @@ def push_records(
             results.append(result)
             continue
 
+        if uploader:
+            from upload_category_assets import process_content_records, process_outer_links
+            media = {"replacedCount": 0, "skippedCount": 0, "mappings": [], "failures": []}
+            payload["url"] = record.get("url")
+            if source == "content":
+                process_content_records([payload], uploader, media)
+            else:
+                process_outer_links([payload], uploader, media, base_url=payload["url"])
+            payload.pop("url")
+            result["media"] = {"replaced": media["replacedCount"], "retained": len(media["failures"])}
         request_headers = dict(headers)
         request_headers["Idempotency-Key"] = key
         # A transport failure does not prove the create was rejected. The header
@@ -246,6 +257,7 @@ def push_files(
     ledger_path=None,
     results_jsonl=None,
     force_repush=False,
+    shid=None, cos_config=None, media_prepared=False,
 ):
     if not app_key:
         raise ValueError("app_key is required")
@@ -266,10 +278,22 @@ def push_files(
         for row in ledger_rows
         if row.get("status") == "success" and row.get("idempotencyKey")
     }
+    uploader = None
+    if not media_prepared:
+        if not str(shid or "").isdigit():
+            raise ValueError("C4: 请指定目标协会编号 --shid")
+        scripts = ROOT / "category-content-cos-uploader/scripts"
+        sys.path.insert(0, str(scripts))
+        from upload_category_assets import AssetUploader, build_client, read_cos_config
+        try:
+            config = read_cos_config(cos_config or scripts / "cosConfig.config")
+            uploader = AssetUploader(build_client(config), config["prodBucket"], shid, 30)
+        except (OSError, ValueError, ImportError):
+            print("COS 配置不可用，资源保留原链接。", file=sys.stderr)
     results = []
-    results.extend(push_records(content_records, "content", category_ids, app_key, api_url, post_json, delay, retries, ledger_path, completed_keys))
+    results.extend(push_records(content_records, "content", category_ids, app_key, api_url, post_json, delay, retries, ledger_path, completed_keys, uploader))
     if all(item["success"] for item in results):
-        results.extend(push_records(outer_records, "outerLink", category_ids, app_key, api_url, post_json, delay, retries, ledger_path, completed_keys))
+        results.extend(push_records(outer_records, "outerLink", category_ids, app_key, api_url, post_json, delay, retries, ledger_path, completed_keys, uploader))
 
     success_count = sum(1 for item in results if item["success"])
     failed_count = len(results) - success_count
@@ -322,6 +346,9 @@ def parse_args():
     parser.add_argument("--results-jsonl", help="Full per-record result stream; keeps the summary manifest compact.")
     parser.add_argument("--force-repush", action="store_true", help="Ignore any existing success ledger and send every selected record again.")
     parser.add_argument("--allow-partial-exit-zero", action="store_true")
+    parser.add_argument("--shid")
+    parser.add_argument("--cos-config")
+    parser.add_argument("--media-prepared", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--publish", action="store_true", help="Required confirmation gate for real production pushes.")
     return parser.parse_args()
 
@@ -346,6 +373,7 @@ def main():
         ledger_path=ledger_path,
         results_jsonl=results_path,
         force_repush=args.force_repush,
+        shid=args.shid, cos_config=args.cos_config, media_prepared=args.media_prepared,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     if summary["status"] == "success":

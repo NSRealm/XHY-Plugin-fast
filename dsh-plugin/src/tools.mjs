@@ -220,7 +220,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     },
     {
       name: 'xhy_write',
-      description: '执行协会易后台/超管/MMS 写操作（含任意已发现的冷门前端接口）。所有写操作执行前均自动落盘留存改前快照（可查到改前数据时存原始数据，否则存元数据快照），无需人工确认；内置防重入账本防止重复脏数据。',
+      description: '执行协会易后台/超管/MMS 写操作（含任意已发现的冷门前端接口）。所有写操作执行前均自动落盘留存改前快照（可查到改前数据时存原始数据，否则存元数据快照），无需人工确认；内置防重入账本防止重复脏数据。新增、编辑文章时传入正文 HTML 和封面，params.sourceUrl 传源站文章完整地址用于解析相对路径。自动转存媒体到目标协会 COS，失败保留原链接，返回 media.uploaded、media.retained。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -320,7 +320,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     },
     {
       name: 'xhy_workflow',
-      description: '执行高频多步组合工作流：workflow.member.reconcile（会员名单核对：读本地名单表，按协会字段定义与全量在册会员一次比对出已匹配/未找到/待复核，并生成遮盖证件号与手机号的本地明细表；当前仅个人会员）、workflow.member.stats（一键按等级/分支统计会员人数）、workflow.site.inspect（官网搭建盘点与 view="design" 紧凑设计投影）、workflow.site.local_preview（建站必先用，原参数传 modules 或单模块 html / 公共 section，自绘 SVG、只读本地预览、看图精修复拍），workflow.site.compose_apply（整页写入，须提供最新 localPreviewId 和 visualReview，单模块和公共配置同样适用）、workflow.site.public_update（官网公共配置/导航安全更新与回查）、workflow.site.custom_module_save（官网单个自定义动态模块 showType=100 模板校验、正文上传与保存回查）、workflow.site.preview（官网首页/内页多视口截图与 P0/P1 体检）、workflow.ssl.deploy（官网SSL校验与部署）、workflow.cos.upload（COS文件上传）、workflow.article.convert（微信文章离线转换）、workflow.wechat.crawl（公众号文章抓取）、workflow.snapshot.list / workflow.snapshot.restore（查看与还原改前快照，含整页基线复合还原）。',
+      description: '执行高频多步组合工作流：workflow.member.reconcile（会员名单核对：读本地名单表，按协会字段定义与全量在册会员一次比对出已匹配/未找到/待复核，并生成遮盖证件号与手机号的本地明细表；当前仅个人会员）、workflow.member.stats（一键按等级/分支统计会员人数）、workflow.site.inspect（官网搭建盘点与 view="design" 紧凑设计投影）、workflow.site.local_preview（建站必先用，原参数传 modules 或单模块 html / 公共 section，自绘 SVG、只读本地预览、看图精修复拍），workflow.site.compose_apply（整页写入，须提供最新 localPreviewId 和 visualReview，单模块和公共配置同样适用）、workflow.site.public_update（官网公共配置/导航安全更新与回查）、workflow.site.custom_module_save（官网单个自定义动态模块 showType=100 模板校验、正文上传与保存回查）、workflow.site.preview（官网首页/内页多视口截图与 P0/P1 体检）、workflow.ssl.deploy（官网SSL校验与部署）、workflow.cos.upload（COS文件上传）、workflow.article.convert（微信文章离线转换）、workflow.wechat.crawl（公众号文章抓取，--push-articles 自动转存媒体，失败保留原链接）、workflow.snapshot.list / workflow.snapshot.restore（查看与还原改前快照，含整页基线复合还原）。',
       parameters: {
         type: 'object',
         additionalProperties: false,

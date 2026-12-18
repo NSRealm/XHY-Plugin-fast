@@ -4203,3 +4203,70 @@ test('C1, C4, C5, C10: design view exposes native moduleSelection and compose_ap
   assert.equal(addCalls[4].showType, 8);
   assert.equal(addCalls[5].showType, 100);
 });
+
+test('C4 C5 C6 C12: migrate article media with the selected session and retain only failed links', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const downloads = [], writes = [], uploads = [];
+  class COS {
+    putObject(req, done) {
+      uploads.push(req.Key);
+      done(null, { statusCode: req.Key.endsWith('2') ? 500 : 200 });
+    }
+  }
+  const runtime = createRuntime({
+    credRoot, stateDir, COS, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      if (url.startsWith('https://source.test/')) {
+        assert.equal(init.headers, undefined);
+        downloads.push(url);
+        return new Response('media', { status: url.endsWith('bad') ? 404 : 200 });
+      }
+      if (url.includes('/cos/authV2')) {
+        return Response.json({ errno: 0, data: { key: 'a/' + (uploads.length + 1),
+          credentials: { tmpSecretId: 'id', tmpSecretKey: 'key', sessionToken: 'sts' } } });
+      }
+      writes.push(JSON.parse(init.body));
+      return Response.json({ errno: 0, data: 'ok' });
+    },
+  });
+  runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '甲会', adminName: '甲', token: 'SECRET_TOKEN_987654', version: '5.10.0' });
+  const params = {
+    title: '迁移', sourceUrl: 'https://source.test/news/1', thumbImg: 'a.png',
+    content: '<img data-src="a.png"><video poster="/bad" src="//source.test/v.mp4"></video>' +
+      '<a href="/a.pdf">文件</a><a href="/news/">新闻</a><p style="background:url(a.png)">a.png</p>',
+  };
+  const request = { op: 'infoApp.article.add', shId: '806', params, idempotencyKey: 'C12-test' };
+  const res = await runtime.http.executeWrite(request);
+  assert.deepEqual(res.media, { uploaded: 2, retained: 2 });
+  assert.equal(writes[0].sourceUrl, undefined);
+  assert.equal(writes[0].thumbImg, 'https://file.xiehuiyi.com/a/1');
+  assert.equal(writes[0].content, params.content.replaceAll('a.png"', writes[0].thumbImg + '"')
+    .replace('url(a.png)', 'url(' + writes[0].thumbImg + ')').replace('/a.pdf', 'https://file.xiehuiyi.com/a/3'));
+  assert.equal(downloads[0], 'https://source.test/news/a.png');
+  await assert.rejects(runtime.http.executeWrite(request));
+  assert.equal(downloads.length, 4);
+  assert.equal(writes.length, 1);
+  const contentUrl = '<img src="https://source.test/bad"><img src="https://file.xiehuiyi.com/a/1">';
+  const update = await runtime.http.executeWrite({ op: 'infoApp.article.update', shId: '806', params: { contentUrl } });
+  assert.deepEqual(update.media, { uploaded: 0, retained: 1 });
+  assert.equal(writes[1].contentUrl, contentUrl);
+});
+
+test('C6 C12: transfer resources inside a linked body and leave local addresses untouched', async () => {
+  const { migrateArticleMedia } = await import('../dsh-plugin/src/article-media.mjs');
+  const input = { contentUrl: 'https://source.test/news/body.txt' };
+  const resources = {
+    [input.contentUrl]: '<img srcset="a.jpg 1x, b.jpg 2x"><img src="http://127.0.0.1/private">',
+    'https://source.test/news/a.jpg': 'a',
+    'https://source.test/news/b.jpg': 'b',
+  };
+  const uploaded = [];
+  const { params, media } = await migrateArticleMedia(input, async url => new Response(resources[url]),
+    async (fileName, bytes, typeName) => {
+      uploaded.push([typeName, bytes.toString()]);
+      return { url: 'https://file.xiehuiyi.com/' + (typeName || fileName) };
+    });
+  assert.equal(params.contentUrl, 'https://file.xiehuiyi.com/fullInput');
+  assert.deepEqual(media, { uploaded: 2, retained: 1 });
+  assert.deepEqual(uploaded.at(-1), ['fullInput', '<img srcset="https://file.xiehuiyi.com/a.jpg 1x, https://file.xiehuiyi.com/b.jpg 2x"><img src="http://127.0.0.1/private">']);
+});

@@ -520,7 +520,7 @@ def build_cos_command(
     ]
     if args.cos_config:
         command.extend(["--cos-config", str(resolve_project_path(project_dir, args.cos_config))])
-    if args.allow_partial_cos:
+    if args.allow_partial_cos or args.push_articles:
         command.append("--allow-partial-exit-zero")
     return command
 
@@ -550,7 +550,7 @@ def build_video_command(
         command.extend(["--cos-config", str(resolve_project_path(project_dir, args.cos_config))])
     if args.cookie_file:
         command.extend(["--cookie-file", str(resolve_project_path(project_dir, args.cookie_file))])
-    if args.allow_partial_video:
+    if args.allow_partial_video or args.push_articles:
         command.append("--allow-partial-exit-zero")
     return command
 
@@ -654,7 +654,7 @@ def build_push_ready_articles(
                 "publishTime": normalize_publish_time(
                     record.get("publishTime") or record.get("publish_date")
                 ),
-                "thumbImg": record.get("thumbImg", ""),
+                "thumbImg": record.get("thumbImg") or record.get("cover", ""),
                 "openOuterLink": False,
             }
         )
@@ -682,6 +682,7 @@ def build_push_command(
         "--summary-json",
         str(summary_path),
         "--publish",
+        "--media-prepared",
         "--delay",
         str(args.push_delay),
         "--retries",
@@ -696,11 +697,10 @@ def build_push_command(
 
 def main() -> int:
     args = parse_args()
+    args.upload_cos = args.upload_cos or args.push_articles
     process_videos = args.upload_cos if args.process_videos is None else args.process_videos
     if not args.use_existing_articles and not args.use_existing_links:
         require_credentials(args)
-    if args.push_articles and not args.upload_cos:
-        raise SystemExit("--push-articles requires --upload-cos so assets are COS-rewritten before publishing.")
     if args.process_videos is True and not args.upload_cos:
         raise SystemExit("--process-videos requires --upload-cos so videos can be uploaded to COS before publishing.")
     if args.use_existing_articles and args.use_existing_links:
@@ -857,7 +857,9 @@ def main() -> int:
         print(f"  replaced: {summary.get('replacedCount', 0)}")
         print(f"  failed: {summary.get('failedCount', 0)}")
         if cos_rc != 0:
-            return cos_rc
+            if not args.push_articles:
+                return cos_rc
+            print("COS 转存失败，未转存的资源将保留原链接。")
 
         if process_videos:
             video_summary_path = (
@@ -901,7 +903,9 @@ def main() -> int:
             print(f"  cover_failed: {video_summary.get('coverFailedCount', 0)}")
             print(f"  failed: {video_summary.get('failedCount', 0)}")
             if video_rc != 0:
-                return video_rc
+                if not args.push_articles:
+                    return video_rc
+                print("视频转存失败，未转存的资源将保留原链接。")
 
         if args.push_articles:
             app_key = prompt_secret("appKey", args.app_key)

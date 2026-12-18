@@ -48,5 +48,6 @@ For a technical requirement, ask why and record only the real need behind it. Fo
 - C9. 插件必须支持通过 npm registry 安装，不依赖工作电脑预先安装 Git — 因为部分电脑没有安装 Git。
 - C10. 官网搭建要在本地预览、截图、看图精修后再写入后台 — 因为要在本地把关视觉效果，避免把试稿写进协会官网。
 - C11. 现在官网页头的 Logo 也可以设置大小了 — 因为搭建官网时需要按后台设置的大小预览和保存 Logo。
+- C12. 所有源站文章迁移时都要自动把媒体资源上传到对应协会的 COS，替换原链接，资源迁移失败的文章则保留原资源链接 — 因为源站关闭后已转存的资源仍需可用，未转存成功的资源也要保留访问入口。
 
 ## Temporary

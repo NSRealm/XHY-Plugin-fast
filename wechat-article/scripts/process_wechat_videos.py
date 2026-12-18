@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1] / "helpers"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from media_upload import plugin_enabled, plugin_upload
 from pipeline_common import atomic_write_json, atomic_write_text, utc_now  # noqa: E402
 
 
@@ -448,6 +449,9 @@ def upload_video(client: Any, bucket: str, shid: str, video_url: str, referer: s
             # Use COS multipart upload with server-side resumable recovery. The
             # SDK finds a matching unfinished UploadId for this key and skips
             # parts already verified against the local file on a later retry.
+            if plugin_enabled():
+                with temp_path.open("rb") as stream:
+                    return plugin_upload(filename, stream)
             client.upload_file(
                 Bucket=bucket,
                 Key=key,
@@ -475,7 +479,7 @@ def upload_cover(client: Any, bucket: str, shid: str, cover_url: str, referer: s
     full_url = normalize_cover_url(cover_url, referer)
     if not full_url:
         raise ValueError("missing video cover URL")
-    if full_url.startswith(COS_PREFIX):
+    if full_url.startswith((COS_PREFIX, "https://file.xiehuiyi.com/")):
         return full_url
     assert_public_http_url(full_url)
 
@@ -497,6 +501,8 @@ def upload_cover(client: Any, bucket: str, shid: str, cover_url: str, referer: s
                 raise RuntimeError(f"video cover exceeds size limit ({MAX_COVER_BYTES} bytes)")
             filename = safe_filename(full_url, content_type, ".jpg")
             key = f"shy/{shid}/spider/video-cover/{filename}"
+            if plugin_enabled():
+                return plugin_upload(filename, body)
             client.put_object(
                 Bucket=bucket,
                 Body=body,
@@ -538,7 +544,7 @@ def ensure_cover_uploaded(
         return cache[full_url], True, False
     if full_url in error_cache:
         raise RuntimeError(error_cache[full_url])
-    if full_url.startswith(COS_PREFIX):
+    if full_url.startswith((COS_PREFIX, "https://file.xiehuiyi.com/")):
         cache[full_url] = full_url
         return full_url, True, False
     if urlparse(full_url).scheme not in {"http", "https"}:
@@ -629,8 +635,8 @@ def main() -> int:
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         return 0
 
-    config = read_cos_config(args.cos_config)
-    client = build_client(config)
+    config = {"prodBucket": "plugin"} if plugin_enabled() else read_cos_config(args.cos_config)
+    client = None if plugin_enabled() else build_client(config)
     changed = False
     video_cache: dict[str, str] = {}
     cover_cache: dict[str, str] = {}
@@ -720,22 +726,30 @@ def main() -> int:
                 poster_url = ""
                 if cover_source:
                     stage = "cover-upload"
-                    poster_url, cache_hit, transferred = ensure_cover_uploaded(
-                        client,
-                        config["prodBucket"],
-                        args.shid,
-                        cover_source,
-                        referer,
-                        cookie,
-                        args.timeout,
-                        args.retries,
-                        cover_cache,
-                        cover_error_cache,
-                    )
-                    if cache_hit:
-                        summary["coverCacheHitCount"] += 1
-                    if transferred:
-                        summary["coverUploadedCount"] += 1
+                    try:
+                        poster_url, cache_hit, transferred = ensure_cover_uploaded(
+                            client,
+                            config["prodBucket"],
+                            args.shid,
+                            cover_source,
+                            referer,
+                            cookie,
+                            args.timeout,
+                            args.retries,
+                            cover_cache,
+                            cover_error_cache,
+                        )
+                        if cache_hit:
+                            summary["coverCacheHitCount"] += 1
+                        if transferred:
+                            summary["coverUploadedCount"] += 1
+                    except Exception as exc:
+                        poster_url = cover_source
+                        summary["coverFailedCount"] += 1
+                        summary["failures"].append({
+                            "recordIndex": index, "stage": stage, "vid": vid,
+                            "error": sanitize_secret_text(str(exc)),
+                        })
 
                 if not video_url:
                     stage = "video-upload"
@@ -761,7 +775,7 @@ def main() -> int:
                     raise RuntimeError("video iframe markup not found in raw HTML")
                 content = updated
                 summary["replacedCount"] += 1
-                if poster_url:
+                if poster_url and poster_url != cover_source:
                     summary["coverReplacedCount"] += 1
                 summary["videos"].append(
                     {

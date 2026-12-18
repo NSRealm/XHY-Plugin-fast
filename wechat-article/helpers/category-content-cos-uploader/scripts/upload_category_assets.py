@@ -1,5 +1,6 @@
 import argparse
 import hashlib
+import html
 import ipaddress
 import json
 import mimetypes
@@ -21,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from media_upload import plugin_enabled, plugin_upload
 from pipeline_common import (  # noqa: E402
     SCHEMA_VERSION,
     atomic_write_text,
@@ -38,10 +40,10 @@ FILE_EXTENSIONS = {
     ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".wps", ".et",
     ".csv", ".txt", ".zip", ".rar", ".7z",
 }
-UPLOAD_EXTENSIONS = IMAGE_EXTENSIONS | FILE_EXTENSIONS
+UPLOAD_EXTENSIONS = IMAGE_EXTENSIONS | FILE_EXTENSIONS | {".avif", ".mp4", ".mp3", ".avi", ".mov", ".webm", ".m4a", ".ogg", ".wav", ".aac", ".flac"}
 COS_PREFIX = "https://pcweb.shanghuiyidisk.com/shy/"
 HTML_URL_RE = re.compile(
-    r"""(?P<attr>\b(?:src|data-src|href)\s*=\s*)(?P<quote>["'])(?P<url>[^"']+)(?P=quote)""",
+    r"""(?P<attr>\b(?:src|data-src|href|poster|background|data-original|data-lazy-src)\s*=\s*)(?P<quote>["'])(?P<url>[^"']+)(?P=quote)""",
     re.IGNORECASE,
 )
 CSS_URL_RE = re.compile(
@@ -177,7 +179,7 @@ def is_skippable_url(url):
         not stripped
         or stripped.startswith("#")
         or lowered.startswith(("javascript:", "mailto:", "tel:", "data:"))
-        or stripped.startswith(COS_PREFIX)
+        or stripped.startswith((COS_PREFIX, "https://file.xiehuiyi.com/"))
     )
 
 
@@ -215,17 +217,15 @@ def is_content_upload_candidate(url):
 
 
 def is_thumb_upload_candidate(url):
-    return (
-        not is_skippable_url(url)
-        and (extension_from_url(url) in IMAGE_EXTENSIONS or is_known_image_url(url))
-    )
+    return not is_skippable_url(url)
 
 
 def is_outer_file_candidate(url):
-    return not is_skippable_url(url) and extension_from_url(url) in FILE_EXTENSIONS
+    return is_content_upload_candidate(url)
 
 
 def normalize_url(url, base_url=None):
+    url = html.unescape(url)
     if url.startswith("//"):
         return f"https:{url}"
     parsed = urlparse(url)
@@ -409,6 +409,8 @@ class AssetUploader:
                         response = self.download(full_url, base_url, download_session)
                 response.raise_for_status()
                 body = response.content
+                if not body or response.headers.get("content-type", "").lower().startswith(("text/html", "application/json")):
+                    raise ValueError("C12: invalid media response")
                 if len(body) > MAX_ASSET_BYTES:
                     raise RuntimeError(f"asset exceeds size limit ({MAX_ASSET_BYTES} bytes)")
                 filename = safe_filename(
@@ -416,6 +418,8 @@ class AssetUploader:
                     response.headers.get("content-type"),
                 )
                 key = stable_asset_key(self.shid, full_url, filename)
+                if plugin_enabled():
+                    return plugin_upload(filename, body)
                 active_client.put_object(
                     Bucket=self.bucket,
                     Body=body,
@@ -491,6 +495,28 @@ def add_asset_candidate(candidates, original_url, base_url, predicate):
         candidates.setdefault(full_url, base_url)
 
 
+SRCSET_RE = re.compile(r"""\b(?:data-)?srcset\s*=\s*(["'])(?P<value>.*?)\1""", re.I | re.S)
+SRCSET_URL_RE = re.compile(r"\s*(?P<url>data:\S+|[^,\s]+)[^,]*(?:,|$)", re.I)
+
+
+def media_matches(content):
+    for tag in re.finditer(r"<(img|video|audio|source|track|embed|a|iframe|image|input|table|td|body|div)\b[^>]*>", content, re.I):
+        for srcset in SRCSET_RE.finditer(content, tag.start(), tag.end()):
+            for match in SRCSET_URL_RE.finditer(content, *srcset.span("value")):
+                if not is_skippable_url(match["url"]):
+                    yield "content", match
+        for match in HTML_URL_RE.finditer(content, tag.start(), tag.end()):
+            url = match["url"]
+            if is_skippable_url(url):
+                continue
+            if tag[1].lower() in ("a", "iframe") and not is_content_upload_candidate(url) and not re.search(r"\sdownload\b", tag[0], re.I):
+                continue
+            yield "content", match
+    for match in CSS_URL_RE.finditer(content):
+        if not is_skippable_url(match["url"]):
+            yield "contentCss", match
+
+
 def collect_asset_candidates(
     content_records,
     outer_records,
@@ -501,32 +527,20 @@ def collect_asset_candidates(
         base_url = record.get("url") if isinstance(record.get("url"), str) else None
         add_asset_candidate(
             candidates,
-            record.get("thumbImg"),
+            (record.get("thumbImg") or record.get("cover")),
             base_url,
             is_thumb_upload_candidate,
         )
         content = record.get("content")
         if not isinstance(content, str):
             continue
-        for match in HTML_URL_RE.finditer(content):
-            add_asset_candidate(
-                candidates,
-                match.group("url"),
-                base_url,
-                is_content_upload_candidate,
-            )
-        for match in CSS_URL_RE.finditer(content):
-            add_asset_candidate(
-                candidates,
-                match.group("url"),
-                base_url,
-                is_content_upload_candidate,
-            )
+        for _, match in media_matches(content):
+            add_asset_candidate(candidates, match["url"], base_url, lambda url: True)
 
     for record in outer_records or []:
         add_asset_candidate(
             candidates,
-            record.get("thumbImg"),
+            (record.get("thumbImg") or record.get("cover")),
             outer_base_url,
             is_thumb_upload_candidate,
         )
@@ -656,10 +670,12 @@ def process_content_records(records, uploader, summary):
     changed = False
     for index, record in enumerate(records):
         base_url = record.get("url") if isinstance(record.get("url"), str) else None
-        thumb_img = record.get("thumbImg")
+        thumb_img = record.get("thumbImg") or record.get("cover")
         if isinstance(thumb_img, str) and is_thumb_upload_candidate(thumb_img):
             try:
                 cos_url = uploader.upload(thumb_img, base_url)
+                if record.get("cover") == thumb_img:
+                    record["cover"] = cos_url
                 record["thumbImg"] = cos_url
                 summary["replacedCount"] += 1
                 summary["mappings"].append({
@@ -680,24 +696,12 @@ def process_content_records(records, uploader, summary):
         content = record.get("content")
         if not isinstance(content, str):
             continue
-        replacements = {}
-
-        candidates = [
-            ("content", match.group("url"))
-            for match in HTML_URL_RE.finditer(content)
-        ]
-        candidates.extend(
-            ("contentCss", match.group("url"))
-            for match in CSS_URL_RE.finditer(content)
-        )
-
-        for source, original_url in candidates:
-            if not is_content_upload_candidate(original_url):
-                summary["skippedCount"] += 1
-                continue
+        replacements = []
+        for source, match in media_matches(content):
+            original_url = match["url"]
             try:
                 cos_url = uploader.upload(original_url, base_url)
-                replacements[original_url] = cos_url
+                replacements.append((*match.span("url"), cos_url))
                 summary["mappings"].append({
                     "source": source,
                     "recordIndex": index,
@@ -713,8 +717,8 @@ def process_content_records(records, uploader, summary):
                 })
 
         if replacements:
-            for original_url, cos_url in sorted(replacements.items(), key=lambda pair: len(pair[0]), reverse=True):
-                content = content.replace(original_url, cos_url)
+            for start, end, cos_url in sorted(replacements, reverse=True):
+                content = content[:start] + cos_url + content[end:]
             record["content"] = content
             summary["replacedCount"] += len(replacements)
             changed = True
@@ -725,10 +729,12 @@ def process_content_records(records, uploader, summary):
 def process_outer_links(records, uploader, summary, base_url=None):
     changed = False
     for index, record in enumerate(records):
-        thumb_img = record.get("thumbImg")
+        thumb_img = record.get("thumbImg") or record.get("cover")
         if isinstance(thumb_img, str) and is_thumb_upload_candidate(thumb_img):
             try:
                 cos_url = uploader.upload(thumb_img, base_url)
+                if record.get("cover") == thumb_img:
+                    record["cover"] = cos_url
                 record["thumbImg"] = cos_url
                 summary["replacedCount"] += 1
                 summary["mappings"].append({
@@ -772,6 +778,8 @@ def process_outer_links(records, uploader, summary, base_url=None):
 
 
 def build_client(config):
+    if plugin_enabled():
+        return None
     from qcloud_cos import CosConfig, CosS3Client
 
     cos_config = CosConfig(
@@ -872,7 +880,7 @@ def main():
         if args.dry_run:
             uploader = None
         else:
-            config = read_cos_config(args.cos_config)
+            config = {"prodBucket": "plugin"} if plugin_enabled() else read_cos_config(args.cos_config)
             client = build_client(config)
             download_session = build_download_session(args)
             mapping_path = args.mapping_db or str(Path(args.summary_json).resolve().parent / "cos_asset_cache.sqlite3")
@@ -956,25 +964,20 @@ def main():
 def count_content_candidates(records):
     count = 0
     for record in records:
-        thumb_img = record.get("thumbImg")
+        thumb_img = record.get("thumbImg") or record.get("cover")
         if isinstance(thumb_img, str) and is_thumb_upload_candidate(thumb_img):
             count += 1
         content = record.get("content")
         if not isinstance(content, str):
             continue
-        for match in HTML_URL_RE.finditer(content):
-            if is_content_upload_candidate(match.group("url")):
-                count += 1
-        for match in CSS_URL_RE.finditer(content):
-            if is_content_upload_candidate(match.group("url")):
-                count += 1
+        count += sum(1 for _ in media_matches(content))
     return count
 
 
 def count_outer_candidates(records):
     return sum(
         (1 if is_outer_file_candidate(record.get("remoteUrl", "")) else 0)
-        + (1 if isinstance(record.get("thumbImg"), str) and is_thumb_upload_candidate(record.get("thumbImg")) else 0)
+        + (1 if isinstance((record.get("thumbImg") or record.get("cover")), str) and is_thumb_upload_candidate((record.get("thumbImg") or record.get("cover"))) else 0)
         for record in records
     )
 
