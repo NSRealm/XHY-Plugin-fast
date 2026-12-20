@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -245,6 +246,15 @@ function generateCatalog(catalog, source) {
     aliasConflicts: entries.filter(entry => entry.effectReview === 'aliasConflict').length,
     splitRequests: entries.filter(entry => entry.queryFields?.length && entry.discoveryOnly).length,
   };
+}
+
+// C1: ship a self-contained catalog. Only maintainers need the source checkout.
+if (JSON.parse(fs.readFileSync(CATALOG_FILE, 'utf8')).discovery) {
+  const script = fileURLToPath(new URL('./build-discovery.py', import.meta.url));
+  const run = spawnSync(process.platform === 'win32' ? 'python' : 'python3',
+    ['-B', '-X', 'utf8', script, ...process.argv.slice(2)], { stdio: 'inherit' });
+  if (run.error) throw run.error;
+  process.exit(run.status ?? 1);
 }
 
 const [sourcePath, option] = process.argv.slice(2);

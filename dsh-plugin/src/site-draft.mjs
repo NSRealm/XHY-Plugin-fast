@@ -39,12 +39,37 @@ async function sampleSource(ds, read, samples) {
 }
 
 function projectedModules(plan) {
-  const { currentModules, preparedModules, keepIds, replace } = plan;
+  const { currentModules, preparedModules, keepIds, replace, projectedOrderByParent } = plan;
   const updates = new Map(preparedModules.filter(m => m.id).map(m => [m.id, m]));
+  const newBySlot = new Map(preparedModules.filter(m => !m.id).map(m => [m.slotKey, m]));
+  const existingMap = new Map();
+  // C10: preserve moduleStatusChanges online override even when the same module is also updated in preparedModules.
   const old = currentModules.filter(m => !replace || keepIds.includes(m.id)).map(m => {
-    if (updates.has(m.id)) return updates.get(m.id);
-    return { ...m.settings, id: m.id, parentId: m.parentId, online: m.online, existing: true, type: m.showType };
+    const item = updates.has(m.id)
+      ? { ...updates.get(m.id), online: m.online }
+      : { ...m.settings, id: m.id, parentId: m.parentId, online: m.online, existing: true, type: m.showType };
+    existingMap.set(String(m.id), item);
+    return item;
   });
+  if (projectedOrderByParent && typeof projectedOrderByParent === 'object') {
+    const ordered = [];
+    const seen = new Set();
+    for (const keys of Object.values(projectedOrderByParent)) {
+      for (const key of keys) {
+        if (seen.has(key)) continue;
+        if (key.startsWith('__slot:')) {
+          const mod = newBySlot.get(key.slice(7));
+          if (mod) { ordered.push(mod); seen.add(key); }
+        } else {
+          const mod = existingMap.get(key);
+          if (mod) { ordered.push(mod); seen.add(key); }
+        }
+      }
+    }
+    for (const m of old) if (!seen.has(String(m.id))) ordered.push(m);
+    for (const m of preparedModules) if (!m.id && !seen.has(`__slot:${m.slotKey}`)) ordered.push(m);
+    return ordered;
+  }
   return [...old, ...preparedModules.filter(m => !m.id)];
 }
 
@@ -66,15 +91,19 @@ async function draftMarkup(plan, { http, fetcher, isCustomHtmlUrl }, notes, prob
   const NATIVE_TYPE_LABELS = { 0: '容器', 1: '首页轮播', 2: '日期块文章列表', 3: '文字列表', 4: '图文列表', 5: '图文轮播列表', 8: '会刊', 9: '广告图', 10: '风采轮播', 11: '快捷入口', 19: '富文本' };
   const names = new Map(categories.map(c => [String(c.categorySn), c.categoryName]));
   const modules = projectedModules(plan);
-  const rendered = new Set();
+  const renderedSlots = new Set();
   async function piece(mod) {
     const label = mod.slotKey || `模块 ${mod.id}`;
     const showType = mod.existing ? mod.type : (mod.showType ?? 100);
     const width = /^\d+(\.\d+)?%$/.test(mod.moduleWidth) ? mod.moduleWidth : '100%';
     const style = `width:${width};max-width:${Number(mod.widthType) === 1 ? '100%' : 'var(--draft-width)'}`;
-    if (mod.existing && Number(mod.online) === 0) return '';
+    // C10: hide offline modules in preview whether untouched or edited simultaneously via preparedModules + moduleStatusChanges.
+    if (Number(mod.online) === 0) {
+      if (!mod.existing && mod.slotKey) renderedSlots.add(mod.slotKey);
+      return '';
+    }
     if (showType === 0) {
-      if (!mod.existing) rendered.add(mod);
+      if (!mod.existing && mod.slotKey) renderedSlots.add(mod.slotKey);
       return `<div class="draft-container" data-draft="${escape(label)}" style="${style}">${await group(mod.id || null, mod.existing ? null : mod.slotKey)}</div>`;
     }
     let content = '';
@@ -95,7 +124,7 @@ async function draftMarkup(plan, { http, fetcher, isCustomHtmlUrl }, notes, prob
             ? ` · 栏目：${[...new Set(rawSns)].map(sn => names.get(sn) || sn).join('、')}`
             : '';
           content = `<div class="draft-native">${escape(title)} · 原生模块 ${escape(typeLabel)}${escape(catSummary)}</div>`;
-          rendered.add(mod);
+          if (mod.slotKey) renderedSlots.add(mod.slotKey);
         }
       } else {
         const html = await source(mod.existing ? mod.html : mod.htmlText);
@@ -107,7 +136,7 @@ async function draftMarkup(plan, { http, fetcher, isCustomHtmlUrl }, notes, prob
           data[ds.key] = rows;
         }
         content = renderTemplate(html, data);
-        if (!mod.existing) rendered.add(mod);
+        if (!mod.existing && mod.slotKey) renderedSlots.add(mod.slotKey);
       }
     } catch (err) {
       if (!mod.existing) throw new Error(`${label} 本地预览失败。${err.message}`);
@@ -125,7 +154,7 @@ async function draftMarkup(plan, { http, fetcher, isCustomHtmlUrl }, notes, prob
 
   const body = await group('0');
   for (const mod of plan.preparedModules) {
-    if (!rendered.has(mod)) problems.add(`${mod.slotKey} 未能展示，请检查父容器是否可见。`);
+    if (!renderedSlots.has(mod.slotKey)) problems.add(`${mod.slotKey} 未能展示，请检查父容器是否可见。`);
   }
   const nav = navigation.map(n => `<li>${escape(n.categoryName || names.get(String(n.categorySn)) || n.categorySn)}</li>`).join('');
   const name = escape(site.name || site.siteName);

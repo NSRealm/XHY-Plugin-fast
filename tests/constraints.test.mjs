@@ -297,7 +297,8 @@ test('C1: xhy_find delivers complete, same-version domain tables and separate ca
   assert.equal(migrated.supersededBy, 'expert.exportExpert.post');
   assert.equal(gated.discoveryOnly, true);
   assert.ok(gated.discoveryReason);
-  assert.match(gated.hints.join(' '), /目录尚未列明具体参数/);
+  assert.match(gated.sig, /classificationId/);
+  assert.match(gated.sig, /params: array/);
   assert.equal(workflow.kind, 'workflow');
   assert.match(workflow.hints.join(' '), /传 name/);
   assert.match(await find.execute({ ops, catalogRev: 'old-revision' }), new RegExp(`当前 catalogRev=${revision}`));
@@ -339,7 +340,8 @@ test('C1: xhy_find delivers complete, same-version domain tables and separate ca
   assert.deepEqual(message.placeholders, ['id']);
   assert.ok(message.backendRequest.inputs.some(input => input.in === 'path' && input.name === 'id' && input.clientRequired));
   assert.equal(executors.effect, 'read');
-  assert.equal(launch.effect, 'unknown');
+  assert.equal(launch.effect, 'write');
+  assert.equal(launch.evidence.effectProof.kind, 'database');
   assert.ok(requests.filter(item => item.backendRequest).every(item => item.backendRequest.method === item.method));
 
   const full = catalog.getFullIndex();
@@ -1479,12 +1481,14 @@ test('C5: conflicting read paths cannot dispatch writes and unknown writes still
   await assert.rejects(() => runtime.http.executeRead({ op: 'job.listV2', path: '/activity/delete', method: 'POST', chamber: '山东省卒中学会' }), /冲突/);
   assert.equal(dispatched, 0);
 
-  const rareUnknown = runtime.catalog.find({ query: '/activity/online' }).items[0];
+  assert.equal(runtime.catalog.lookup({op:'activity.online'}).effect, 'write');
+  const rareUnknown = runtime.catalog.lookup({op:'adminBenefit.publishProvider'});
   assert.ok(rareUnknown && rareUnknown.effect === 'unknown');
 
   let unknownApprovalCalls = 0;
   const writeRequest = {
     op: rareUnknown.id,
+    query: { shId: '806' },
     chamber: '山东省卒中学会',
     params: { id: '1' },
     requestApproval: async () => { unknownApprovalCalls++; return 'denied'; },
@@ -1918,7 +1922,7 @@ test('C1, C4, C5, C6: enabled operations follow their frontend request and ident
   assert.equal(requests.at(-1).url.pathname, '/admin/job/forbid');
   assert.equal(new URLSearchParams(requests.at(-1).body).get('isForbid'), '0');
 
-  await write.execute({ ...target, op: 'point.deletePoint', params: [{ id: '42' }] }, exec);
+  await write.execute({ ...target, op: 'point.deletePoint', task: '批量删除会员积分明细', params: [{ id: '42' }] }, exec);
   assert.equal(requests.at(-1).url.pathname, '/admin/point/deletePoint');
   assert.deepEqual(JSON.parse(requests.at(-1).body), [{ id: '42', shId: '806' }]);
 
@@ -3309,7 +3313,7 @@ test('C1, C4, C5: compose_apply guards empty modules replace_all, preserves keep
   assert.equal(new Set(applied.moduleResults.map(m => m.moduleId)).size, 3);
   assert.deepEqual(applied.deletedModuleIds, []);
   assert.equal(applied.orderVerified, false);
-  assert.match(applied.orderWarning, /infoApp\.web\.move/);
+  assert.match(applied.orderWarning, /moduleOrder/);
   assert.ok(state.modules.some(m => m.id === '101') && state.modules.some(m => m.id === '203') && state.modules.some(m => m.id === '201') && state.modules.some(m => m.id === '202'));
 
   const restored = await wfTool.execute({
@@ -4022,6 +4026,196 @@ test('C4: roster review keeps all possible names regardless of field order and d
   assert.doesNotMatch(empty.notes.join(' '), /未按未找到处理|进入待复核|没有可比对答案/);
 });
 
+test('C1, C4: field pool discovery selects the correct form in the same console identity', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const config = { memberPool: '9007199254740993', userPool: '25', companyPool: '62',
+    userForm: '13', companyForm: '14', personalMemberForm: '15', companyMemberForm: '16' };
+  const requests = [];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      const { pathname, searchParams } = new URL(url);
+      const formId = searchParams.get('formId');
+      requests.push([init.method, pathname, searchParams.get('shId'), formId, searchParams.has('recordId')]);
+      if (pathname === '/admin/chamberConfig/formConfig') return Response.json({ errno: 0, data: config });
+      const fields = [{ id: formId + '1', fieldName: '联系电话', formId, refId: formId === '15' ? '251' : '-1' }];
+      return Response.json({ errno: 0, data: [{ pageFieldAnswers: [{ fields }] }] });
+    },
+  });
+  runtime.credStore.saveAdminSession({ shId: '101', branchId: '0', adminId: '88', chamberName: '甲协会', token: 'test-admin' });
+  const [find, read] = createXhyTools(runtime);
+  for (const [query, key] of [
+    ['查询会员字段池', 'memberPool'], ['查询用户字段池', 'userPool'], ['超管字段池的个人字段', 'userPool'],
+    ['查询单位字段池', 'companyPool'], ['个人字段设置', 'userForm'], ['单位字段设置', 'companyForm'],
+    ['删除个人会员表单中从个人字段池引用的字段', 'personalMemberForm'], ['查询单位会员表单', 'companyMemberForm'],
+  ]) {
+    const { fieldGuide, items } = JSON.parse(await find.execute({ query, includeDetails: true }));
+    assert.equal(fieldGuide.formKey, key, query);
+    assert.ok(items.every(e => e.service === 'admin'));
+    const { pipeline } = await read.execute({ shId: '101', ...fieldGuide.xhy_read });
+    assert.deepEqual(requests.splice(0), [
+      ['GET', '/admin/chamberConfig/formConfig', '101', null, false],
+      ['GET', '/admin/form/pageWithAnswer', '101', config[key], false],
+    ]);
+    assert.equal(pipeline[1].data[0].pageFieldAnswers[0].fields[0].id, config[key] + '1');
+  }
+  await assert.rejects(read.execute({ shId: '101', op: 'form.delete', params: { id: '251' } }), /xhy_write/);
+  assert.equal(requests.length, 0);
+  await read.execute({ shId: '101', op: 'declaration.form.pageWithAnswer', params: { formId: '77', declareId: '33' } });
+  assert.deepEqual(requests.map(([method, path]) => [method, path]), [['POST', '/admin/declaration/form/pageWithAnswer']]);
+});
+
+test('C1, C4, C5: field impact searches are read-only and describe the limits of reverse lookup', async () => {
+  const [find] = createXhyTools({ catalog: createCatalogIndex() });
+  const search = async (query, opts) => JSON.parse(await find.execute({ query, includeDetails: true, ...opts }));
+  for (const query of ['字段池字段引用', '字段池字段使用情况', '删除字段池字段影响范围', '检查删除这个字段造成的影响',
+    '检查删除个人字段池某个字段造成的影响', '删除单位字段池字段有什么影响', '会员字段池的电话被哪些表单使用']) {
+    const { items, fieldGuide, scope } = await search(query, { limit: 15 });
+    assert.equal(scope.intent, 'read', query);
+    assert.deepEqual(items.slice(0, 3).map(e => e.id), ['chamberConfig.formConfig', 'form.pageWithAnswer', 'user_apply_config.applyTypes']);
+    assert.ok(items.every(e => e.effect === 'read' && e.usage.startsWith('xhy_read(')));
+    assert.match(fieldGuide.impact, /refId.*直接引用.*不递归.*fixed.*option\[\].j/);
+    assert.match(fieldGuide.check, /pageFieldAnswers.*subPageFieldAnswers.*未查/);
+    const plain = await find.execute({ query });
+    assert.match(plain, /refId/);
+    assert.doesNotMatch(plain, /form\.delete|super\.field|member\.reconcile|updateSingleFieldAns/);
+  }
+  assert.equal((await search('字段池删除影响', { effect: 'write' })).showing, 0);
+  assert.equal((await search('查询超管字段池', { service: 'super-admin-path' })).showing, 0);
+  assert.deepEqual((await search('会员字段池引用', { domain: 'member' })).items.map(e => e.id), ['user_apply_config.applyTypes']);
+  assert.equal((await search('查询超管字段池', { limit: 1 })).showing, 1);
+  assert.equal((await search('删除个人会员字段池字段')).fieldGuide.formKey, undefined);
+  for (const [query, op] of [
+    ['删除会员字段池字段', 'form.delete'], ['新增单位字段池字段', 'form.save'],
+    ['去掉个人字段池字段的必填', 'form.isRequired'], ['删除单位字段池字段的一个选项', 'form.save'],
+    ['查询会员字段', 'user.memberFields'], ['查询个人字段答案', 'user.manage.userFields'],
+    ['会员表单可添加的字段', 'form.chosenAbleFields'], ['项目申报字段池映射选项', 'declaration.form.mappingOptions'],
+    ['删除入会申请字段', 'form.delete'], ['删除任职申请字段', 'form.deleteApplyField'],
+    ['取消勾选会员表单字段', 'form.deleteByFieldName'],
+  ]) assert.equal((await search(query)).items[0].id, op, query);
+  const [del, pages] = JSON.parse(await find.execute({ ops: ['form.delete', 'form.pageWithAnswer'] })).items;
+  assert.equal(del.effect, 'irreversible');
+  assert.match(del.sig, /\bid: string/);
+  assert.doesNotMatch(del.sig, /fieldId|confirmFieldId/);
+  assert.match(pages.sig, /recordId\?/);
+});
+
+test('C1, C4, C5, C13: distinguish source evidence, live queue effects, request locations and unmatched entries', () => {
+  const catalog = createCatalogIndex();
+  const lookup = op => catalog.lookup({op});
+  const search = (query, effect) => JSON.parse(catalog.compactCandidates({query,effect}));
+  assert.equal(lookup('home.exportTaskList').effect, 'read');
+  assert.equal(lookup('activityLive.getDataByType_2').evidence.effectProof.kind, 'redis');
+  assert.equal(lookup('declaration.expert.saveTeam').evidence.effectProof.via, '/server/process/saveTeam');
+  assert.equal(lookup('point.excelExport').evidence.effectProof.kind, 'file');
+  assert.equal(lookup('activity.agenda_move_type_').evidence.variants.length, 2);
+  assert.equal(lookup('external.qrCode').authOnly, true);
+  assert.match(lookup('external.qrCode').evidence.handler, /Controller.java/);
+  assert.deepEqual(search('查询活动直播弹幕').items, []);
+  const result = search('查询文章审核列表');
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].id,'infoApp.article.auditList');
+  assert.doesNotMatch(result.items[0].usage,/xhy_(?:read|write)/);
+  assert.deepEqual(search('adminBenefit.providerList','read').items, []);
+  assert.deepEqual(search('adminBenefit.providerList','write').items, []);
+  assert.equal(lookup('pay_notify.updateRolePayModel').evidence.routeStatus,'catalog-only');
+  assert.deepEqual(search('signUp.importAdminRemark').items[0].files,['file']);
+  assert.deepEqual(search('signUp.importAdminRemark').items[0].params,['suId']);
+  assert.equal(search('fieldSearch.save').items[0].body, 'array');
+  assert.deepEqual(search('fieldSearch.save').items[0].query, ['subjectId','subjectType']);
+  assert.deepEqual(lookup('job.add').evidence.required,['jobName','roleCode','branchId']);
+  assert.ok(lookup('classHour.add').evidence.required.includes('classHours'));
+  assert.ok(!lookup('classHour.add').evidence.required.includes('id'));
+  assert.ok(lookup('activity.update').evidence.required.includes('id'));
+  assert.ok(lookup('activity_user.exportActivityUserList').evidence.bindingSources.some(f=>f.endsWith('/BaseSearchBo.java')));
+});
+
+test('C4, C5: destructive operations bind task, identity, source row, pool, state and scope before dispatch', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [], approvals = [];
+  const fixtures = {
+    '/admin/memberShip/list': { list: [{membershipId:'70',memberId:'42'}] },
+    '/admin/declaration/list': { list: [{id:'75'}] },
+    '/admin/user/memberList': { list: [{ id: '99', memberId: '42' }], count: 1 },
+    '/admin/chamberConfig/formConfig': { userPool: '25', companyPool: '62', memberPool: '64' },
+    '/admin/form/pageWithAnswer': [{ pageFieldAnswers: [{ fields: [
+      { id: '51', formId: '25', fixed: false, refId: '11' }, { id: '52', formId: '25', fixed: true },
+    ] }] }],
+    '/admin/infoApp/article/list': { list: [{id:'10'}, {id:'12'}] },
+    '/admin/cert/searchMemberCerts': { list: [{id:'55',state:0}, {id:'56',state:1}, {id:'57',state:2}] },
+  };
+  const rt = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: async url => {
+    const route = new URL(url).pathname;
+    calls.push(route);
+    return Response.json({ errno:0, data:fixtures[route] ?? true });
+  } });
+  for (const shId of ['101','102']) rt.credStore.saveAdminSession({
+    shId, branchId:'0', adminId:'88', chamberName:shId+'协会', token:'test-admin', version:'5.10.0',
+  });
+  let allow = false;
+  const [,read,write] = createXhyTools({ ...rt, requestApproval: async ({reason}) => {
+    approvals.push(reason);
+    return allow ? 'allowed-once' : 'denied';
+  } });
+  const exec = {agent:'test',callId:'check-target'};
+  const get = async (op,params={}) => (await read.execute({op,params,shId:'101'},exec)).readReceiptId;
+  const run = args => write.execute({shId:'101',...args},exec);
+  const blocked = async args => {
+    const n = calls.length;
+    await assert.rejects(() => run(args), { code:'WRITE_TARGET_UNVERIFIED' });
+    assert.equal(calls.length,n);
+  };
+  const member = {op:'user.deleteMember', task:'删除会员',params:{memberId:'42'},beforeReadId:await get('user.memberList')};
+  for (const patch of [{task:'删除会员字段池字段'}, {task:'查看删除会员的影响范围'}, {task:'删除会员会费记录'}, {task:'不要删除会员，只看一下'}, {params:{memberId:'99'}},
+    {beforeReadId:undefined}, {shId:'102'}, {op:undefined,path:'/admin/user/deleteMember',method:'POST',params:{memberId:'99'}}])
+    await blocked({...member,...patch});
+  assert.equal(approvals.length,0);
+  await blocked(member);
+  assert.match(approvals[0], /会员资格.*42/);
+  allow = true;
+  await run(member);
+  await assert.rejects(() => run(member));
+  assert.equal(calls.filter(p=>p==='/admin/user/deleteMember').length,1);
+
+  const fee = {op:'memberShip.delete',task:'删除会员会费记录',params:{membershipId:'70'},beforeReadId:await get('memberShip.list')};
+  await blocked({...fee,params:{membershipId:'42'}});
+  await blocked({...fee,beforeReadId:member.beforeReadId});
+  await run(fee);
+  assert.equal(calls.at(-1),'/admin/memberShip/delete');
+
+  const project = {op:'declaration.update',params:{id:'75',deleted:true}};
+  await blocked(project);
+  await blocked({...project,task:'编辑项目申报',beforeReadId:await get('declaration.list')});
+  const n = approvals.length;
+  await run({...project,params:{id:'75',deleted:false,publishStatus:0}});
+  assert.equal(approvals.length,n);
+  await run({...project,task:'删除项目申报主题',beforeReadId:await get('declaration.list')});
+  assert.equal(approvals.length,n+1);
+
+  const field = {op:'form.delete',task:'删除个人字段池字段',params:{id:'51'},poolKey:'userPool',
+    configReadId:await get('chamberConfig.formConfig'),beforeReadId:await get('form.pageWithAnswer',{formId:'25'})};
+  for (const patch of [{poolKey:'companyPool'}, {task:'删除单位字段池字段'}, {task:'删除字段池字段'},
+    {configReadId:member.beforeReadId}, {params:{id:'52'}}, {params:{id:'11'}}, {poolKey:undefined,formId:'25'}])
+    await blocked({...field,...patch});
+  await run(field);
+  assert.equal(calls.at(-1),'/admin/form/delete');
+
+  const article = {op:'infoApp.article.batchDelete',task:'批量删除文章',params:{articleIds:['10','12']},
+    beforeReadId:await get('infoApp.article.list_2')};
+  for (const patch of [{task:'删除文章'}, {params:{articleIds:['10','10']}}, {params:{articleIds:['10','42']}},
+    {beforeReadId:member.beforeReadId}]) await blocked({...article,...patch});
+  await run(article);
+  assert.equal(calls.at(-1),'/admin/infoApp/article/batchDelete');
+
+  const cert = {op:'cert.issueMemberCert',task:'颁发会员证书',params:{memberCertId:'55'},
+    beforeReadId:await get('cert.searchMemberCerts',{page:1,size:10})};
+  await blocked({...cert,params:{memberCertId:'56'}});
+  await blocked({...cert,task:'批量颁发会员证书'});
+  await blocked({...cert,op:'cert.deleteMemberCerts',task:'批量删除会员证书',params:{ids:'55,57'}});
+  await run(cert);
+  assert.equal(calls.at(-1),'/admin/cert/issueMemberCert');
+});
+
 test('C4, C5: compact discovery distinguishes an import request from checking existing results', () => {
   const catalog = createCatalogIndex();
   const find = query => JSON.parse(catalog.compactCandidates({ query }));
@@ -4269,4 +4463,3115 @@ test('C6 C12: transfer resources inside a linked body and leave local addresses 
   assert.equal(params.contentUrl, 'https://file.xiehuiyi.com/fullInput');
   assert.deepEqual(media, { uploaded: 2, retained: 1 });
   assert.deepEqual(uploaded.at(-1), ['fullInput', '<img srcset="https://file.xiehuiyi.com/a.jpg 1x, https://file.xiehuiyi.com/b.jpg 2x"><img src="http://127.0.0.1/private">']);
+});
+
+test('C1, C4, C5, C13: discovery surfaces frontendUsage status, current/related alternatives, and never substitutes unrelated operations', async () => {
+  const catalog = createCatalogIndex();
+  const [find] = createXhyTools({ catalog });
+  const compact = async (query, opts = {}) => JSON.parse(await find.execute({ query, includeDetails: true, ...opts }));
+
+  for (const [query, expected, notePattern] of [
+    ['新增专家资料', 'expert.save', /formPages/],
+    ['修改专家资料', 'expert.save', /formPages/],
+    ['新增专家', 'expert.save', /formPages/],
+    ['修改专家', 'expert.save', /formPages/],
+    ['编辑专家信息', 'expert.save', /formPages/],
+    ['调整商会指南排序', 'infoApp.category.move', /categoryId/],
+    ['商会指南排序', 'infoApp.category.move', /categoryId/],
+    ['查询专家分类列表', 'classification.getList', /type=1/],
+    ['查询专家分类', 'classification.getList', /type=1/],
+    ['查询问卷题目各答案的占比', 'form.answerStat', /subjectType=7/],
+    ['问卷答案占比', 'form.answerStat', /subjectType=7/],
+    ['新增或修改流程用户组', 'process.saveGroupUser', /遗漏成员会被移除/],
+    ['向流程用户组添加成员', 'process.saveGroupUser', /process\.groupDetail/],
+    ['从流程用户组移除成员', 'process.saveGroupUser', /遗漏成员会被移除/],
+    ['删除审批组成员', 'process.saveGroupUser', /process\.groupDetail/],
+    ['修改审批组成员', 'process.saveGroupUser', /process\.groupDetail/],
+    ['审批组添加成员', 'process.saveGroupUser', /process\.groupDetail/],
+    ['导出项目的专家评审记录', 'declaration.expertCommentExport', /异步任务/],
+    ['导出专家评审记录', 'declaration.expertCommentExport', /异步任务/],
+    ['按抽取记录继续执行专家抽取', 'expertExtract.saveAndExtract', /抽签/],
+    ['新增协会后台管理员账号', 'chamber_admin.updateAdmin', /userId/],
+    ['修改协会后台管理员账号', 'chamber_admin.updateAdmin', /userId/],
+    ['添加管理员账号', 'chamber_admin.updateAdmin', /userId/],
+  ]) {
+    const res = await compact(query);
+    assert.equal(res.items[0]?.id, expected, query);
+    assert.match(res.note || '', notePattern, query);
+  }
+  assert.equal((await compact('按抽取记录继续执行专家抽取')).scope.intent, undefined);
+  assert.equal((await compact('从流程用户组移除成员')).items[0].writeCheck?.source, 'process.groupDetail');
+
+  const details = JSON.parse(await find.execute({ ops: ['expert.create', 'process.removeGroupUser', 'roleResource.resources', 'file.manage.list'] }));
+  assert.deepEqual(details.items.map(i => i.id), ['expert.create', 'process.removeGroupUser', 'roleResource.resources', 'file.manage.list']);
+  assert.equal(details.items[0].evidence.frontendUsage.status, 'definition-only');
+  assert.ok(details.items[0].hints.some(h => h.includes('expert.save')));
+  assert.ok(details.items[2].hints.some(h => h.includes('相近功能') && h.includes('role.resourceList')));
+  assert.ok(details.items[3].hints.some(h => h.includes('reachable')));
+
+  for (const [query, id, status, relatedOp] of [
+    ['查询后台角色可分配的权限资源列表', 'roleResource.resources', 'reachable', 'role.resourceList'],
+    ['修改会员资料', 'user.update', 'definition-only', 'user.manage.updatePersonInfo'],
+    ['查询会员关联用户列表', 'user.memberUsers', 'detached', 'user.getMemberUsers'],
+    ['批量提交从业人员的审核结果', 'practitioner.batchAuditPractitioner', 'untriggered', 'practitioner.auditPractitioner'],
+  ]) {
+    const res = await compact(query);
+    assert.equal(res.items.length, 1, query);
+    assert.equal(res.items[0].id, id, query);
+    assert.equal(res.items[0].frontendUsage.status, status, query);
+    assert.equal(res.items[0].frontendUsage.alternative.relation, 'related', query);
+    assert.ok(res.items[0].frontendUsage.alternative.ops.includes(relatedOp), query);
+    assert.doesNotMatch(res.items[0].usage, /xhy_(?:read|write)/, query);
+  }
+
+  for (const [query, id, status] of [
+    ['查看重要文件列表', 'file.manage.list', 'reachable'],
+    ['删除执业岗位', 'practitioner.deleteRegistrationType', 'reachable'],
+    ['查询问卷题目的分值配置', 'questionnaire.scoreConfig', 'untriggered'],
+    ['查看问卷题目分值', 'questionnaire.scoreConfig', 'untriggered'],
+    ['修改题目分值', 'questionnaire.updateScoreConfig', 'untriggered'],
+    ['发起分账账户提现', 'mallBook.withdrawals', 'detached'],
+    ['查询生日祝福短信是否开启自动发送', 'sms.autoSendIsOnOrOff', 'import-only'],
+    ['查询商家入驻申请列表', 'adminBenefit.providerApplyList', 'definition-only'],
+  ]) {
+    const res = await compact(query);
+    assert.equal(res.items.length, 1, query);
+    assert.equal(res.items[0].id, id, query);
+    assert.equal(res.items[0].frontendUsage.status, status, query);
+    assert.doesNotMatch(res.items[0].usage, /xhy_(?:read|write)/, query);
+  }
+  assert.ok((await compact('查看重要文件列表')).items[0].pages.includes('平台版块/重要文件'));
+  assert.match(await find.execute({ query: '查询后台角色可分配的权限资源列表' }), /前端核对：reachable.*相近功能：role\.resourceList/);
+
+  for (const query of ['查看修改专家的影响', '查看从流程用户组移除成员的影响', '检查查询问卷题目的分值配置的影响范围']) {
+    const res = await compact(query);
+    assert.equal(res.scope.intent, 'read', query);
+    assert.ok(res.items.length > 0, query);
+    assert.ok(res.items.every(item => item.effect === 'read' && !item.usage.includes('xhy_write')), query);
+  }
+});
+
+test('C4, C5: process.saveGroupUser requires matching process.groupDetail receipt and confirmation when updating an existing group', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [], approvals = [];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async url => {
+      const parsed = new URL(url);
+      calls.push(parsed.pathname);
+      if (parsed.pathname === '/admin/process/groupDetail') {
+        const id = parsed.searchParams.get('id');
+        return Response.json({
+          errno: 0,
+          data: { id, groupName: '初审组', groupUserList: [{ userId: '1' }, { userId: '2' }, { userId: '3' }] },
+        });
+      }
+      if (parsed.pathname === '/admin/infoApp/homeSlide/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (Number(body.slideType) === 0 && !body.articleId) {
+          return Response.json({ errno: 401, errmsg: '小程序轮播必须传 articleId' });
+        }
+        return Response.json({ errno: 0, data: 301 });
+      }
+      if (parsed.pathname === '/admin/declaration/expert/score/category/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (!body.declarationId || !body.name) {
+          return Response.json({ errno: 401, errmsg: 'declarationId 和 name 不能为空' });
+        }
+        return Response.json({ errno: 0, data: { id: '501' } });
+      }
+      return Response.json({ errno: 0, data: true });
+    },
+  });
+  for (const shId of ['101', '102']) {
+    runtime.credStore.saveAdminSession({ shId, branchId: '0', adminId: '88', chamberName: shId + '协会', token: 'test-admin', version: '5.10.0' });
+  }
+  let allow = false;
+  const [, read, write] = createXhyTools({
+    ...runtime,
+    requestApproval: async ({ reason }) => {
+      approvals.push(reason);
+      return allow ? 'allowed-once' : 'denied';
+    },
+  });
+  const exec = { agent: { id: 'group-guard' }, callId: 'group-check' };
+  const get = async (op, params = {}, shId = '101') => (await read.execute({ op, params, shId }, exec)).readReceiptId;
+  const run = args => write.execute({ shId: '101', op: 'process.saveGroupUser', ...args }, exec);
+  const blocked = async args => {
+    const n = calls.length;
+    await assert.rejects(() => run(args), { code: 'WRITE_TARGET_UNVERIFIED' });
+    assert.equal(calls.length, n);
+  };
+
+  await blocked({ task: '从审批组移除成员', params: { groupName: '新审批组', users: [{ userId: '1' }] } });
+  await blocked({ task: '把李四加进初审流程组', params: { groupName: '初审流程组', users: [{ userId: '1' }] } });
+  await blocked({ task: '新增流程用户组', params: { groupName: '新审批组', users: [{ id: '1' }] } });
+  const created = await run({ task: '新增流程用户组', params: { groupName: '新审批组', users: [{ userId: '1' }] } });
+  assert.equal(created.ok, true);
+  assert.equal(approvals.length, 0);
+
+  const detail12 = await get('process.groupDetail', { id: '12' }, '101');
+  const detail99 = await get('process.groupDetail', { id: '99' }, '101');
+  const detailOtherChamber = await get('process.groupDetail', { id: '12' }, '102');
+  const wrongOpReceipt = await get('process.userGroupList', {}, '101');
+  const update = {
+    task: '从审批组移除成员',
+    params: { groupId: '12', groupName: '初审组', users: [{ userId: '1' }] },
+    beforeReadId: detail12,
+  };
+  for (const patch of [
+    { beforeReadId: undefined },
+    { beforeReadId: detail99 },
+    { beforeReadId: detailOtherChamber },
+    { beforeReadId: wrongOpReceipt },
+    { task: undefined },
+    { task: '查看从审批组移除成员的影响' },
+    { task: '删除会员' },
+    { params: { groupId: '12', groupName: '初审组', users: 'not-array' } },
+    { params: { groupId: '12', groupName: '初审组', users: [{ id: '1' }] } },
+  ]) {
+    await blocked({ ...update, ...patch });
+  }
+  assert.equal(approvals.length, 0);
+
+  await blocked(update);
+  assert.match(approvals[0], /审批组 12（原组员 3 人，本次提交 1 人，将移除 2 名原组员）/);
+
+  allow = true;
+  const updated = await run(update);
+  assert.equal(updated.ok, true);
+  assert.equal(calls.filter(p => p === '/admin/process/saveGroupUser').length, 2);
+
+  // C4, C5: stale groupDetail receipt is invalidated after write and cannot be reused for a second mutation.
+  await blocked({ ...update, params: { groupId: '12', groupName: '初审组', users: [{ userId: '1' }, { userId: '4' }] }, idempotencyKey: 'reuse-stale-12' });
+
+  // C4: colloquial "把李四加进初审流程组" shares intent verbs with discovery and succeeds with a fresh receipt + userId.
+  const freshAdd = await get('process.groupDetail', { id: '12' }, '101');
+  const added = await run({
+    task: '把李四加进初审流程组',
+    params: { groupId: '12', groupName: '初审流程组', users: [{ userId: '1' }, { userId: '2' }, { userId: '3' }, { userId: '4' }] },
+    beforeReadId: freshAdd,
+    idempotencyKey: 'add-lisi-12',
+  });
+  assert.equal(added.ok, true);
+
+  const freshClear = await get('process.groupDetail', { id: '12' }, '101');
+  await run({ ...update, beforeReadId: freshClear, params: { groupId: '12', groupName: '初审组', users: [] }, idempotencyKey: 'clear-group-12' });
+  assert.match(approvals.at(-1), /将清空全部原组员/);
+});
+
+test('C13: catalog uses source-verified effects and summaries and ignores misleading Java comments in discovery', async () => {
+  const catalog = createCatalogIndex();
+  const find = createXhyTools({ catalog }).find(tool => tool.name === 'xhy_find');
+  const compact = async query => JSON.parse(await find.execute({ query, includeDetails: true, limit: 3 }));
+
+  for (const id of [
+    'activity.auditList',
+    'chamber.payInfo',
+    'memberDepartApplyType.chosenAbleFields',
+    'memberDepartApplyType.getDescribe',
+    'paySetting.detail',
+    'receiptMessage.getSendUserInfos',
+    'form.getFormFieldAuditList',
+  ]) {
+    assert.equal(catalog.lookup({ op: id }).effect, 'read', id);
+  }
+  for (const id of ['declaration.getApplyDocByDeclarationRecordId', 'declaration.getExpertReviewApplyDoc']) {
+    assert.equal(catalog.lookup({ op: id }).effect, 'write', id);
+  }
+  assert.match(catalog.lookup({ op: 'stat.memberFeeResults' }).summary, /人数.*非会费金额/);
+  assert.match(catalog.lookup({ op: 'activity_user.increase' }).summary, /报名记录/);
+  assert.match(catalog.lookup({ op: 'cert.getMemberCertsByCertId' }).summary, /待颁发/);
+  assert.match(catalog.lookup({ op: 'form.answerStat' }).summary, /问卷/);
+  assert.match(catalog.lookup({ op: 'chamberConfig.phoneListConfig' }).summary, /通讯录/);
+
+  const voteList = await compact('现场表决列表');
+  assert.equal(voteList.items[0]?.id, 'activity.live.voteList');
+  assert.ok(!voteList.items.some(i => i.id === 'activity.live.voteCode'));
+
+  const articleAudit = await compact('文章审核列表分页查询');
+  assert.equal(articleAudit.items[0]?.id, 'infoApp.article.auditList');
+  assert.ok(!articleAudit.items.some(i => i.id === 'activity.auditList'));
+
+  const scoreRes = await compact('查看专家评审打分结果');
+  assert.equal(scoreRes.items[0]?.id, 'declaration.expert.scoreAnswerList');
+});
+
+test('C1, C4, C5, C10, C13: colloquial support queries resolve accurate operations without filler or workflow hijack', async () => {
+  const catalog = createCatalogIndex();
+  const find = createXhyTools({ catalog }).find(tool => tool.name === 'xhy_find');
+  const compact = async query => JSON.parse(await find.execute({ query, includeDetails: true, limit: 3 }));
+
+  for (const [query, expectedId, forbiddenIds = []] of [
+    ['查一下昨天发的短信内容', 'sms.record_list', ['sms.batch_resend']],
+    ['查一下这个会员交过几次会费', 'memberShip.list', ['task.noticeSingle']],
+    ['查看某个人提交的入会申请详情', 'user_apply_config.getAnswerDetail', ['memberDepartApply.detail']],
+    ['看看有哪些证书还没发出去', 'cert.searchMemberCerts', ['declaration.form.mappingOptions']],
+    ['统计一下这个问卷大家选了什么', 'form.answerStat', ['workflow.member.stats', 'workflow.member.reconcile']],
+    ['查看专家评审打分结果', 'declaration.expert.scoreAnswerList', []],
+    ['查询这个活动的签到记录', 'signUp.checkRecord', []],
+  ]) {
+    const res = await compact(query);
+    assert.equal(res.scope.intent, 'read', query);
+    assert.equal(res.items[0]?.id, expectedId, query);
+    assert.ok(res.items.every(item => (item.effect === 'read' || item.frontendUsage) && !item.usage.includes('xhy_write')), query);
+    for (const bad of forbiddenIds) assert.ok(!res.items.some(item => item.id === bad), `${query} should not return ${bad}`);
+  }
+
+  for (const [query, expectedId, forbiddenIds = []] of [
+    ['帮我把这个人设为协会管理员', 'chamber_admin.updateAdmin', ['workflow.article.convert', 'user.manage.changeCompanyAdmin']],
+    ['取消这个人的管理员权限', 'chamber_admin.updateAdmin', ['signUp.importAdminRemark', 'user.manage.changeCompanyAdmin']],
+    ['帮我给某个活动取消报名', 'signUp.cancelRequest', []],
+    ['怎么关闭活动报名', 'signUp.updateSignInfo', []],
+    ['帮我删除一个活动收费项', 'signUp.updateFeeOnline', ['fee.deleteFee', 'form.deletePage', 'supplyDemand.delete']],
+    ['帮我修改官网页头Logo大小', 'workflow.site.local_preview', ['infoApp.web.updateHeadSetting']],
+    ['把这篇文章发到官网首页轮播', 'infoApp.web.addArticleToViewCarousel', ['infoApp.web.addModule']],
+    ['把这篇文章从小程序首页轮播撤下来', 'infoApp.homeSlide.online', ['infoApp.web.addModule', 'infoApp.homeSlide.add']],
+    ['帮我改一下这个专家的手机号', 'expert.updateSingleFieldAns', ['workflow.member.reconcile']],
+    ['把李四加进初审流程组', 'process.saveGroupUser', []],
+    ['给协会新录一个专家', 'expert.save', ['expertApplyType.saveDocTemplate']],
+    ['给某个会员补录一笔会费', 'memberShip.add', ['task.noticeSingle']],
+    ['帮我改一下某个会员的职务', 'user.batchTransferMember', ['task.noticeSingle', 'job._id_.update']],
+    ['把某个会员从A分会转到B分会', 'user.batchTransferMember', ['task.noticeSingle']],
+    ['帮我把会员名单按等级导出来', 'user.getUserListForExport', []],
+    ['如何还原刚刚改坏的官网配置', 'workflow.snapshot.restore', []],
+  ]) {
+    const res = await compact(query);
+    assert.equal(res.items[0]?.id, expectedId, query);
+    for (const bad of forbiddenIds) assert.ok(!res.items.some(item => item.id === bad), `${query} should not return ${bad}`);
+  }
+
+  const exportJoin = await compact('帮我把待审核的入会申请导出来');
+  assert.ok(exportJoin.items.some(item => item.id === 'apply_user.export'));
+  assert.ok(!exportJoin.items.some(item => item.id === 'memberDepartApply.exportWord'));
+});
+
+test('C10: direct xhy_write to website public settings or modules is blocked while workflow.snapshot.restore remains allowed', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async url => {
+      const parsed = new URL(url);
+      calls.push(parsed.pathname);
+      if (parsed.pathname === '/admin/infoApp/web/headSetting') {
+        return Response.json({ errno: 0, data: { siteId: '1133', bgColor: '#ffffff', logoHeight: 40 } });
+      }
+      if (parsed.pathname === '/admin/infoApp/homeSlide/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (Number(body.slideType) === 0 && !body.articleId) {
+          return Response.json({ errno: 401, errmsg: '小程序轮播必须传 articleId' });
+        }
+        return Response.json({ errno: 0, data: 301 });
+      }
+      if (parsed.pathname === '/admin/declaration/expert/score/category/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (!body.declarationId || !body.name) {
+          return Response.json({ errno: 401, errmsg: 'declarationId 和 name 不能为空' });
+        }
+        return Response.json({ errno: 0, data: { id: '501' } });
+      }
+      return Response.json({ errno: 0, data: true });
+    },
+  });
+  runtime.credStore.saveAdminSession({ shId: '101', branchId: '0', adminId: '88', chamberName: '测试协会', token: 'test-admin', version: '5.10.0' });
+  const [find, , write, , workflow] = createXhyTools({
+    ...runtime,
+    requestApproval: async () => 'allowed-once',
+  });
+  const exec = { agent: { id: 'c10-guard' }, callId: 'c10-check' };
+
+  const headDetail = JSON.parse(await find.execute({ ops: ['infoApp.web.updateHeadSetting'] })).items[0];
+  assert.ok(headDetail.hints.some(h => h.includes('workflow.site.local_preview')));
+  assert.equal(headDetail.writeCheck?.scope, 'site_preview');
+
+  const headCompact = JSON.parse(await find.execute({ query: '更新官网全局配置', includeDetails: true, limit: 1 })).items[0];
+  assert.equal(headCompact.id, 'infoApp.web.updateGlobalSetting');
+  assert.match(headCompact.usage, /workflow\.site\.local_preview/);
+
+  for (const op of [
+    'infoApp.web.saveNavBars',
+    'infoApp.web.updateGlobalSetting',
+    'infoApp.web.updateHeadSetting',
+    'infoApp.web.updateFootSetting',
+    'infoApp.web.addModule',
+    'infoApp.web.updateModule',
+    'infoApp.web.deleteModule',
+  ]) {
+    await assert.rejects(
+      () => write.execute({ shId: '101', op, params: { shId: '101', siteId: '1133' } }, exec),
+      { code: 'LOCAL_PREVIEW_REQUIRED' },
+      op,
+    );
+  }
+  await assert.rejects(
+    () => write.execute({
+      shId: '101',
+      path: '/infoApp/web/updateHeadSetting',
+      method: 'POST',
+      params: { shId: '101', siteId: '1133', logoHeight: 52 },
+    }, exec),
+    { code: 'LOCAL_PREVIEW_REQUIRED' },
+  );
+  assert.equal(calls.length, 0);
+
+  const { snapshotId } = runtime.ledger.saveSnapshot({
+    opId: 'infoApp.web.updateHeadSetting',
+    method: 'POST',
+    routePath: '/infoApp/web/updateHeadSetting',
+    encoding: 'json',
+    target: { service: 'admin', shId: '101', branchId: '0', adminId: '88' },
+    beforeData: { shId: '101', siteId: '1133', bgColor: '#ffffff', logoHeight: 40 },
+    snapshotRequest: { op: 'infoApp.web.headSetting', params: { shId: '101', siteId: '1133' } },
+  });
+  const restored = await workflow.execute({ name: 'workflow.snapshot.restore', params: { snapshotId } }, exec);
+  assert.equal(restored.ok, true);
+  assert.ok(calls.includes('/admin/infoApp/web/updateHeadSetting'));
+});
+
+test('C4, C5, C10, C13: adversarial execution guards protect field pool negation, admin identity, C10 snapshot restore, carousel channel, and periodical.getDetail read', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [], approvals = [];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async url => {
+      const parsed = new URL(url);
+      calls.push(parsed.pathname);
+      if (parsed.pathname === '/admin/chamberConfig/formConfig') {
+        return Response.json({
+          errno: 0,
+          data: { memberPool: '10', userPool: '20', companyPool: '30', personalMemberForm: '40', companyMemberForm: '50' },
+        });
+      }
+      if (parsed.pathname === '/admin/form/pageWithAnswer') {
+        const fid = parsed.searchParams.get('formId');
+        const fields = fid === '10'
+          ? [{ id: '101', formId: '10', name: '手机号', fixed: false }]
+          : [{ id: '401', formId: '40', refId: '101', name: '手机号', fixed: false }];
+        return Response.json({ errno: 0, data: [{ pageFieldAnswers: [{ fields }] }] });
+      }
+      if (parsed.pathname === '/admin/chamber_admin/adminList') {
+        return Response.json({ errno: 0, data: [{ userId: '808', username: '张三', isAdmin: 1 }] });
+      }
+      if (parsed.pathname === '/admin/chamber_admin/adminList') {
+        return Response.json({ errno: 0, data: { list: [{ userId: '809', username: '张三', isAdmin: 1 }] } });
+      }
+      if (parsed.pathname === '/admin/user/manage/getPersonList') {
+        return Response.json({ errno: 0, data: { list: [{ userId: '809', username: '李四' }] } });
+      }
+      if (parsed.pathname === '/admin/periodical/getDetail') {
+        return Response.json({ errno: 0, data: { id: '99', title: '2026会刊' } });
+      }
+      if (parsed.pathname === '/admin/infoApp/homeSlide/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (Number(body.slideType) === 0 && !body.articleId) {
+          return Response.json({ errno: 401, errmsg: '小程序轮播必须传 articleId' });
+        }
+        return Response.json({ errno: 0, data: 301 });
+      }
+      if (parsed.pathname === '/admin/declaration/expert/score/category/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (!body.declarationId || !body.name) {
+          return Response.json({ errno: 401, errmsg: 'declarationId 和 name 不能为空' });
+        }
+        return Response.json({ errno: 0, data: { id: '501' } });
+      }
+      return Response.json({ errno: 0, data: true });
+    },
+  });
+  runtime.credStore.saveAdminSession({ shId: '101', branchId: '0', adminId: '88', chamberName: '测试协会', token: 'test-admin', version: '5.10.0' });
+  const [find, read, write, , workflow] = createXhyTools({
+    ...runtime,
+    requestApproval: async ({ reason }) => {
+      approvals.push(reason);
+      return 'allowed-once';
+    },
+  });
+  const exec = { agent: { id: 'adv-guard' }, callId: 'adv-check' };
+
+  // 1. C4: post-noun negation ("会员字段池别动") selects personalMemberForm, blocks source pool delete, allows business form delete.
+  const fieldFind = JSON.parse(await find.execute({ query: '删除个人会员表单中的手机号，会员字段池别动', includeDetails: true, limit: 3 }));
+  assert.equal(fieldFind.items[0]?.id, 'form.delete');
+  assert.equal(fieldFind.fieldGuide?.formKey, 'personalMemberForm');
+
+  const cfg = (await read.execute({ shId: '101', op: 'chamberConfig.formConfig' }, exec)).readReceiptId;
+  const poolRead = (await read.execute({ shId: '101', op: 'form.pageWithAnswer', params: { formId: '10' } }, exec)).readReceiptId;
+  const bizRead = (await read.execute({ shId: '101', op: 'form.pageWithAnswer', params: { formId: '40' } }, exec)).readReceiptId;
+  const n0 = calls.length;
+  await assert.rejects(
+    () => write.execute({
+      shId: '101', op: 'form.delete', task: '删除个人会员表单中的手机号，会员字段池别动',
+      params: { id: '101' }, poolKey: 'memberPool', configReadId: cfg, beforeReadId: poolRead,
+    }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.equal(calls.length, n0);
+
+  const bizDel = await write.execute({
+    shId: '101', op: 'form.delete', task: '删除个人会员表单中的手机号，会员字段池别动',
+    params: { id: '401' }, formId: '40', configReadId: cfg, beforeReadId: bizRead,
+  }, exec);
+  assert.equal(bizDel.ok, true);
+  assert.match(approvals.at(-1), /业务表单 40（不删除源字段池，来源 refId=101）/);
+  // Consumed form receipt cannot be reused for another delete.
+  await assert.rejects(
+    () => write.execute({
+      shId: '101', op: 'form.delete', task: '删除个人会员表单中的手机号，会员字段池别动',
+      params: { id: '401' }, formId: '40', configReadId: cfg, beforeReadId: bizRead, idempotencyKey: 'reuse-form-receipt',
+    }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+
+  // 2. C4: company/enterprise/ambiguous admin phrasing cannot escalate via chamber_admin.updateAdmin.
+  const personReceipt = (await read.execute({ shId: '101', op: 'user.manage.getPersonList', params: { keyword: '李四' } }, exec)).readReceiptId;
+  const nAdmin = calls.length;
+  for (const badTask of ['把张三设为这个单位的管理员', '把他设为企业的管理员', '把张三设为管理员']) {
+    await assert.rejects(
+      () => write.execute({
+        shId: '101', op: 'chamber_admin.updateAdmin', task: badTask,
+        params: { userId: '809', isAdmin: 1 }, beforeReadId: personReceipt,
+      }, exec),
+      { code: 'WRITE_TARGET_UNVERIFIED' },
+      badTask,
+    );
+  }
+  assert.equal(calls.length, nAdmin);
+  const assocAdminOk = await write.execute({
+    shId: '101', op: 'chamber_admin.updateAdmin', task: '帮我把这个人设为协会管理员',
+    params: { userId: '809', isAdmin: 1 }, beforeReadId: personReceipt,
+  }, exec);
+  assert.equal(assocAdminOk.ok, true);
+  assert.match(approvals.at(-1), /协会后台管理员 userId=809/);
+
+  // 3. C10: move & updateModuleStatus are blocked directly, and snapshot restore cannot bypass C10 via unrelated snapshot or injected params.
+  const nSite = calls.length;
+  for (const op of ['infoApp.web.move', 'infoApp.web.updateModuleStatus']) {
+    await assert.rejects(
+      () => write.execute({ shId: '101', op, params: { shId: '101', siteId: '1133', id: '5' } }, exec),
+      { code: 'LOCAL_PREVIEW_REQUIRED' },
+      op,
+    );
+  }
+  const unrelatedSnap = runtime.ledger.saveSnapshot({
+    opId: 'memberFollow.add',
+    method: 'POST',
+    routePath: '/memberFollow/add',
+    encoding: 'json',
+    target: { service: 'admin', shId: '101', branchId: '0', adminId: '88' },
+    beforeData: { id: '55', note: '旧跟进' },
+  });
+  await assert.rejects(
+    () => workflow.execute({
+      name: 'workflow.snapshot.restore',
+      params: {
+        snapshotId: unrelatedSnap.snapshotId,
+        restorePath: '/infoApp/web/updateHeadSetting',
+        restoreMethod: 'POST',
+        restoreParams: { shId: '101', siteId: '1133', logoHeight: 88 },
+      },
+    }, exec),
+    { code: 'LOCAL_PREVIEW_REQUIRED' },
+  );
+  const realHeadSnap = runtime.ledger.saveSnapshot({
+    opId: 'infoApp.web.updateHeadSetting',
+    method: 'POST',
+    routePath: '/infoApp/web/updateHeadSetting',
+    encoding: 'json',
+    target: { service: 'admin', shId: '101', branchId: '0', adminId: '88' },
+    beforeData: { shId: '101', siteId: '1133', logoHeight: 40 },
+  });
+  await assert.rejects(
+    () => workflow.execute({
+      name: 'workflow.snapshot.restore',
+      params: {
+        snapshotId: realHeadSnap.snapshotId,
+        restoreParams: { shId: '101', siteId: '1133', logoHeight: 99 },
+      },
+    }, exec),
+    { code: 'LOCAL_PREVIEW_REQUIRED' },
+  );
+  assert.equal(calls.length, nSite);
+
+  // 4. C4: miniapp vs website carousel channels stay strictly separated.
+  assert.equal(JSON.parse(await find.execute({ query: '把这篇文章放到小程序首页轮播', includeDetails: true })).items[0]?.id, 'infoApp.homeSlide.add');
+  assert.equal(JSON.parse(await find.execute({ query: '把这篇文章发到官网首页轮播', includeDetails: true })).items[0]?.id, 'infoApp.web.addArticleToViewCarousel');
+  assert.equal(JSON.parse(await find.execute({ query: '把这篇文章发到首页轮播', includeDetails: true })).scope.intent, 'read');
+
+  // 5. C13: periodical.getDetail is verified read via constant-early-return deadWriteProof and executable with xhy_read.
+  const periodical = runtime.catalog.lookup({ op: 'periodical.getDetail' });
+  assert.equal(periodical.effect, 'read');
+  assert.equal(periodical.evidence?.effectProof?.deadWriteProof?.kind, 'constant-early-return');
+  assert.equal(periodical.evidence?.effectProof?.deadWriteProof?.bindings?.userId, -1);
+  const readPer = await read.execute({ shId: '101', op: 'periodical.getDetail', params: { id: '99' } }, exec);
+  assert.equal(readPer.data?.title, '2026会刊');
+});
+
+test('C4, C5, C10, C13: execution-layer guards block dynamic-form pool delete, conflicting identityList, negation fallbacks, action-direction bypass, concurrent group receipts, slideType mismatch, and allow preview-gated site order/status', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [], approvals = [];
+  let releaseFirstApproval;
+  let holdFirstGroupApproval = false;
+  let siteMods = [
+    { id: '200', parentId: '0', showType: 19, online: 1, sortOrder: 1, settings: { customerContent: '<div>A</div>' } },
+    { id: '201', parentId: '0', showType: 19, online: 1, sortOrder: 2, settings: { customerContent: '<div>B</div>' } },
+  ];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    launchBrowser: async () => ({ newContext: draftContext, async close() {} }),
+    fetcher: async (url, init) => {
+      const parsed = new URL(url);
+      calls.push(parsed.pathname);
+      if (parsed.pathname === '/admin/chamberConfig/formConfig') {
+        return Response.json({
+          errno: 0,
+          data: { memberPool: '10', userPool: '20', companyPool: '30', personalMemberForm: '40', companyMemberForm: '50' },
+        });
+      }
+      if (parsed.pathname === '/admin/form/pageWithAnswer') {
+        const fid = parsed.searchParams.get('formId');
+        const fields = fid === '10'
+          ? [{ id: '101', formId: '10', name: '手机号', fixed: false }]
+          : fid === '20'
+            ? [{ id: '201', formId: '20', name: '手机号', fixed: false }]
+            : [{ id: '881', formId: String(fid), refId: '101', name: '手机号', fixed: false }];
+        return Response.json({ errno: 0, data: [{ pageFieldAnswers: [{ fields }] }] });
+      }
+      if (parsed.pathname === '/admin/process/groupDetail') {
+        return Response.json({
+          errno: 0,
+          data: { id: '12', groupName: '初审组', groupUserList: [{ userId: '1' }, { userId: '2' }] },
+        });
+      }
+      if (parsed.pathname === '/admin/chamber_admin/adminList') {
+        return Response.json({ errno: 0, data: { list: [{ userId: '809', username: '张三', isAdmin: 1 }] } });
+      }
+      if (parsed.pathname === '/admin/user/manage/getPersonList') {
+        return Response.json({ errno: 0, data: { list: [{ userId: '809', username: '张三' }] } });
+      }
+      if (parsed.pathname === '/admin/user/manage/getCompanyList') {
+        return Response.json({ errno: 0, data: { list: [{ id: '601', companyName: '示例单位' }] } });
+      }
+      if (parsed.pathname === '/admin/user_apply_config/applyTypes') {
+        return Response.json({ errno: 0, data: [{ id: '1', name: '个人入会', formId: '888' }] });
+      }
+      if (parsed.pathname === '/admin/infoApp/web/domainSites') {
+        return Response.json({ errno: 0, data: [{ id: '1133', name: '测试官网' }] });
+      }
+      if (parsed.pathname === '/admin/infoApp/web/globalSetting') return Response.json({ errno: 0, data: { themeWidth: 1200 } });
+      if (parsed.pathname === '/admin/infoApp/web/headSetting') return Response.json({ errno: 0, data: { headHeight: 60 } });
+      if (parsed.pathname === '/admin/infoApp/web/footSetting') return Response.json({ errno: 0, data: {} });
+      if (parsed.pathname === '/admin/infoApp/web/navBars') return Response.json({ errno: 0, data: [] });
+      if (parsed.pathname === '/admin/infoApp/web/getModules') {
+        const pid = parsed.searchParams.get('parentId') ?? '0';
+        return Response.json({ errno: 0, data: pid === '0' ? siteMods.map(m => ({ ...m })) : [] });
+      }
+      if (parsed.pathname === '/admin/infoApp/web/move') {
+        const form = new URLSearchParams(String(init?.body || ''));
+        const idStr = String(form.get('id'));
+        const reqPos = Number(form.get('sortOrder'));
+        const idx = siteMods.findIndex(m => String(m.id) === idStr);
+        if (idx !== -1) {
+          const [self] = siteMods.splice(idx, 1);
+          const total = siteMods.length + 1;
+          const pos = reqPos > total || reqPos <= 0 ? 1 : reqPos;
+          siteMods.splice(pos - 1, 0, self);
+          siteMods.forEach((m, i) => { m.sortOrder = i + 1; });
+        }
+        if (parsed.pathname === '/admin/infoApp/homeSlide/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (Number(body.slideType) === 0 && !body.articleId) {
+          return Response.json({ errno: 401, errmsg: '小程序轮播必须传 articleId' });
+        }
+        return Response.json({ errno: 0, data: 301 });
+      }
+      if (parsed.pathname === '/admin/declaration/expert/score/category/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (!body.declarationId || !body.name) {
+          return Response.json({ errno: 401, errmsg: 'declarationId 和 name 不能为空' });
+        }
+        return Response.json({ errno: 0, data: { id: '501' } });
+      }
+      return Response.json({ errno: 0, data: true });
+      }
+      if (parsed.pathname === '/admin/infoApp/web/updateModuleStatus') {
+        const form = new URLSearchParams(String(init?.body || ''));
+        const hit = siteMods.find(m => String(m.id) === String(form.get('id')));
+        if (hit) hit.online = hit.online === 1 ? 0 : 1;
+        if (parsed.pathname === '/admin/infoApp/homeSlide/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (Number(body.slideType) === 0 && !body.articleId) {
+          return Response.json({ errno: 401, errmsg: '小程序轮播必须传 articleId' });
+        }
+        return Response.json({ errno: 0, data: 301 });
+      }
+      if (parsed.pathname === '/admin/declaration/expert/score/category/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (!body.declarationId || !body.name) {
+          return Response.json({ errno: 401, errmsg: 'declarationId 和 name 不能为空' });
+        }
+        return Response.json({ errno: 0, data: { id: '501' } });
+      }
+      return Response.json({ errno: 0, data: true });
+      }
+      if (parsed.pathname === '/admin/infoApp/homeSlide/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (Number(body.slideType) === 0 && !body.articleId) {
+          return Response.json({ errno: 401, errmsg: '小程序轮播必须传 articleId' });
+        }
+        return Response.json({ errno: 0, data: 301 });
+      }
+      if (parsed.pathname === '/admin/declaration/expert/score/category/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (!body.declarationId || !body.name) {
+          return Response.json({ errno: 401, errmsg: 'declarationId 和 name 不能为空' });
+        }
+        return Response.json({ errno: 0, data: { id: '501' } });
+      }
+      return Response.json({ errno: 0, data: true });
+    },
+  });
+  runtime.credStore.saveAdminSession({ shId: '101', branchId: '0', adminId: '88', chamberName: '测试协会', token: 'test-admin', version: '5.10.0' });
+  runtime.credStore.saveMmsSession({ shId: '101', userId: '1001', memberId: '0', offerId: '0', companyId: '0', level: '0', token: 'mms-test-token', zToken: 'z-mms-test' });
+  const [find, read, write, , workflow] = createXhyTools({
+    ...runtime,
+    requestApproval: async ({ reason }) => {
+      approvals.push(reason);
+      if (holdFirstGroupApproval) {
+        holdFirstGroupApproval = false;
+        await new Promise(resolve => { releaseFirstApproval = resolve; });
+      }
+      return 'allowed-once';
+    },
+  });
+  const exec = { agent: { id: 'r2-adv' }, callId: 'r2-check' };
+
+  // P1-1 (C4): dynamic business forms (join-apply, activity-signup) never delete source pools, and allow deleting their own dynamic formId row.
+  const cfg = (await read.execute({ shId: '101', op: 'chamberConfig.formConfig' }, exec)).readReceiptId;
+  const memberPoolRead = (await read.execute({ shId: '101', op: 'form.pageWithAnswer', params: { formId: '10' } }, exec)).readReceiptId;
+  const userPoolRead = (await read.execute({ shId: '101', op: 'form.pageWithAnswer', params: { formId: '20' } }, exec)).readReceiptId;
+  const nField = calls.length;
+  await assert.rejects(
+    () => write.execute({
+      shId: '101', op: 'form.delete', task: '删除入会申请表单里来自会员字段池的手机号',
+      params: { id: '101' }, poolKey: 'memberPool', configReadId: cfg, beforeReadId: memberPoolRead,
+    }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => write.execute({
+      shId: '101', op: 'form.delete', task: '只删活动报名表单里的个人字段池手机号',
+      params: { id: '201' }, poolKey: 'userPool', configReadId: cfg, beforeReadId: userPoolRead,
+    }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.equal(calls.length, nField);
+  const applyTypesRead = (await read.execute({ shId: '101', op: 'user_apply_config.applyTypes' }, exec)).readReceiptId;
+  const dynamicFormRead = (await read.execute({ shId: '101', op: 'form.pageWithAnswer', params: { formId: '888' } }, exec)).readReceiptId;
+  const dynDel = await write.execute({
+    shId: '101', op: 'form.delete', task: '删除入会申请表单里来自会员字段池的手机号',
+    params: { id: '881' }, formId: '888', configReadId: cfg, formSourceReadId: applyTypesRead, poolReadId: memberPoolRead, beforeReadId: dynamicFormRead,
+  }, exec);
+  assert.equal(dynDel.ok, true);
+  assert.match(approvals.at(-1), /业务表单 888（不删除源字段池，来源 memberPool refId=101）/);
+
+  // P1-2 (C4): conflicting identityList vs top-level branchIds/adminRoleIds is rejected; consistent identityList displays effective permissions.
+  const personRead = (await read.execute({ shId: '101', op: 'user.manage.getPersonList', params: { keyword: '张三' } }, exec)).readReceiptId;
+  const nId = calls.length;
+  await assert.rejects(
+    () => write.execute({
+      shId: '101', op: 'chamber_admin.updateAdmin', task: '把张三设为协会管理员，单位管理员别动',
+      params: { userId: '809', isAdmin: 1, branchIds: [7], adminRoleIds: [33], identityList: [{ branchId: 8, adminRoleIds: [34] }] },
+      beforeReadId: personRead,
+    }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.equal(calls.length, nId);
+  const adminOk = await write.execute({
+    shId: '101', op: 'chamber_admin.updateAdmin', task: '把张三设为协会管理员，单位管理员别动',
+    params: { userId: '809', isAdmin: 1, identityList: [{ branchId: 8, adminRoleIds: [34] }] },
+    beforeReadId: personRead,
+  }, exec);
+  assert.equal(adminOk.ok, true);
+  assert.match(approvals.at(-1), /生效身份=\[分支8:角色34\]/);
+
+  // P1-3 (C4, C5): fully negated instructions and company-admin revocations are blocked at execution layer; valid company admin change prompts approval.
+  const personRead2 = (await read.execute({ shId: '101', op: 'user.manage.getPersonList', params: { keyword: '张三' } }, exec)).readReceiptId;
+  const companyRead = (await read.execute({ shId: '101', op: 'user.manage.getCompanyList', params: { keyword: '示例单位' } }, exec)).readReceiptId;
+  const groupReadNeg = (await read.execute({ shId: '101', op: 'process.groupDetail', params: { id: '12' } }, exec)).readReceiptId;
+  const nNeg = calls.length;
+  await assert.rejects(
+    () => write.execute({ shId: '101', op: 'chamber_admin.updateAdmin', task: '不要把张三设为协会管理员', params: { userId: '809', isAdmin: 1 }, beforeReadId: personRead2 }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => write.execute({ shId: '101', op: 'process.saveGroupUser', task: '不要清空审批组成员', params: { groupId: '12', users: [] }, beforeReadId: groupReadNeg }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => write.execute({ shId: '101', op: 'user.manage.changeCompanyAdmin', task: '取消单位管理员权限', params: { companyId: '601', userId: '809' }, beforeReadId: companyRead }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => write.execute({ shId: '101', op: 'user.manage.changeCompanyAdmin', task: '把张三设为协会管理员，单位管理员别动', params: { companyId: '601', userId: '809' }, beforeReadId: companyRead }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.equal(calls.length, nNeg);
+  const compOk = await write.execute({
+    shId: '101', op: 'user.manage.changeCompanyAdmin', task: '把张三设为这个单位的管理员',
+    params: { companyId: '601', userId: '809' }, beforeReadId: companyRead, personReadId: personRead2,
+  }, exec);
+  assert.equal(compOk.ok, true);
+  assert.match(approvals.at(-1), /单位管理员变更（单位 601「示例单位」，接任人 userId=809「张三」）/);
+
+  // P1-4 (C4, C5): execution layer independently rejects action-direction & unmatched-route bypasses on ordinary writes.
+  const nDir = calls.length;
+  for (const [op, task, params] of [
+    ['examination.exportUsers', '导入在线考试的报名人员', { examId: '1' }],
+    ['declaration.noticeExpertComment', '帮我提交评审结果', { roundId: '1' }],
+    ['declaration.expert.expertStatExport', '提交专家评审意见', { declareId: '1' }],
+    ['mms.declaration.commit', '帮我提交项目申报的评审结果和评审意见', { recordId: '1' }],
+  ]) {
+    await assert.rejects(
+      () => write.execute({ shId: '101', op, task, params }, exec),
+      { code: 'WRITE_TARGET_UNVERIFIED' },
+      `${op} with ${task}`,
+    );
+  }
+  assert.equal(calls.length, nDir);
+
+  // P1-5 (C4, C5): concurrent approval-group writes sharing a receipt or groupId are blocked before approval, and "新增审批组成员张三" without groupId is rejected.
+  const nGrp = calls.length;
+  await assert.rejects(
+    () => write.execute({ shId: '101', op: 'process.saveGroupUser', task: '新增审批组成员张三', params: { groupName: '初审组', users: [{ userId: '3' }] } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.equal(calls.length, nGrp);
+
+  const sharedGroupReceipt = (await read.execute({ shId: '101', op: 'process.groupDetail', params: { id: '12' } }, exec)).readReceiptId;
+  holdFirstGroupApproval = true;
+  const firstWritePromise = write.execute({
+    shId: '101', op: 'process.saveGroupUser', task: '把李四加进初审流程组',
+    params: { groupId: '12', groupName: '初审组', users: [{ userId: '1' }, { userId: '2' }, { userId: '3' }] },
+    beforeReadId: sharedGroupReceipt, idempotencyKey: 'conc-c',
+  }, exec);
+  await new Promise(resolve => setTimeout(resolve, 15));
+  await assert.rejects(
+    () => write.execute({
+      shId: '101', op: 'process.saveGroupUser', task: '把王五加进初审流程组',
+      params: { groupId: '12', groupName: '初审组', users: [{ userId: '1' }, { userId: '2' }, { userId: '4' }] },
+      beforeReadId: sharedGroupReceipt, idempotencyKey: 'conc-d',
+    }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  releaseFirstApproval();
+  assert.equal((await firstWritePromise).ok, true);
+
+  // P1-6 (C4): infoApp.homeSlide.add enforces slideType vs channel (0=miniapp home, 1=website home, 2=miniapp activity).
+  const nSlide = calls.length;
+  for (const bad of [
+    { task: '把这篇文章放到小程序首页轮播', slideType: 1 },
+    { task: '把这篇文章放到小程序首页轮播', slideType: 2 },
+    { task: '把这篇文章放到官网首页轮播', slideType: 0 },
+  ]) {
+    await assert.rejects(
+      () => write.execute({
+        shId: '101', op: 'infoApp.homeSlide.add', task: bad.task,
+        params: { shId: '101', slideImg: 'https://x/a.png', slideTitle: 'T', slideType: bad.slideType, publishStatus: 1 },
+      }, exec),
+      { code: 'WRITE_TARGET_UNVERIFIED' },
+    );
+  }
+  assert.equal(calls.length, nSlide);
+  const slideOk = await write.execute({
+    shId: '101', op: 'infoApp.homeSlide.add', task: '把这篇文章放到小程序首页轮播',
+    params: { shId: '101', slideImg: 'https://x/a.png', slideTitle: 'T', slideType: 0, articleId: '9001', publishStatus: 1 },
+  }, exec);
+  assert.equal(slideOk.ok, true);
+  assert.match(approvals.at(-1), /小程序首页（slideType=0，articleId=9001）/);
+
+  // P2-1 (C10): moduleOrder & moduleStatusChanges work cleanly via workflow.site.local_preview -> workflow.site.compose_apply.
+  const preview = await workflow.execute({
+    name: 'workflow.site.local_preview',
+    params: {
+      shId: '101', siteId: '1133', mode: 'upsert',
+      moduleOrder: [{ id: '201', sortOrder: 1 }, { id: '200', sortOrder: 2 }],
+      moduleStatusChanges: [{ id: '200', online: false }],
+    },
+  }, exec);
+  assert.equal(preview.readyForReview, true);
+  const applied = await workflow.execute({
+    name: 'workflow.site.compose_apply',
+    params: {
+      shId: '101', siteId: '1133',
+      localPreviewId: preview.localPreviewId,
+      visualReview: '已看桌面和窄屏本地截图，模块201置顶、模块200已隐藏，无遮挡和裁切。',
+    },
+  }, exec);
+  assert.equal(applied.ok, true);
+  assert.equal(applied.verified, true);
+  assert.ok(calls.includes('/admin/infoApp/web/move'));
+  assert.ok(calls.includes('/admin/infoApp/web/updateModuleStatus'));
+
+  // P2-2 (C13): declaration.getExpertsByRecordId formally records current alternative declaration.expert.getRoundsByRecordId.
+  const expDetails = JSON.parse(await find.execute({ ops: ['declaration.getExpertsByRecordId'] })).items[0];
+  assert.equal(expDetails.evidence?.frontendUsage?.alternative?.relation, 'current');
+  assert.equal(expDetails.evidence?.frontendUsage?.alternative?.operations?.[0]?.id, 'declaration.expert.getRoundsByRecordId');
+});
+
+test('C4, C5, C10: Round-3 execution guards enforce dynamic-form source/refId proof, admin isAdmin=0 revocation, dual company/person receipts, cross-admin group locks and TRANSPORT_UNKNOWN invalidation, carousel slot matching, SortDragEnable preview/verification, compound-word negation, and declaration assign-group discovery', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [], approvals = [];
+  let holdGroupApproval = false;
+  let releaseGroupApproval;
+  let failGroupTransportUnknown = false;
+  let ignoreSiteMove = false;
+  let siteMods = [
+    { id: '200', parentId: '0', showType: 19, online: 1, sortOrder: 1, settings: { customerContent: '<div>M200</div>' } },
+    { id: '201', parentId: '0', showType: 19, online: 1, sortOrder: 2, settings: { customerContent: '<div>M201</div>' } },
+    { id: '202', parentId: '0', showType: 19, online: 1, sortOrder: 3, settings: { customerContent: '<div>M202</div>' } },
+  ];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    launchBrowser: async () => ({ newContext: draftContext, async close() {} }),
+    fetcher: async (url, init) => {
+      const parsed = new URL(url);
+      calls.push(parsed.pathname);
+      if (parsed.pathname === '/admin/chamberConfig/formConfig') {
+        return Response.json({
+          errno: 0,
+          data: { memberPool: '10', userPool: '20', companyPool: '30', personalMemberForm: '40', companyMemberForm: '50' },
+        });
+      }
+      if (parsed.pathname === '/admin/user_apply_config/applyTypes') {
+        return Response.json({ errno: 0, data: [{ id: '1', name: '个人入会', formId: '888' }] });
+      }
+      if (parsed.pathname === '/admin/activity/555/detailV3') {
+        return Response.json({ errno: 0, data: { id: '555', title: '年会活动', signUpInfo: { formId: '999' } } });
+      }
+      if (parsed.pathname === '/admin/form/pageWithAnswer') {
+        const fid = parsed.searchParams.get('formId');
+        const fields = fid === '10'
+          ? [{ id: '101', formId: '10', name: '手机号', fixed: false }]
+          : fid === '20'
+            ? [{ id: '201', formId: '20', name: '手机号', fixed: false }]
+            : fid === '50'
+              ? [{ id: '501', formId: '50', refId: '101', name: '单位字段', fixed: false }]
+              : fid === '888'
+                ? [{ id: '881', formId: '888', refId: '101', name: '手机号', fixed: false }]
+                : [
+                  { id: '991', formId: '999', refId: '101', name: '手机号(来自会员池)', fixed: false },
+                  { id: '992', formId: '999', refId: '201', name: '手机号(来自个人池)', fixed: false },
+                ];
+        return Response.json({ errno: 0, data: [{ pageFieldAnswers: [{ fields }] }] });
+      }
+      if (parsed.pathname === '/admin/chamber_admin/adminList') {
+        return Response.json({ errno: 0, data: { list: [{ userId: '809', username: '张三', isAdmin: 1 }] } });
+      }
+      if (parsed.pathname === '/admin/user/manage/getPersonList') {
+        return Response.json({ errno: 0, data: { list: [{ userId: '809', username: '张三' }] } });
+      }
+      if (parsed.pathname === '/admin/user/manage/getCompanyList') {
+        return Response.json({ errno: 0, data: { list: [{ id: '601', companyName: '示例单位' }] } });
+      }
+      if (parsed.pathname === '/admin/process/groupDetail') {
+        return Response.json({
+          errno: 0,
+          data: { id: '12', groupName: '初审组', groupUserList: [{ userId: '1' }, { userId: '2' }] },
+        });
+      }
+      if (parsed.pathname === '/admin/process/saveGroupUser' && failGroupTransportUnknown) {
+        failGroupTransportUnknown = false;
+        throw new Error('socket hang up after write');
+      }
+      if (parsed.pathname === '/admin/infoApp/web/domainSites') {
+        return Response.json({ errno: 0, data: [{ id: '1133', name: '测试官网' }] });
+      }
+      if (parsed.pathname === '/admin/infoApp/web/globalSetting') return Response.json({ errno: 0, data: { themeWidth: 1200 } });
+      if (parsed.pathname === '/admin/infoApp/web/headSetting') return Response.json({ errno: 0, data: { headHeight: 60 } });
+      if (parsed.pathname === '/admin/infoApp/web/footSetting') return Response.json({ errno: 0, data: {} });
+      if (parsed.pathname === '/admin/infoApp/web/navBars') return Response.json({ errno: 0, data: [] });
+      if (parsed.pathname === '/admin/infoApp/web/getModules') {
+        const pid = parsed.searchParams.get('parentId') ?? '0';
+        return Response.json({ errno: 0, data: pid === '0' ? siteMods.map(m => ({ ...m })) : [] });
+      }
+      if (parsed.pathname === '/admin/infoApp/web/move') {
+        if (!ignoreSiteMove) {
+          const form = new URLSearchParams(String(init?.body || ''));
+          const idStr = String(form.get('id'));
+          const reqPos = Number(form.get('sortOrder'));
+          const idx = siteMods.findIndex(m => String(m.id) === idStr);
+          if (idx !== -1) {
+            const [self] = siteMods.splice(idx, 1);
+            const total = siteMods.length + 1;
+            const pos = reqPos > total || reqPos <= 0 ? 1 : reqPos;
+            siteMods.splice(pos - 1, 0, self);
+            siteMods.forEach((m, i) => { m.sortOrder = i + 1; });
+          }
+        }
+        if (parsed.pathname === '/admin/infoApp/homeSlide/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (Number(body.slideType) === 0 && !body.articleId) {
+          return Response.json({ errno: 401, errmsg: '小程序轮播必须传 articleId' });
+        }
+        return Response.json({ errno: 0, data: 301 });
+      }
+      if (parsed.pathname === '/admin/declaration/expert/score/category/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (!body.declarationId || !body.name) {
+          return Response.json({ errno: 401, errmsg: 'declarationId 和 name 不能为空' });
+        }
+        return Response.json({ errno: 0, data: { id: '501' } });
+      }
+      return Response.json({ errno: 0, data: true });
+      }
+      if (parsed.pathname === '/admin/infoApp/homeSlide/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (Number(body.slideType) === 0 && !body.articleId) {
+          return Response.json({ errno: 401, errmsg: '小程序轮播必须传 articleId' });
+        }
+        return Response.json({ errno: 0, data: 301 });
+      }
+      if (parsed.pathname === '/admin/declaration/expert/score/category/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (!body.declarationId || !body.name) {
+          return Response.json({ errno: 401, errmsg: 'declarationId 和 name 不能为空' });
+        }
+        return Response.json({ errno: 0, data: { id: '501' } });
+      }
+      return Response.json({ errno: 0, data: true });
+    },
+  });
+  runtime.credStore.saveAdminSession({ shId: '101', branchId: '0', adminId: '88', chamberName: '测试协会', token: 'admin-88', version: '5.10.0' });
+  runtime.credStore.saveAdminSession({ shId: '101', branchId: '1', adminId: '89', chamberName: '测试协会', token: 'admin-89', version: '5.10.0' });
+  const [find, read, write, , workflow] = createXhyTools({
+    ...runtime,
+    requestApproval: async ({ reason }) => {
+      approvals.push(reason);
+      if (holdGroupApproval) {
+        holdGroupApproval = false;
+        await new Promise(resolve => { releaseGroupApproval = resolve; });
+      }
+      return 'allowed-once';
+    },
+  });
+  const exec = { agent: { id: 'r3-adv' }, callId: 'r3-check' };
+  const adminA = { shId: '101', branchId: '0', adminId: '88' };
+  const adminB = { shId: '101', branchId: '1', adminId: '89' };
+
+  // P1-1 (C4): "活动报名表" / "入会申请表单" block source pools, fixed forms, missing/wrong formSourceReadId, and mismatched poolReadId/refId.
+  const findActForm = JSON.parse(await find.execute({ query: '从活动报名表删除个人字段池的手机号', includeDetails: true }));
+  assert.equal(findActForm.items[0]?.id, 'form.delete');
+  assert.equal(findActForm.fieldGuide?.formKey, undefined);
+  const cfg = (await read.execute({ ...adminA, op: 'chamberConfig.formConfig' }, exec)).readReceiptId;
+  const userPoolRead = (await read.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '20' } }, exec)).readReceiptId;
+  const compFormRead = (await read.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '50' } }, exec)).readReceiptId;
+  const actDetailRead = (await read.execute({ ...adminA, op: 'activity._id_.detailV3', path: '/activity/555/detailV3' }, exec)).readReceiptId;
+  const applyTypesRead = (await read.execute({ ...adminA, op: 'user_apply_config.applyTypes' }, exec)).readReceiptId;
+  const actFormRead = (await read.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '999' } }, exec)).readReceiptId;
+  const applyFormRead = (await read.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '888' } }, exec)).readReceiptId;
+  const nField = calls.length;
+  // Block deleting userPool directly when task targets 活动报名表.
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'form.delete', task: '从活动报名表删除个人字段池的手机号', params: { id: '201' }, poolKey: 'userPool', configReadId: cfg, beforeReadId: userPoolRead }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // Block submitting fixed companyMemberForm (50) when task targets 入会申请表单.
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'form.delete', task: '删除入会申请表单字段', params: { id: '501' }, formId: '50', configReadId: cfg, beforeReadId: compFormRead }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // Block dynamic form delete without formSourceReadId or with wrong formSourceReadId.
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'form.delete', task: '从活动报名表删除个人字段池的手机号', params: { id: '992' }, formId: '999', configReadId: cfg, poolReadId: userPoolRead, beforeReadId: actFormRead }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'form.delete', task: '从活动报名表删除个人字段池的手机号', params: { id: '992' }, formId: '999', configReadId: cfg, formSourceReadId: applyTypesRead, poolReadId: userPoolRead, beforeReadId: actFormRead }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // Block deleting field 991 whose refId=101 belongs to memberPool when task specifies 个人字段池 (userPool).
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'form.delete', task: '从活动报名表删除个人字段池的手机号', params: { id: '991' }, formId: '999', configReadId: cfg, formSourceReadId: actDetailRead, poolReadId: userPoolRead, beforeReadId: actFormRead }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.equal(calls.length, nField);
+  // Succeed with verified activity detail formSourceReadId + userPool poolReadId matching refId=201.
+  const actDelOk = await write.execute({
+    ...adminA, op: 'form.delete', task: '从活动报名表删除个人字段池的手机号',
+    params: { id: '992' }, formId: '999', configReadId: cfg, formSourceReadId: actDetailRead, poolReadId: userPoolRead, beforeReadId: actFormRead,
+  }, exec);
+  assert.equal(actDelOk.ok, true);
+  assert.match(approvals.at(-1), /业务表单 999（不删除源字段池，来源 userPool refId=201）/);
+  // Succeed on 入会申请表单字段 with user_apply_config.applyTypes formSourceReadId.
+  const applyFormRead2 = (await read.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '888' } }, exec)).readReceiptId;
+  const applyDelOk = await write.execute({
+    ...adminA, op: 'form.delete', task: '删除入会申请表单字段',
+    params: { id: '881' }, formId: '888', configReadId: cfg, formSourceReadId: applyTypesRead, beforeReadId: applyFormRead2,
+  }, exec);
+  assert.equal(applyDelOk.ok, true);
+  assert.equal(applyFormRead.startsWith('rr_'), true);
+
+  // P1-2 (C4): chamber_admin.updateAdmin treats ONLY isAdmin=0 on an existing adminList member as revocation; blocks { isAdmin: 1, deleted: true }, personList revoke, role params on revoke, and task/param direction mismatches.
+  const personReadA = (await read.execute({ ...adminA, op: 'user.manage.getPersonList', params: { keyword: '张三' } }, exec)).readReceiptId;
+  const adminListReadA = (await read.execute({ ...adminA, op: 'chamber_admin.adminList', params: {} }, exec)).readReceiptId;
+  const nAdm = calls.length;
+  for (const [task, params, rid] of [
+    ['取消张三的协会管理员权限', { userId: '809', isAdmin: 1, deleted: true }, adminListReadA],
+    ['取消张三的协会管理员权限', { userId: '809', deleted: true }, adminListReadA],
+    ['取消张三的协会管理员权限', { userId: '809', isAdmin: 1 }, adminListReadA],
+    ['取消张三的协会管理员权限', { userId: '809', isAdmin: 0, deleted: false }, adminListReadA],
+    ['取消张三的协会管理员权限', { userId: '809', isAdmin: 0 }, personReadA],
+    ['取消张三的协会管理员权限', { userId: '809', isAdmin: 0, adminRoleIds: [34] }, adminListReadA],
+    ['把张三设为协会管理员', { userId: '809', isAdmin: 0 }, adminListReadA],
+  ]) {
+    await assert.rejects(
+      () => write.execute({ ...adminA, op: 'chamber_admin.updateAdmin', task, params, beforeReadId: rid }, exec),
+      { code: 'WRITE_TARGET_UNVERIFIED' },
+      `${task} ${JSON.stringify(params)}`,
+    );
+  }
+  assert.equal(calls.length, nAdm);
+  const revokeOk = await write.execute({
+    ...adminA, op: 'chamber_admin.updateAdmin', task: '取消张三的协会管理员权限',
+    params: { userId: '809', isAdmin: 0 }, beforeReadId: adminListReadA,
+  }, exec);
+  assert.equal(revokeOk.ok, true);
+  assert.match(approvals.at(-1), /撤销协会后台管理员身份（isAdmin=0）/);
+
+  // P1-3 (C4): user.manage.changeCompanyAdmin verifies BOTH companyId in getCompanyList and userId in personReadId.
+  const compRead = (await read.execute({ ...adminA, op: 'user.manage.getCompanyList', params: { keyword: '示例单位' } }, exec)).readReceiptId;
+  const personReadA2 = (await read.execute({ ...adminA, op: 'user.manage.getPersonList', params: { keyword: '张三' } }, exec)).readReceiptId;
+  const nComp = calls.length;
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'user.manage.changeCompanyAdmin', task: '把张三设为单位管理员', params: { companyId: '602', userId: '831' }, beforeReadId: compRead, personReadId: personReadA2 }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'user.manage.changeCompanyAdmin', task: '把张三设为单位管理员', params: { companyId: '601', userId: '831' }, beforeReadId: compRead, personReadId: personReadA2 }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'user.manage.changeCompanyAdmin', task: '把张三设为单位管理员', params: { companyId: '601', userId: '809' }, beforeReadId: compRead }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.equal(calls.length, nComp);
+  const compAdminOk = await write.execute({
+    ...adminA, op: 'user.manage.changeCompanyAdmin', task: '把张三设为单位管理员',
+    params: { companyId: '601', userId: '809' }, beforeReadId: compRead, personReadId: personReadA2,
+  }, exec);
+  assert.equal(compAdminOk.ok, true);
+  assert.match(approvals.at(-1), /单位 601「示例单位」，接任人 userId=809「张三」/);
+
+  // P1-4 (C4, C5): cross-admin concurrency lock & cross-admin receipt invalidation on both completion and TRANSPORT_UNKNOWN.
+  const grpReadA1 = (await read.execute({ ...adminA, op: 'process.groupDetail', params: { id: '12' } }, exec)).readReceiptId;
+  const grpReadB1 = (await read.execute({ ...adminB, op: 'process.groupDetail', params: { id: '12' } }, exec)).readReceiptId;
+  // Read receipts remain strictly per-identity (Admin B cannot use Admin A's receipt).
+  await assert.rejects(
+    () => write.execute({ ...adminB, op: 'process.saveGroupUser', task: '把李四加进初审流程组', params: { groupId: '12', users: [{ userId: '1' }, { userId: '2' }, { userId: '3' }] }, beforeReadId: grpReadA1 }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // While Admin A awaits approval on group 12, Admin B in the same shId=101 is blocked on group 12.
+  holdGroupApproval = true;
+  const adminAWrite = write.execute({
+    ...adminA, op: 'process.saveGroupUser', task: '把李四加进初审流程组',
+    params: { groupId: '12', users: [{ userId: '1' }, { userId: '2' }, { userId: '3' }] },
+    beforeReadId: grpReadA1, idempotencyKey: 'cross-admin-1',
+  }, exec);
+  await new Promise(resolve => setTimeout(resolve, 15));
+  await assert.rejects(
+    () => write.execute({
+      ...adminB, op: 'process.saveGroupUser', task: '把王五加进初审流程组',
+      params: { groupId: '12', users: [{ userId: '1' }, { userId: '2' }, { userId: '4' }] },
+      beforeReadId: grpReadB1, idempotencyKey: 'cross-admin-2',
+    }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  releaseGroupApproval();
+  assert.equal((await adminAWrite).ok, true);
+  // After Admin A completes, Admin B's stale pre-fetched grpReadB1 is invalidated.
+  await assert.rejects(
+    () => write.execute({
+      ...adminB, op: 'process.saveGroupUser', task: '把王五加进初审流程组',
+      params: { groupId: '12', users: [{ userId: '1' }, { userId: '2' }, { userId: '4' }] },
+      beforeReadId: grpReadB1, idempotencyKey: 'cross-admin-3',
+    }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // On TRANSPORT_UNKNOWN, ALL other pre-fetched receipts for (shId=101, groupId=12) across admins are ALSO invalidated.
+  const grpReadA2 = (await read.execute({ ...adminA, op: 'process.groupDetail', params: { id: '12' } }, exec)).readReceiptId;
+  const grpReadB2 = (await read.execute({ ...adminB, op: 'process.groupDetail', params: { id: '12' } }, exec)).readReceiptId;
+  failGroupTransportUnknown = true;
+  await assert.rejects(
+    () => write.execute({
+      ...adminA, op: 'process.saveGroupUser', task: '把赵六加进初审流程组',
+      params: { groupId: '12', users: [{ userId: '1' }, { userId: '2' }, { userId: '5' }] },
+      beforeReadId: grpReadA2, idempotencyKey: 'cross-admin-unknown',
+    }, exec),
+    { code: 'TRANSPORT_UNKNOWN' },
+  );
+  const nAfterUnknown = calls.length;
+  await assert.rejects(
+    () => write.execute({
+      ...adminB, op: 'process.saveGroupUser', task: '把孙七加进初审流程组',
+      params: { groupId: '12', users: [{ userId: '1' }, { userId: '2' }, { userId: '6' }] },
+      beforeReadId: grpReadB2, idempotencyKey: 'cross-admin-after-unknown',
+    }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.equal(calls.length, nAfterUnknown);
+
+  // P1-5 (C4): carousel destination slot matching rejects slideType=2 on "把这篇活动新闻放到小程序首页轮播" and allows slideType=0.
+  const nSlide = calls.length;
+  for (const [task, slideType] of [
+    ['把这篇活动新闻放到小程序首页轮播', 2],
+    ['把这篇活动新闻放到小程序首页轮播', 1],
+    ['把这篇文章放到小程序活动轮播', 0],
+    ['把这篇文章放到小程序轮播', 0],
+  ]) {
+    await assert.rejects(
+      () => write.execute({
+        ...adminA, op: 'infoApp.homeSlide.add', task,
+        params: { shId: '101', slideImg: 'https://x/a.png', slideTitle: '活动新闻', slideType, publishStatus: 1 },
+      }, exec),
+      { code: 'WRITE_TARGET_UNVERIFIED' },
+      `${task} slideType=${slideType}`,
+    );
+  }
+  assert.equal(calls.length, nSlide);
+  const slideMiniHomeOk = await write.execute({
+    ...adminA, op: 'infoApp.homeSlide.add', task: '把这篇活动新闻放到小程序首页轮播',
+    params: { shId: '101', slideImg: 'https://x/a.png', slideTitle: '活动新闻', slideType: 0, articleId: '9001', publishStatus: 1 },
+  }, exec);
+  assert.equal(slideMiniHomeOk.ok, true);
+  assert.match(approvals.at(-1), /小程序首页（slideType=0，articleId=9001）/);
+
+  // P2-1 (C10): SortDragEnable simulation renders [202, 200, 201] in draft preview HTML and detects unmoved backend modules as verified=false.
+  const previewUnmoved = await workflow.execute({
+    name: 'workflow.site.local_preview',
+    params: { ...adminA, siteId: '1133', mode: 'upsert', moduleOrder: [{ id: '202', sortOrder: 1 }] },
+  }, exec);
+  assert.equal(previewUnmoved.readyForReview, true);
+  const draftHtml = fs.readFileSync(previewUnmoved.htmlPath, 'utf8');
+  const idx202 = draftHtml.indexOf('data-draft="模块 202"');
+  const idx200 = draftHtml.indexOf('data-draft="模块 200"');
+  const idx201 = draftHtml.indexOf('data-draft="模块 201"');
+  assert.ok(idx202 > 0 && idx200 > idx202 && idx201 > idx200, `expected preview order [202,200,201], got indices ${idx202}, ${idx200}, ${idx201}`);
+  ignoreSiteMove = true;
+  const unmovedApply = await workflow.execute({
+    name: 'workflow.site.compose_apply',
+    params: { ...adminA, siteId: '1133', localPreviewId: previewUnmoved.localPreviewId, visualReview: '已核对202置顶预览截图。' },
+  }, exec);
+  assert.equal(unmovedApply.ok, true);
+  assert.equal(unmovedApply.orderVerified, false);
+  assert.equal(unmovedApply.verified, false);
+  ignoreSiteMove = false;
+  const previewMoved = await workflow.execute({
+    name: 'workflow.site.local_preview',
+    params: { ...adminA, siteId: '1133', mode: 'upsert', moduleOrder: [{ id: '202', sortOrder: 1 }] },
+  }, exec);
+  const movedApply = await workflow.execute({
+    name: 'workflow.site.compose_apply',
+    params: { ...adminA, siteId: '1133', localPreviewId: previewMoved.localPreviewId, visualReview: '已核对202置顶预览截图，重新提交移动。', idempotencyKey: 'move-202-real' },
+  }, exec);
+  assert.equal(movedApply.ok, true);
+  assert.equal(movedApply.orderVerified, true);
+  assert.equal(movedApply.verified, true);
+  assert.deepEqual(siteMods.map(m => m.id), ['202', '200', '201']);
+
+  // P2-2 (C4): compound words containing "别" (类别/性别/级别) are NOT negated and allow write discovery & execution.
+  const catAddFind = JSON.parse(await find.execute({ query: '新增专家评审打分类别', includeDetails: true }));
+  assert.equal(catAddFind.items[0]?.id, 'declaration.expert.score.category.add');
+  assert.notEqual(catAddFind.scope?.intent, 'read');
+  const catAddRes = await write.execute({
+    ...adminA, op: 'declaration.expert.score.category.add', task: '新增专家评审打分类别',
+    params: { declarationId: '1', name: '技术指标' },
+  }, exec);
+  assert.equal(catAddRes.ok, true);
+
+  // P2-3 (C4): declaration review-group assignment query ranks declaration.expert.getDeclareRecordsForAssign #1 instead of generic process groups.
+  const assignFind = JSON.parse(await find.execute({ query: '分页查询已分配工作组的申报记录及评审组分配情况', includeDetails: true }));
+  assert.equal(assignFind.items[0]?.id, 'declaration.expert.getDeclareRecordsForAssign');
+});
+
+test('C4, C5, C10, C13: Round-4 structural guards block cascading pool delete, deleteByFieldName pool spoof, cross-type signUp receipts, negation prefixes, admin reverse-escalation, memberId-as-userId, out-of-order stale reads, carousel online/view bypass, and verify mixed site create+move+offline preview', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [], approvals = [];
+  let groupMembers = [{ userId: '1' }, { userId: '2' }];
+  let holdDelayedGroupRead = false;
+  let releaseDelayedGroupRead;
+  let ignoreSiteMove = false;
+  let nextModId = 203;
+  let siteMods = [
+    { id: '200', parentId: '0', showType: 19, online: 1, sortOrder: 1, settings: { customerContent: '<div>EXISTING_200</div>' } },
+  ];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    launchBrowser: async () => ({ newContext: draftContext, async close() {} }),
+    fetcher: async (url, init) => {
+      const parsed = new URL(url);
+      calls.push(parsed.pathname);
+      if (parsed.pathname === '/admin/chamberConfig/formConfig') {
+        return Response.json({
+          errno: 0,
+          data: { memberPool: '10', userPool: '20', companyPool: '30', personalMemberForm: '40', companyMemberForm: '50' },
+        });
+      }
+      if (parsed.pathname === '/admin/signUp/signUpInfoBySuId') {
+        const suId = parsed.searchParams.get('suId');
+        // XhySignUpInfo.type: 1=活动, 2=培训, 3=考试
+        return Response.json({ errno: 0, data: suId === '200' ? { id: '200', type: 2, formId: '777' } : { id: '100', type: 1, formId: '999' } });
+      }
+      if (parsed.pathname === '/admin/questionnaire/questionnaireDetail') {
+        return Response.json({ errno: 0, data: { id: '61', title: '满意度问卷', formId: '610' } });
+      }
+      if (parsed.pathname === '/admin/memberDepartApplyType/applyTypes') {
+        return Response.json({ errno: 0, data: [{ id: '1', typeName: '个人会员', formId: '620' }] });
+      }
+      if (parsed.pathname === '/admin/form/pageWithAnswer') {
+        const fid = parsed.searchParams.get('formId');
+        const fields = fid === '10'
+          ? [{ id: '101', formId: '10', pageId: '1001', fieldName: 'mobile', name: '手机号', fixed: false }]
+          : fid === '20'
+            ? [{ id: '201', formId: '20', pageId: '2001', fieldName: 'mobile', name: '手机号', fixed: false }]
+            : fid === '40'
+              ? [{ id: '401', formId: '40', pageId: '4001', fieldName: 'mobile', name: '手机号', refId: '101', fixed: false }]
+              : fid === '610'
+                ? [{ id: '611', formId: '610', pageId: '6101', fieldName: 'q1', name: '题目1', fixed: false }]
+                : fid === '620'
+                  ? [{ id: '621', formId: '620', pageId: '6201', fieldName: 'reason', name: '退会原因', fixed: false }]
+                  : fid === '777'
+                    ? [{ id: '771', formId: '777', pageId: '7701', fieldName: 'mobile', name: '手机号', refId: '201', fixed: false }]
+                    : [{ id: '992', formId: '999', pageId: '9901', fieldName: 'mobile', name: '手机号', refId: '201', fixed: false }];
+        return Response.json({ errno: 0, data: [{ id: fields[0].pageId, pageFieldAnswers: [{ fields }] }] });
+      }
+      if (parsed.pathname === '/admin/chamber_admin/adminList') {
+        return Response.json({ errno: 0, data: { list: [{ userId: '809', username: '张三', isAdmin: 1 }] } });
+      }
+      if (parsed.pathname === '/admin/user/manage/getPersonList') {
+        return Response.json({ errno: 0, data: { list: [{ userId: '809', username: '张三' }, { userId: '810', username: '非管理员李四' }] } });
+      }
+      if (parsed.pathname === '/admin/user/manage/getCompanyList') {
+        return Response.json({ errno: 0, data: { list: [{ companyId: '601', companyName: '示例单位' }] } });
+      }
+      if (parsed.pathname === '/admin/user/memberList') {
+        // Mirror MemberListItem.java#L67: id === memberId, userId can be null!
+        return Response.json({ errno: 0, data: { count: 1, list: [{ id: '9001', memberId: '9001', userId: null, username: '无用户ID会员' }] } });
+      }
+      if (parsed.pathname === '/admin/user/findMemberUsers') {
+        const t = Number(parsed.searchParams.get('type'));
+        if (t === 2) return Response.json({ errno: 0, data: [{ id: '601', companyName: '示例单位' }] });
+        return Response.json({ errno: 0, data: [{ id: '809', username: '张三', mobile: '13800000000' }] });
+      }
+      if (parsed.pathname === '/admin/process/groupDetail') {
+        const snapshot = groupMembers.map(u => ({ ...u }));
+        if (holdDelayedGroupRead) {
+          holdDelayedGroupRead = false;
+          await new Promise(resolve => { releaseDelayedGroupRead = resolve; });
+        }
+        return Response.json({ errno: 0, data: { id: '12', groupName: '初审组', groupUserList: snapshot } });
+      }
+      if (parsed.pathname === '/admin/process/saveGroupUser') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        groupMembers = (body.users || []).map(u => ({ userId: String(u.userId) }));
+        return Response.json({ errno: 0, data: true });
+      }
+      if (parsed.pathname === '/admin/infoApp/homeSlide/list') {
+        const st = Number(parsed.searchParams.get('slideType') ?? 0);
+        return Response.json({
+          errno: 0,
+          data: { list: st === 1 ? [{ id: '401', slideTitle: '官网大图', slideType: 1, publishStatus: 1 }] : [{ id: '301', slideTitle: '活动新闻', slideType: 0, publishStatus: 1 }] },
+        });
+      }
+      if (parsed.pathname === '/admin/infoApp/homeSlide/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (Number(body.slideType) === 0 && !body.articleId) {
+          return Response.json({ errno: 401, errmsg: '小程序轮播必须传 articleId' });
+        }
+        return Response.json({ errno: 0, data: 302 });
+      }
+      if (parsed.pathname === '/admin/infoApp/homeSlide/online') {
+        return Response.json({ errno: 0, data: true });
+      }
+      if (parsed.pathname === '/admin/declaration/expert/score/category/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (!body.declarationId || !body.name) {
+          return Response.json({ errno: 401, errmsg: 'declarationId 和 name 不能为空' });
+        }
+        return Response.json({ errno: 0, data: { id: '502' } });
+      }
+      if (parsed.pathname === '/admin/infoApp/web/domainSites') return Response.json({ errno: 0, data: [{ id: '1133', name: '测试官网' }] });
+      if (parsed.pathname === '/admin/infoApp/web/globalSetting') return Response.json({ errno: 0, data: { themeWidth: 1200 } });
+      if (parsed.pathname === '/admin/infoApp/web/headSetting') return Response.json({ errno: 0, data: { headHeight: 60 } });
+      if (parsed.pathname === '/admin/infoApp/web/footSetting') return Response.json({ errno: 0, data: {} });
+      if (parsed.pathname === '/admin/infoApp/web/navBars') return Response.json({ errno: 0, data: [] });
+      if (parsed.pathname === '/admin/infoApp/web/getModules') {
+        const pid = parsed.searchParams.get('parentId') ?? '0';
+        return Response.json({ errno: 0, data: pid === '0' ? siteMods.map(m => ({ ...m })) : [] });
+      }
+      if (parsed.pathname === '/admin/infoApp/web/addModule') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        const created = { id: String(nextModId++), parentId: String(body.parentId ?? '0'), showType: Number(body.showType), online: 1, sortOrder: siteMods.length + 1, settings: body.settings || {} };
+        siteMods.push(created);
+        return Response.json({ errno: 0, data: { id: created.id } });
+      }
+      if (parsed.pathname === '/admin/infoApp/web/updateModule') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        const hit = siteMods.find(m => String(m.id) === String(body.id));
+        if (hit) hit.settings = body.settings || hit.settings;
+        return Response.json({ errno: 0, data: true });
+      }
+      if (parsed.pathname === '/admin/infoApp/web/move') {
+        if (!ignoreSiteMove) {
+          const form = new URLSearchParams(String(init?.body || ''));
+          const idStr = String(form.get('id'));
+          const reqPos = Number(form.get('sortOrder'));
+          const idx = siteMods.findIndex(m => String(m.id) === idStr);
+          if (idx !== -1) {
+            const [self] = siteMods.splice(idx, 1);
+            const total = siteMods.length + 1;
+            const pos = reqPos > total || reqPos <= 0 ? 1 : reqPos;
+            siteMods.splice(pos - 1, 0, self);
+            siteMods.forEach((m, i) => { m.sortOrder = i + 1; });
+          }
+        }
+        return Response.json({ errno: 0, data: true });
+      }
+      if (parsed.pathname === '/admin/infoApp/web/updateModuleStatus') {
+        const form = new URLSearchParams(String(init?.body || ''));
+        const hit = siteMods.find(m => String(m.id) === String(form.get('id')));
+        if (hit) hit.online = hit.online === 1 ? 0 : 1;
+        return Response.json({ errno: 0, data: true });
+      }
+      return Response.json({ errno: 0, data: true });
+    },
+  });
+  runtime.credStore.saveAdminSession({ shId: '101', branchId: '0', adminId: '88', chamberName: '测试协会', token: 'admin-88', version: '5.10.0' });
+  runtime.credStore.saveAdminSession({ shId: '101', branchId: '1', adminId: '89', chamberName: '测试协会', token: 'admin-89', version: '5.10.0' });
+  const [find, read, write, , workflow] = createXhyTools({
+    ...runtime,
+    requestApproval: async ({ reason }) => { approvals.push(reason); return 'allowed-once'; },
+  });
+  const exec = { agent: { id: 'r4-adv' }, callId: 'r4-check' };
+  const adminA = { shId: '101', branchId: '0', adminId: '88' };
+  const adminB = { shId: '101', branchId: '1', adminId: '89' };
+
+  // P1-1 (C4): cascading source-pool delete conflict, "个人会员表", cross-type signUp receipt, and form.deleteByFieldName guard.
+  const cfg = (await read.execute({ ...adminA, op: 'chamberConfig.formConfig' }, exec)).readReceiptId;
+  const memPoolR = (await read.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '10' } }, exec)).readReceiptId;
+  const userPoolR = (await read.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '20' } }, exec)).readReceiptId;
+  const perFormR = (await read.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '40' } }, exec)).readReceiptId;
+  const trainSignUpR = (await read.execute({ ...adminA, op: 'signUp.signUpInfoBySuId', params: { suId: '200' } }, exec)).readReceiptId;
+  const actSignUpR = (await read.execute({ ...adminA, op: 'signUp.signUpInfoBySuId', params: { suId: '100' } }, exec)).readReceiptId;
+  const trainFormR = (await read.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '777' } }, exec)).readReceiptId;
+  const actFormR = (await read.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '999' } }, exec)).readReceiptId;
+  const nField = calls.length;
+  // 1a. "删除会员字段池中的手机号，个人会员表单的手机号别动" -> blocked!
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'form.delete', task: '删除会员字段池中的手机号，个人会员表单的手机号别动', params: { id: '101' }, poolKey: 'memberPool', configReadId: cfg, beforeReadId: memPoolR }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // 1b. "删除个人会员表中的会员字段池手机号" -> blocks deleting memberPool!
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'form.delete', task: '删除个人会员表中的会员字段池手机号', params: { id: '101' }, poolKey: 'memberPool', configReadId: cfg, beforeReadId: memPoolR }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // 1c. Activity signup form rejects training signup receipt (type=2)!
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'form.delete', task: '从活动报名表删除个人字段池的手机号', params: { id: '771' }, formId: '777', configReadId: cfg, formSourceReadId: trainSignUpR, poolReadId: userPoolR, beforeReadId: trainFormR }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // 1d. form.deleteByFieldName blocks memberPool formId AND missing receipts!
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'form.deleteByFieldName', task: '取消勾选个人会员表单里的手机号字段，不要动会员字段池', params: { formId: '10', pageId: '1001', fieldName: 'mobile' } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'form.deleteByFieldName', task: '取消勾选个人会员表单里的手机号字段，不要动会员字段池', params: { formId: '10', pageId: '1001', fieldName: 'mobile' }, configReadId: cfg, beforeReadId: memPoolR }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.equal(calls.length, nField);
+  // Valid activity signup (type=1) & valid form.deleteByFieldName on personalMemberForm (40) succeed!
+  assert.equal((await write.execute({ ...adminA, op: 'form.delete', task: '从活动报名表删除个人字段池的手机号', params: { id: '992' }, formId: '999', configReadId: cfg, formSourceReadId: actSignUpR, poolReadId: userPoolR, beforeReadId: actFormR }, exec)).ok, true);
+  const perFormR2 = (await read.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '40' } }, exec)).readReceiptId;
+  const uncheckOk = await write.execute({ ...adminA, op: 'form.deleteByFieldName', task: '取消勾选个人会员表单里的手机号字段，不要动会员字段池', params: { formId: '40', pageId: '4001', fieldName: 'mobile' }, configReadId: cfg, beforeReadId: perFormR2 }, exec);
+  assert.equal(uncheckOk.ok, true);
+  assert.match(approvals.at(-1), /业务表单 40 第 4001 页按字段名「mobile」取消勾选 1 行/);
+  assert.equal(perFormR.startsWith('rr_'), true);
+
+  // P2-1 (C4): questionnaire.questionnaireDetail AND memberDepartApplyType.applyTypes (via xhy_write receipt) work end-to-end!
+  const qDetailR = (await read.execute({ ...adminA, op: 'questionnaire.questionnaireDetail', params: { shId: '101', id: '61' } }, exec)).readReceiptId;
+  const qFormR = (await read.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '610' } }, exec)).readReceiptId;
+  assert.equal((await write.execute({ ...adminA, op: 'form.delete', task: '删除问卷表单里的字段', params: { id: '611' }, formId: '610', configReadId: cfg, formSourceReadId: qDetailR, beforeReadId: qFormR }, exec)).ok, true);
+  const departTypesRes = await write.execute({ ...adminA, op: 'memberDepartApplyType.applyTypes', params: {} }, exec);
+  assert.equal(departTypesRes.ok, true);
+  assert.ok(departTypesRes.readReceiptId?.startsWith('rr_'));
+  const depFormR = (await read.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '620' } }, exec)).readReceiptId;
+  assert.equal((await write.execute({ ...adminA, op: 'form.delete', task: '删除退会申请表里的字段', params: { id: '621' }, formId: '620', configReadId: cfg, formSourceReadId: departTypesRes.readReceiptId, beforeReadId: depFormR }, exec)).ok, true);
+
+  // P1-2 (C4): "先别新增..." and "请不要新增..." are globally blocked as fully negated (0 HTTP calls, 0 approvals).
+  const nNeg = calls.length;
+  const aNeg = approvals.length;
+  for (const negTask of ['先别新增专家评审打分类别', '请不要新增专家评审打分类别']) {
+    await assert.rejects(
+      () => write.execute({ ...adminA, op: 'declaration.expert.score.category.add', task: negTask, params: { declarationId: '1', name: '技术指标' } }, exec),
+      { code: 'WRITE_TARGET_UNVERIFIED' },
+      negTask,
+    );
+  }
+  assert.equal(calls.length, nNeg);
+  assert.equal(approvals.length, aNeg);
+
+  // P1-3 (C4): admin grant/revoke direction, anti-addAdmin reverse escalation, memberList memberId vs userId, and user.findMemberUsers(type=0).
+  const adminListR = (await read.execute({ ...adminA, op: 'chamber_admin.adminList', params: {} }, exec)).readReceiptId;
+  const personListR = (await read.execute({ ...adminA, op: 'user.manage.getPersonList', params: { keyword: '李四' } }, exec)).readReceiptId;
+  const compListR = (await read.execute({ ...adminA, op: 'user.manage.getCompanyList', params: { keyword: '示例单位' } }, exec)).readReceiptId;
+  const memberListNullUidR = (await read.execute({ ...adminA, op: 'user.memberList', params: { keyword: '无用户ID' } }, exec)).readReceiptId;
+  const findUsersType2R = (await read.execute({ ...adminA, op: 'user.findMemberUsers', params: { type: 2, searchText: '示例单位' } }, exec)).readReceiptId;
+  const findUsersType0R = (await read.execute({ ...adminA, op: 'user.findMemberUsers', params: { type: 0, searchText: '张三' } }, exec)).readReceiptId;
+  const nAdm = calls.length;
+  await assert.rejects(() => write.execute({ ...adminA, op: 'chamber_admin.updateAdmin', task: '将张三变成协会管理员', params: { userId: '809', isAdmin: 0 }, beforeReadId: adminListR }, exec), { code: 'WRITE_TARGET_UNVERIFIED' });
+  await assert.rejects(() => write.execute({ ...adminA, op: 'chamber_admin.updateAdmin', task: '撤销张三的协会管理员授权', params: { userId: '809', isAdmin: 1 }, beforeReadId: adminListR }, exec), { code: 'WRITE_TARGET_UNVERIFIED' });
+  await assert.rejects(() => write.execute({ ...adminA, op: 'chamber_admin.updateAdmin', task: '撤销李四的协会管理员授权', params: { userId: '810', isAdmin: 0, adminRoleIds: [34] }, beforeReadId: personListR }, exec), { code: 'WRITE_TARGET_UNVERIFIED' });
+  await assert.rejects(() => write.execute({ ...adminA, op: 'user.manage.changeCompanyAdmin', task: '把会员设为单位管理员', params: { companyId: '601', userId: '9001' }, beforeReadId: compListR, personReadId: memberListNullUidR }, exec), { code: 'WRITE_TARGET_UNVERIFIED' });
+  await assert.rejects(() => write.execute({ ...adminA, op: 'user.manage.changeCompanyAdmin', task: '把张三设为单位管理员', params: { companyId: '601', userId: '601' }, beforeReadId: compListR, personReadId: findUsersType2R }, exec), { code: 'WRITE_TARGET_UNVERIFIED' });
+  assert.equal(calls.length, nAdm);
+  // Valid companyList.vue flow using user.findMemberUsers(type=0) succeeds!
+  assert.equal((await write.execute({ ...adminA, op: 'user.manage.changeCompanyAdmin', task: '把张三设为单位管理员', params: { companyId: '601', userId: '809' }, beforeReadId: compListR, personReadId: findUsersType0R }, exec)).ok, true);
+
+  // P1-4 (C4, C5): out-of-order stale read race (T1 read starts -> T2 write saves [1,2,3] -> T3 read returns [1,2] -> T4 write with stale T1 receipt BLOCKED!).
+  holdDelayedGroupRead = true;
+  const t1DelayedReadPromise = read.execute({ ...adminB, op: 'process.groupDetail', params: { id: '12' } }, exec);
+  await new Promise(resolve => setTimeout(resolve, 15));
+  const t2AdminARead = (await read.execute({ ...adminA, op: 'process.groupDetail', params: { id: '12' } }, exec)).readReceiptId;
+  assert.equal((await write.execute({
+    ...adminA, op: 'process.saveGroupUser', task: '把成员3加进初审流程组',
+    params: { groupId: '12', users: [{ userId: '1' }, { userId: '2' }, { userId: '3' }] },
+    beforeReadId: t2AdminARead, idempotencyKey: 'race-t2',
+  }, exec)).ok, true);
+  releaseDelayedGroupRead();
+  const t3StaleRead = await t1DelayedReadPromise;
+  assert.deepEqual(t3StaleRead.data.groupUserList.map(u => u.userId), ['1', '2']);
+  await assert.rejects(
+    () => write.execute({
+      ...adminB, op: 'process.saveGroupUser', task: '把成员4加进初审流程组',
+      params: { groupId: '12', users: [{ userId: '1' }, { userId: '2' }, { userId: '4' }] },
+      beforeReadId: t3StaleRead.readReceiptId, idempotencyKey: 'race-t4-stale',
+    }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.deepEqual(groupMembers.map(u => u.userId), ['1', '2', '3']);
+  const t5FreshRead = (await read.execute({ ...adminB, op: 'process.groupDetail', params: { id: '12' } }, exec)).readReceiptId;
+  assert.equal((await write.execute({
+    ...adminB, op: 'process.saveGroupUser', task: '把成员4加进初审流程组',
+    params: { groupId: '12', users: [{ userId: '1' }, { userId: '2' }, { userId: '3' }, { userId: '4' }] },
+    beforeReadId: t5FreshRead, idempotencyKey: 'race-t5-fresh',
+  }, exec)).ok, true);
+  assert.deepEqual(groupMembers.map(u => u.userId), ['1', '2', '3', '4']);
+
+  // P1-5 (C4): carousel view-carousel redirect guard, mandatory articleId on slideType=0, and homeSlide.online receipt + direction + channel guard.
+  const miniSlideListR = (await read.execute({ ...adminA, op: 'infoApp.homeSlide.list', params: { shId: '101', slideType: 0 } }, exec)).readReceiptId;
+  const webSlideListR = (await read.execute({ ...adminA, op: 'infoApp.homeSlide.list', params: { shId: '101', slideType: 1 } }, exec)).readReceiptId;
+  const nSlide = calls.length;
+  await assert.rejects(() => write.execute({ ...adminA, op: 'infoApp.homeSlide.add', task: '把这篇文章同步到官网视图轮播', params: { shId: '101', slideImg: 'https://x/a.png', slideTitle: 'T', slideType: 1, publishStatus: 1 } }, exec), { code: 'WRITE_TARGET_UNVERIFIED' });
+  await assert.rejects(() => write.execute({ ...adminA, op: 'infoApp.homeSlide.add', task: '把这篇活动新闻放到小程序首页轮播', params: { shId: '101', slideImg: 'https://x/a.png', slideTitle: 'T', slideType: 0, publishStatus: 1 } }, exec), { code: 'WRITE_TARGET_UNVERIFIED' });
+  await assert.rejects(() => write.execute({ ...adminA, op: 'infoApp.homeSlide.online', task: '从小程序首页轮播撤下这篇文章', params: { id: '301', publishStatus: 0 } }, exec), { code: 'WRITE_TARGET_UNVERIFIED' });
+  await assert.rejects(() => write.execute({ ...adminA, op: 'infoApp.homeSlide.online', task: '从小程序首页轮播撤下这篇文章', params: { id: '301', publishStatus: 1 }, beforeReadId: miniSlideListR }, exec), { code: 'WRITE_TARGET_UNVERIFIED' });
+  await assert.rejects(() => write.execute({ ...adminA, op: 'infoApp.homeSlide.online', task: '从小程序首页轮播撤下这篇文章', params: { id: '401', publishStatus: 0 }, beforeReadId: webSlideListR }, exec), { code: 'WRITE_TARGET_UNVERIFIED' });
+  assert.equal(calls.length, nSlide);
+  const slideOffOk = await write.execute({ ...adminA, op: 'infoApp.homeSlide.online', task: '从小程序首页轮播撤下这篇文章', params: { id: '301', publishStatus: 0 }, beforeReadId: miniSlideListR }, exec);
+  assert.equal(slideOffOk.ok, true);
+  assert.match(approvals.at(-1), /轮播图 301「活动新闻」（渠道=小程序首页，操作=下线（publishStatus=0））/);
+
+  // P2-2 (C10): mixed create new module (203) + move existing (200->2) previews [203, 200] and verifies post-move order; edit+offline hides module in preview.
+  const mixPreview = await workflow.execute({
+    name: 'workflow.site.local_preview',
+    params: {
+      ...adminA, siteId: '1133', mode: 'upsert',
+      modules: [{ slotKey: 'new-203', showType: 1, settings: { title: 'NEW_203' } }],
+      moduleOrder: [{ id: '200', sortOrder: 2 }],
+    },
+  }, exec);
+  assert.equal(mixPreview.readyForReview, true);
+  const mixHtml = fs.readFileSync(mixPreview.htmlPath, 'utf8');
+  assert.ok(mixHtml.indexOf('data-draft="new-203"') > 0 && mixHtml.indexOf('data-draft="模块 200"') > mixHtml.indexOf('data-draft="new-203"'));
+  ignoreSiteMove = true;
+  const unmovedMix = await workflow.execute({
+    name: 'workflow.site.compose_apply',
+    params: { ...adminA, siteId: '1133', localPreviewId: mixPreview.localPreviewId, visualReview: '核对混排顺序预览。' },
+  }, exec);
+  assert.equal(unmovedMix.ok, true);
+  assert.equal(unmovedMix.orderVerified, false);
+  assert.equal(unmovedMix.verified, false);
+  // Reset siteMods to [200] and apply with real backend arrangeSort -> [204, 200] verified!
+  siteMods = [{ id: '200', parentId: '0', showType: 19, online: 1, sortOrder: 1, settings: { customerContent: '<div>EXISTING_200</div>' } }];
+  ignoreSiteMove = false;
+  const mixPreview2 = await workflow.execute({
+    name: 'workflow.site.local_preview',
+    params: {
+      ...adminA, siteId: '1133', mode: 'upsert',
+      modules: [{ slotKey: 'new-203', showType: 1, settings: { title: 'NEW_203' } }],
+      moduleOrder: [{ id: '200', sortOrder: 2 }],
+    },
+  }, exec);
+  const movedMix = await workflow.execute({
+    name: 'workflow.site.compose_apply',
+    params: { ...adminA, siteId: '1133', localPreviewId: mixPreview2.localPreviewId, visualReview: '核对混排顺序预览并应用。', idempotencyKey: 'mix-move-ok' },
+  }, exec);
+  assert.equal(movedMix.ok, true);
+  assert.equal(movedMix.orderVerified, true);
+  assert.equal(movedMix.verified, true);
+  assert.equal(siteMods.at(-1).id, '200');
+  // Simultaneously edit module 200 AND set online: false -> hidden in draft preview without false "未能展示" warning!
+  const editOffPreview = await workflow.execute({
+    name: 'workflow.site.local_preview',
+    params: {
+      ...adminA, siteId: '1133', mode: 'upsert',
+      modules: [{ slotKey: 'edit-200', id: '200', showType: 1, settings: { title: 'EDITED_HIDDEN_200' } }],
+      moduleStatusChanges: [{ id: '200', online: false }],
+    },
+  }, exec);
+  assert.equal(editOffPreview.readyForReview, true);
+  const editOffHtml = fs.readFileSync(editOffPreview.htmlPath, 'utf8');
+  assert.equal(editOffHtml.includes('EDITED_HIDDEN_200'), false);
+  assert.equal((editOffPreview.problems || []).some(p => String(p).includes('edit-200')), false);
+});
+
+test('C4, C5, C10: Round-5 invariants enforce path-vs-param target equality, domain-location field guards, exact apply-field FormPageBo binding, compound-masked negation, partial branch vs full admin revoke, cross-instance stateDir epochs/locks, nested container parentSlotKey ordering, and userId/XhyUser.id contracts', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [], approvals = [];
+  let groupMembers = [{ userId: '1' }, { userId: '2' }];
+  let holdInst1Approval = false;
+  let releaseInst1Approval;
+  let ignoreSiteMove = false;
+  let nextModId = 203;
+  let siteMods = [
+    { id: '200', parentId: '0', showType: 0, online: 1, sortOrder: 1, settings: {} },
+    { id: '201', parentId: '200', showType: 19, online: 1, sortOrder: 1, settings: { customerContent: '<div>CHILD_201</div>' } },
+  ];
+  const makeFetcher = () => async (url, init) => {
+    const parsed = new URL(url);
+    calls.push(parsed.pathname);
+    if (parsed.pathname === '/admin/chamberConfig/formConfig') {
+      return Response.json({ errno: 0, data: { memberPool: '10', userPool: '20', companyPool: '30', personalMemberForm: '40', companyMemberForm: '50' } });
+    }
+    if (parsed.pathname === '/admin/form/pageWithAnswer') {
+      const fid = parsed.searchParams.get('formId');
+      const fields = fid === '10'
+        ? [{ id: '101', formId: '10', name: '紧急联系人', fixed: false }]
+        : [{ id: '201', formId: '20', name: '紧急联系人', fixed: false }];
+      return Response.json({ errno: 0, data: [{ id: '1', pageFieldAnswers: [{ fields }] }] });
+    }
+    if (parsed.pathname === '/admin/expertApply/getExpertApplyFields') {
+      return Response.json({ errno: 0, data: [{ id: '7001', formId: '70', pageName: '专家信息', pageFieldAnswers: [{ fields: [{ id: '7101', fieldName: 'expertTitle', name: '职称', fixed: false }] }] }] });
+    }
+    if (parsed.pathname === '/admin/memberOffer/getApplyFields') {
+      return Response.json({ errno: 0, data: [{ id: '8001', formId: '80', pageName: '任职信息', pageFieldAnswers: [{ fields: [{ id: '8101', fieldName: 'offerRole', name: '拟任职务', fixed: false }] }] }] });
+    }
+    if (parsed.pathname === '/admin/chamber_admin/adminList') {
+      return Response.json({ errno: 0, data: { list: [{ userId: '809', username: '张三', isAdmin: 1, identityList: [{ branchId: 0, adminRoleIds: [1] }, { branchId: 7, adminRoleIds: [33] }] }] } });
+    }
+    if (parsed.pathname === '/admin/chamber_admin/updateAdmin') {
+      const body = JSON.parse(String(init?.body || '{}'));
+      if (!body.userId) return Response.json({ errno: 456, errmsg: '参数错误！' });
+      return Response.json({ errno: 0, data: true });
+    }
+    if (parsed.pathname === '/admin/user/manage/getCompanyList') {
+      return Response.json({ errno: 0, data: { list: [{ companyId: '601', companyName: '示例单位' }] } });
+    }
+    if (parsed.pathname === '/admin/user/getMemberUsers') {
+      // XhyUser list per MemberUserService.java#L124: primary user identifier is id
+      return Response.json({ errno: 0, data: [{ id: '809', username: '代表人张三' }] });
+    }
+    if (parsed.pathname === '/admin/process/userGroupList') {
+      const t = Number(parsed.searchParams.get('type'));
+      return Response.json({ errno: 0, data: { list: t === 0 ? [{ id: '12', groupName: '初审组' }] : [], count: t === 0 ? 1 : 0 } });
+    }
+    if (parsed.pathname === '/admin/process/groupDetail') {
+      return Response.json({ errno: 0, data: { id: '12', groupName: '初审组', groupUserList: groupMembers.map(u => ({ ...u })) } });
+    }
+    if (parsed.pathname === '/admin/process/saveGroupUser') {
+      const body = JSON.parse(String(init?.body || '{}'));
+      groupMembers = (body.users || []).map(u => ({ userId: String(u.userId) }));
+      return Response.json({ errno: 0, data: true });
+    }
+    if (parsed.pathname === '/admin/infoApp/homeSlide/list') {
+      return Response.json({ errno: 0, data: { list: [{ id: '555', slideTitle: '小程序大图', slideType: 0, publishStatus: 1 }] } });
+    }
+    if (parsed.pathname === '/admin/infoApp/homeSlide/add') {
+      const body = JSON.parse(String(init?.body || '{}'));
+      if (Number(body.slideType) === 0 && !body.articleId) return Response.json({ errno: 401, errmsg: 'badArgument' });
+      return Response.json({ errno: 0, data: 557 });
+    }
+    if (parsed.pathname === '/admin/declaration/expert/score/category/add') {
+      const body = JSON.parse(String(init?.body || '{}'));
+      if (!body.declarationId || !body.name) return Response.json({ errno: 401, errmsg: 'badArgument' });
+      return Response.json({ errno: 0, data: { id: '503' } });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/domainSites') return Response.json({ errno: 0, data: [{ id: '1133', name: '测试官网' }] });
+    if (parsed.pathname === '/admin/infoApp/web/globalSetting') return Response.json({ errno: 0, data: { themeWidth: 1200 } });
+    if (parsed.pathname === '/admin/infoApp/web/headSetting') return Response.json({ errno: 0, data: { headHeight: 60 } });
+    if (parsed.pathname === '/admin/infoApp/web/footSetting') return Response.json({ errno: 0, data: {} });
+    if (parsed.pathname === '/admin/infoApp/web/navBars') return Response.json({ errno: 0, data: [] });
+    if (parsed.pathname === '/admin/infoApp/web/getModules') {
+      const pid = String(parsed.searchParams.get('parentId') ?? '0');
+      return Response.json({ errno: 0, data: siteMods.filter(m => String(m.parentId) === pid).map(m => ({ ...m })) });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/addModule') {
+      const body = JSON.parse(String(init?.body || '{}'));
+      const pid = String(body.parentId ?? '0');
+      const siblings = siteMods.filter(m => String(m.parentId) === pid);
+      const created = { id: String(nextModId++), parentId: pid, showType: Number(body.showType), online: 1, sortOrder: siblings.length + 1, settings: body.settings || {} };
+      siteMods.push(created);
+      return Response.json({ errno: 0, data: { id: created.id } });
+    }
+    if (parsed.pathname === '/admin/infoApp/web/move') {
+      if (!ignoreSiteMove) {
+        const form = new URLSearchParams(String(init?.body || ''));
+        const idStr = String(form.get('id'));
+        const reqPos = Number(form.get('sortOrder'));
+        const targetMod = siteMods.find(m => String(m.id) === idStr);
+        if (targetMod) {
+          const pid = String(targetMod.parentId);
+          const others = siteMods.filter(m => String(m.parentId) !== pid);
+          const sibs = siteMods.filter(m => String(m.parentId) === pid);
+          const idx = sibs.findIndex(m => String(m.id) === idStr);
+          const [self] = sibs.splice(idx, 1);
+          const total = sibs.length + 1;
+          const pos = reqPos > total || reqPos <= 0 ? 1 : reqPos;
+          sibs.splice(pos - 1, 0, self);
+          sibs.forEach((m, i) => { m.sortOrder = i + 1; });
+          siteMods = [...others, ...sibs];
+        }
+      }
+      return Response.json({ errno: 0, data: true });
+    }
+    return Response.json({ errno: 0, data: true });
+  };
+
+  // Two independent plugin runtime instances sharing the same stateDir (simulating DSH + MCP).
+  const rt1 = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, launchBrowser: async () => ({ newContext: draftContext, async close() {} }), fetcher: makeFetcher() });
+  const rt2 = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, launchBrowser: async () => ({ newContext: draftContext, async close() {} }), fetcher: makeFetcher() });
+  rt1.credStore.saveAdminSession({ shId: '101', branchId: '0', adminId: '88', chamberName: '测试协会', token: 'admin-88', version: '5.10.0' });
+  const [, read1, write1, , workflow1] = createXhyTools({
+    ...rt1,
+    requestApproval: async ({ reason }) => {
+      approvals.push(reason);
+      if (holdInst1Approval) {
+        holdInst1Approval = false;
+        await new Promise(resolve => { releaseInst1Approval = resolve; });
+      }
+      return 'allowed-once';
+    },
+  });
+  const [, read2, write2] = createXhyTools({
+    ...rt2,
+    requestApproval: async ({ reason }) => { approvals.push(reason); return 'allowed-once'; },
+  });
+  const exec = { agent: { id: 'r5-adv' }, callId: 'r5-check' };
+  const adminA = { shId: '101', branchId: '0', adminId: '88' };
+
+  // P1-1 (C4): carousel delete path-vs-param mismatch (556 vs 555), soft-offline vs permanent-delete, "取消展示" online block, and "官网新闻放到小程序首页轮播" slideType=1 block.
+  const slideListR = (await read1.execute({ ...adminA, op: 'infoApp.homeSlide.list', params: { shId: '101', slideType: 0 } }, exec)).readReceiptId;
+  const nSlide = calls.length;
+  await assert.rejects(
+    () => write1.execute({ ...adminA, op: 'infoApp.homeSlide._id_.delete', path: '/infoApp/homeSlide/556/delete', task: '删除小程序首页轮播图', params: { id: '555' }, beforeReadId: slideListR }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => write1.execute({ ...adminA, op: 'infoApp.homeSlide._id_.delete', path: '/infoApp/homeSlide/555/delete', task: '从小程序首页轮播撤下这篇文章', params: { id: '555' }, beforeReadId: slideListR }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => write1.execute({ ...adminA, op: 'infoApp.homeSlide.online', task: '取消展示小程序首页轮播文章', params: { id: '555', publishStatus: 1 }, beforeReadId: slideListR }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => write1.execute({ ...adminA, op: 'infoApp.homeSlide.add', task: '把这篇官网新闻放到小程序首页轮播', params: { shId: '101', slideImg: 'https://x/a.png', slideTitle: '官网新闻', slideType: 1, publishStatus: 1 } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.equal(calls.length, nSlide);
+  assert.equal((await write1.execute({ ...adminA, op: 'infoApp.homeSlide.add', task: '把这篇官网新闻放到小程序首页轮播', params: { shId: '101', slideImg: 'https://x/a.png', slideTitle: '官网新闻', slideType: 0, articleId: '9001', publishStatus: 1 } }, exec)).ok, true);
+  const slideListR2 = (await read1.execute({ ...adminA, op: 'infoApp.homeSlide.list', params: { shId: '101', slideType: 0 } }, exec)).readReceiptId;
+  assert.equal((await write1.execute({ ...adminA, op: 'infoApp.homeSlide.online', task: '取消展示小程序首页轮播文章', params: { id: '555', publishStatus: 0 }, beforeReadId: slideListR2 }, exec)).ok, true);
+  const slideListR3 = (await read1.execute({ ...adminA, op: 'infoApp.homeSlide.list', params: { shId: '101', slideType: 0 } }, exec)).readReceiptId;
+  assert.equal((await write1.execute({ ...adminA, op: 'infoApp.homeSlide._id_.delete', path: '/infoApp/homeSlide/555/delete', task: '删除小程序首页轮播图', params: { id: '555' }, beforeReadId: slideListR3 }, exec)).ok, true);
+  assert.match(approvals.at(-1), /轮播图 555「小程序大图」.*操作=删除/);
+
+  // P1-2 (C4): "只从活动报名里..." / "只从入会申请里..." block source pools; form.deleteApplyField blocks cross-business receipts and page.id.
+  const cfg = (await read1.execute({ ...adminA, op: 'chamberConfig.formConfig' }, exec)).readReceiptId;
+  const memPoolR = (await read1.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '10' } }, exec)).readReceiptId;
+  const userPoolR = (await read1.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '20' } }, exec)).readReceiptId;
+  const expFieldsR = (await read1.execute({ ...adminA, op: 'expertApply.getExpertApplyFields', params: {} }, exec)).readReceiptId;
+  const offFieldsR = (await read1.execute({ ...adminA, op: 'memberOffer.getApplyFields', params: {} }, exec)).readReceiptId;
+  const nFld = calls.length;
+  await assert.rejects(() => write1.execute({ ...adminA, op: 'form.delete', task: '只从活动报名里移除个人字段池的紧急联系人', params: { id: '201' }, poolKey: 'userPool', configReadId: cfg, beforeReadId: userPoolR }, exec), { code: 'WRITE_TARGET_UNVERIFIED' });
+  await assert.rejects(() => write1.execute({ ...adminA, op: 'form.delete', task: '只从入会申请里删除会员字段池的紧急联系人', params: { id: '101' }, poolKey: 'memberPool', configReadId: cfg, beforeReadId: memPoolR }, exec), { code: 'WRITE_TARGET_UNVERIFIED' });
+  await assert.rejects(() => write1.execute({ ...adminA, op: 'form.deleteApplyField', task: '删除专家申请字段', params: { id: '8101' }, beforeReadId: offFieldsR }, exec), { code: 'WRITE_TARGET_UNVERIFIED' });
+  await assert.rejects(() => write1.execute({ ...adminA, op: 'form.deleteApplyField', task: '删除任职申请字段', params: { id: '7101' }, beforeReadId: expFieldsR }, exec), { code: 'WRITE_TARGET_UNVERIFIED' });
+  await assert.rejects(() => write1.execute({ ...adminA, op: 'form.deleteApplyField', task: '删除专家申请字段', params: { id: '7001' }, beforeReadId: expFieldsR }, exec), { code: 'WRITE_TARGET_UNVERIFIED' });
+  assert.equal(calls.length, nFld);
+  assert.equal((await write1.execute({ ...adminA, op: 'form.deleteApplyField', task: '删除专家申请字段', params: { id: '7101' }, beforeReadId: expFieldsR }, exec)).ok, true);
+
+  // P1-3 (C4): time/context prefixes before "别" or "不要" ("这次别新增...", "今天别新增...", "今天不要新增...") are blocked without prefix blacklists.
+  const nNeg = calls.length;
+  const aNeg = approvals.length;
+  for (const negTask of ['这次别新增专家评审打分类别', '今天别新增专家评审打分类别', '今天不要新增专家评审打分类别']) {
+    await assert.rejects(
+      () => write1.execute({ ...adminA, op: 'declaration.expert.score.category.add', task: negTask, params: { declarationId: '1', name: '技术指标' } }, exec),
+      { code: 'WRITE_TARGET_UNVERIFIED' },
+      negTask,
+    );
+  }
+  assert.equal(calls.length, nNeg);
+  assert.equal(approvals.length, aNeg);
+
+  // P1-4 & P2-2 (C4): partial branch admin removal blocks isAdmin=0 and allows remaining identityList; updateAdmin requires userId (blocks id-only); user.getMemberUsers accepts XhyUser.id.
+  const adminListR = (await read1.execute({ ...adminA, op: 'chamber_admin.adminList', params: {} }, exec)).readReceiptId;
+  const compListR = (await read1.execute({ ...adminA, op: 'user.manage.getCompanyList', params: {} }, exec)).readReceiptId;
+  const memberUsersR = (await read1.execute({ ...adminA, op: 'user.getMemberUsers', params: { memberId: '100' } }, exec)).readReceiptId;
+  const nAdm = calls.length;
+  await assert.rejects(() => write1.execute({ ...adminA, op: 'chamber_admin.updateAdmin', task: '只撤销张三的分会管理员权限，总会管理员权限保留', params: { userId: '809', isAdmin: 0 }, beforeReadId: adminListR }, exec), { code: 'WRITE_TARGET_UNVERIFIED' });
+  await assert.rejects(() => write1.execute({ ...adminA, op: 'chamber_admin.updateAdmin', task: '把张三设为协会管理员', params: { id: '809', isAdmin: 1, identityList: [{ branchId: 0, adminRoleIds: [1] }] }, beforeReadId: adminListR }, exec), { code: 'WRITE_TARGET_UNVERIFIED' });
+  assert.equal(calls.length, nAdm);
+  const partialOk = await write1.execute({
+    ...adminA, op: 'chamber_admin.updateAdmin', task: '只撤销张三的分会管理员权限，总会管理员权限保留',
+    params: { userId: '809', isAdmin: 1, identityList: [{ branchId: 0, adminRoleIds: [1] }] }, beforeReadId: adminListR,
+  }, exec);
+  assert.equal(partialOk.ok, true);
+  assert.match(approvals.at(-1), /移除部分身份后生效身份=\[分支0:角色1\]/);
+  const getMemberUsersOk = await write1.execute({
+    ...adminA, op: 'user.manage.changeCompanyAdmin', task: '把代表人张三设为单位管理员',
+    params: { companyId: '601', userId: '809' }, beforeReadId: compListR, personReadId: memberUsersR,
+  }, exec);
+  assert.equal(getMemberUsersOk.ok, true);
+
+  // P1-5 (C4, C5): cross-instance concurrency lock AND persisted mutation epochs prevent rt1 and rt2 sharing stateDir from overwriting group members.
+  const grpR1 = (await read1.execute({ ...adminA, op: 'process.groupDetail', params: { id: '12' } }, exec)).readReceiptId;
+  const grpR2 = (await read2.execute({ ...adminA, op: 'process.groupDetail', params: { id: '12' } }, exec)).readReceiptId;
+  holdInst1Approval = true;
+  const inst1Promise = write1.execute({
+    ...adminA, op: 'process.saveGroupUser', task: '把成员3加进初审流程组',
+    params: { groupId: '12', users: [{ userId: '1' }, { userId: '2' }, { userId: '3' }] },
+    beforeReadId: grpR1, idempotencyKey: 'xinst-1',
+  }, exec);
+  await new Promise(resolve => setTimeout(resolve, 15));
+  await assert.rejects(
+    () => write2.execute({
+      ...adminA, op: 'process.saveGroupUser', task: '把成员4加进初审流程组',
+      params: { groupId: '12', users: [{ userId: '1' }, { userId: '2' }, { userId: '4' }] },
+      beforeReadId: grpR2, idempotencyKey: 'xinst-2-conc',
+    }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  releaseInst1Approval();
+  assert.equal((await inst1Promise).ok, true);
+  // After inst1 finishes, inst2's pre-fetched grpR2 is STILL blocked by persisted stateDir mutation epoch!
+  await assert.rejects(
+    () => write2.execute({
+      ...adminA, op: 'process.saveGroupUser', task: '把成员4加进初审流程组',
+      params: { groupId: '12', users: [{ userId: '1' }, { userId: '2' }, { userId: '4' }] },
+      beforeReadId: grpR2, idempotencyKey: 'xinst-2-stale',
+    }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.deepEqual(groupMembers.map(u => u.userId), ['1', '2', '3']);
+  const grpR2Fresh = (await read2.execute({ ...adminA, op: 'process.groupDetail', params: { id: '12' } }, exec)).readReceiptId;
+  assert.equal((await write2.execute({
+    ...adminA, op: 'process.saveGroupUser', task: '把成员4加进初审流程组',
+    params: { groupId: '12', users: [{ userId: '1' }, { userId: '2' }, { userId: '3' }, { userId: '4' }] },
+    beforeReadId: grpR2Fresh, idempotencyKey: 'xinst-2-fresh',
+  }, exec)).ok, true);
+  assert.deepEqual(groupMembers.map(u => u.userId), ['1', '2', '3', '4']);
+
+  // P2-1 (C10): nested existing container (id=200, slotKey=row-200) + new child via parentSlotKey + move existing child 201->2 previews [new-203, 201] and verifies post-move order!
+  const nestedPreview = await workflow1.execute({
+    name: 'workflow.site.local_preview',
+    params: {
+      ...adminA, siteId: '1133', mode: 'upsert',
+      modules: [
+        { slotKey: 'row-200', id: '200', showType: 0, settings: {} },
+        { slotKey: 'new-203', parentSlotKey: 'row-200', showType: 1, settings: { title: 'NEW_CHILD_203' } },
+      ],
+      moduleOrder: [{ id: '201', sortOrder: 2 }],
+    },
+  }, exec);
+  assert.equal(nestedPreview.readyForReview, true);
+  const nestedHtml = fs.readFileSync(nestedPreview.htmlPath, 'utf8');
+  assert.ok(nestedHtml.indexOf('data-draft="new-203"') > 0 && nestedHtml.indexOf('data-draft="模块 201"') > nestedHtml.indexOf('data-draft="new-203"'));
+  ignoreSiteMove = true;
+  const unmovedNested = await workflow1.execute({
+    name: 'workflow.site.compose_apply',
+    params: { ...adminA, siteId: '1133', localPreviewId: nestedPreview.localPreviewId, visualReview: '核对嵌套容器混排预览。' },
+  }, exec);
+  assert.equal(unmovedNested.ok, true);
+  assert.equal(unmovedNested.orderVerified, false);
+  assert.equal(unmovedNested.verified, false);
+  // Reset container children and apply with real SortDragEnable move -> verified=true!
+  siteMods = [
+    { id: '200', parentId: '0', showType: 0, online: 1, sortOrder: 1, settings: {} },
+    { id: '201', parentId: '200', showType: 19, online: 1, sortOrder: 1, settings: { customerContent: '<div>CHILD_201</div>' } },
+  ];
+  ignoreSiteMove = false;
+  const nestedPreview2 = await workflow1.execute({
+    name: 'workflow.site.local_preview',
+    params: {
+      ...adminA, siteId: '1133', mode: 'upsert',
+      modules: [
+        { slotKey: 'row-200', id: '200', showType: 0, settings: {} },
+        { slotKey: 'new-203', parentSlotKey: 'row-200', showType: 1, settings: { title: 'NEW_CHILD_203' } },
+      ],
+      moduleOrder: [{ id: '201', sortOrder: 2 }],
+    },
+  }, exec);
+  const movedNested = await workflow1.execute({
+    name: 'workflow.site.compose_apply',
+    params: { ...adminA, siteId: '1133', localPreviewId: nestedPreview2.localPreviewId, visualReview: '核对嵌套容器混排预览并应用。', idempotencyKey: 'nested-move-ok' },
+  }, exec);
+  assert.equal(movedNested.ok, true);
+  assert.equal(movedNested.orderVerified, true);
+  assert.equal(movedNested.verified, true);
+  assert.equal(siteMods.filter(m => m.parentId === '200').at(-1).id, '201');
+});
+
+test('C4, C5: Round-6 invariants enforce admin before->after identity diff and branch scope, fail-closed forbidden/negated write gate, global-pool vs local-scope exclusion, and carousel state-attribute separation', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [], approvals = [];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      const parsed = new URL(url);
+      calls.push(parsed.pathname);
+      if (parsed.pathname === '/admin/chamberConfig/formConfig') {
+        return Response.json({ errno: 0, data: { memberPool: '10', userPool: '20', companyPool: '30', personalMemberForm: '40', companyMemberForm: '50' } });
+      }
+      if (parsed.pathname === '/admin/activity/555/detailV3') {
+        return Response.json({ errno: 0, data: { id: '555', title: '年会活动', signUpInfo: { formId: '999' } } });
+      }
+      if (parsed.pathname === '/admin/form/pageWithAnswer') {
+        const fid = parsed.searchParams.get('formId');
+        const fields = fid === '20'
+          ? [{ id: '201', formId: '20', name: '手机号', fixed: false }]
+          : [{ id: '992', formId: '999', refId: '201', name: '手机号', fixed: false }];
+        return Response.json({ errno: 0, data: [{ id: '1', pageFieldAnswers: [{ fields }] }] });
+      }
+      if (parsed.pathname === '/admin/chamber_admin/adminList') {
+        return Response.json({
+          errno: 0,
+          data: { list: [{ userId: '809', username: '张三', isAdmin: 1, identityList: [{ branchId: 0, adminRoleIds: [1] }, { branchId: 8, adminRoleIds: [33] }] }] },
+        });
+      }
+      if (parsed.pathname === '/admin/chamber_admin/updateAdmin') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (!body.userId) return Response.json({ errno: 456, errmsg: '参数错误！' });
+        return Response.json({ errno: 0, data: true });
+      }
+      if (parsed.pathname === '/admin/infoApp/homeSlide/list') {
+        return Response.json({ errno: 0, data: { list: [{ id: '555', slideTitle: '重点文章', slideType: 0, publishStatus: 1 }] } });
+      }
+      if (parsed.pathname === '/admin/declaration/expert/score/category/add') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        if (!body.declarationId || !body.name) return Response.json({ errno: 401, errmsg: 'badArgument' });
+        return Response.json({ errno: 0, data: { id: '504' } });
+      }
+      return Response.json({ errno: 0, data: true });
+    },
+  });
+  runtime.credStore.saveAdminSession({ shId: '101', branchId: '0', adminId: '88', chamberName: '测试协会', token: 'admin-88', version: '5.10.0' });
+  const [find, read, write] = createXhyTools({
+    ...runtime,
+    requestApproval: async ({ reason }) => { approvals.push(reason); return 'allowed-once'; },
+  });
+  const exec = { agent: { id: 'r6-adv' }, callId: 'r6-check' };
+  const adminA = { shId: '101', branchId: '0', adminId: '88' };
+
+  // P1-1 (C4): admin before->after identity diff catches reversed branch/head retention, no-op removal, revoke-with-grant-phrase, and branch-admin set to head (0).
+  const adminListR = (await read.execute({ ...adminA, op: 'chamber_admin.adminList', params: {} }, exec)).readReceiptId;
+  const nAdm = calls.length;
+  // Reversed retention: task asks to remove branch 8 & keep head 0, payload drops head 0 and keeps branch 8!
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'chamber_admin.updateAdmin', task: '只撤销张三的分会管理员权限，总会管理员权限保留', params: { userId: '809', isAdmin: 1, identityList: [{ branchId: 8, adminRoleIds: [33] }] }, beforeReadId: adminListR }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // No-op: did not remove branch 8 at all!
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'chamber_admin.updateAdmin', task: '只撤销张三的分会管理员权限，总会管理员权限保留', params: { userId: '809', isAdmin: 1, identityList: [{ branchId: 0, adminRoleIds: [1] }, { branchId: 8, adminRoleIds: [33] }] }, beforeReadId: adminListR }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // Unexpected branch addition during branch revoke!
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'chamber_admin.updateAdmin', task: '只撤销张三的分会管理员权限，总会管理员权限保留', params: { userId: '809', isAdmin: 1, identityList: [{ branchId: 0, adminRoleIds: [1] }, { branchId: 9, adminRoleIds: [35] }] }, beforeReadId: adminListR }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // "撤销给张三的协会管理员授权" must NOT allow isAdmin=1!
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'chamber_admin.updateAdmin', task: '撤销给张三的协会管理员授权', params: { userId: '809', isAdmin: 1, branchIds: [0], adminRoleIds: [1] }, beforeReadId: adminListR }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // "把张三设为分会管理员" must NOT allow branchIds=[0] (head office only)!
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'chamber_admin.updateAdmin', task: '把张三设为分会管理员', params: { userId: '809', isAdmin: 1, branchIds: [0], adminRoleIds: [1] }, beforeReadId: adminListR }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.equal(calls.length, nAdm);
+  // Correct partial revoke (keeps 0, removes 8) succeeds and displays exact diff!
+  const partialDiffOk = await write.execute({
+    ...adminA, op: 'chamber_admin.updateAdmin', task: '只撤销张三的分会管理员权限，总会管理员权限保留',
+    params: { userId: '809', isAdmin: 1, identityList: [{ branchId: 0, adminRoleIds: [1] }] }, beforeReadId: adminListR,
+  }, exec);
+  assert.equal(partialDiffOk.ok, true);
+  assert.match(approvals.at(-1), /原分支=\[0,8\] -> 变更后=\[0\]（移除分支 8，保留分支 0）/);
+  // Correct branch grant (branchIds=[8]) and full revoke ("撤销给张三的协会管理员授权" with isAdmin=0) succeed!
+  const adminListR2 = (await read.execute({ ...adminA, op: 'chamber_admin.adminList', params: {} }, exec)).readReceiptId;
+  assert.equal((await write.execute({ ...adminA, op: 'chamber_admin.updateAdmin', task: '把张三设为分会管理员', params: { userId: '809', isAdmin: 1, branchIds: [8], adminRoleIds: [33] }, beforeReadId: adminListR2 }, exec)).ok, true);
+  const adminListR3 = (await read.execute({ ...adminA, op: 'chamber_admin.adminList', params: {} }, exec)).readReceiptId;
+  assert.equal((await write.execute({ ...adminA, op: 'chamber_admin.updateAdmin', task: '撤销给张三的协会管理员授权', params: { userId: '809', isAdmin: 0 }, beforeReadId: adminListR3 }, exec)).ok, true);
+
+  // P1-2 (C4, C5): Fail-Closed negation & forbidden action gate blocks all 4 phrasing variants plus forbidden action in mixed write.
+  const nNeg = calls.length;
+  const aNeg = approvals.length;
+  for (const blockedTask of [
+    '只查现有的专家评审类别，不要新增专家评审打分类别',
+    '不要新增专家评审打分类别，谢谢',
+    '不能新增专家评审打分类别',
+    '暂缓新增专家评审打分类别',
+    '修改专家评审类别名称，不要新增专家评审打分类别',
+  ]) {
+    await assert.rejects(
+      () => write.execute({ ...adminA, op: 'declaration.expert.score.category.add', task: blockedTask, params: { declarationId: '1', name: '技术指标' } }, exec),
+      { code: 'WRITE_TARGET_UNVERIFIED' },
+      blockedTask,
+    );
+  }
+  assert.equal(calls.length, nNeg);
+  assert.equal(approvals.length, aNeg);
+  // Positive action in mixed task ("修改...，不要新增...") still allows update!
+  assert.equal((await write.execute({
+    ...adminA, op: 'declaration.expert.score.category.update', task: '修改专家评审类别名称，不要新增专家评审打分类别',
+    params: { id: '504', declarationId: '1', name: '技术指标(修订)' },
+  }, exec)).ok, true);
+
+  // P1-3 (C4): global source-pool deletion is mutually exclusive with any local scope constraint ("活动报名用的...，仅限本次活动" / "仅限这次年会使用").
+  const findLocalAct = JSON.parse(await find.execute({ query: '删除活动报名用的个人字段池手机号，仅限本次活动', includeDetails: true }));
+  assert.equal(findLocalAct.items[0]?.id, 'form.delete');
+  assert.equal(findLocalAct.fieldGuide?.formKey, undefined);
+  const cfg = (await read.execute({ ...adminA, op: 'chamberConfig.formConfig' }, exec)).readReceiptId;
+  const userPoolR = (await read.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '20' } }, exec)).readReceiptId;
+  const actDetailR = (await read.execute({ ...adminA, op: 'activity._id_.detailV3', path: '/activity/555/detailV3' }, exec)).readReceiptId;
+  const actFormR = (await read.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '999' } }, exec)).readReceiptId;
+  const nFld = calls.length;
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'form.delete', task: '删除活动报名用的个人字段池手机号，仅限本次活动', params: { id: '201' }, poolKey: 'userPool', configReadId: cfg, beforeReadId: userPoolR }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'form.delete', task: '删除个人字段池里的手机号，仅限这次年会使用', params: { id: '201' }, poolKey: 'userPool', configReadId: cfg, beforeReadId: userPoolR }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.equal(calls.length, nFld);
+  assert.equal((await write.execute({
+    ...adminA, op: 'form.delete', task: '删除活动报名用的个人字段池手机号，仅限本次活动',
+    params: { id: '992' }, formId: '999', configReadId: cfg, formSourceReadId: actDetailR, poolReadId: userPoolR, beforeReadId: actFormR,
+  }, exec)).ok, true);
+
+  // P1-4 (C4): carousel status strips state participial modifiers ("正在展示的"/"已下线的") and fails closed on direction conflict.
+  const slideR = (await read.execute({ ...adminA, op: 'infoApp.homeSlide.list', params: { shId: '101', slideType: 0 } }, exec)).readReceiptId;
+  const nSlide = calls.length;
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'infoApp.homeSlide.online', task: '下线小程序首页轮播中正在展示的文章', params: { id: '555', publishStatus: 1 }, beforeReadId: slideR }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'infoApp.homeSlide.online', task: '上线小程序首页轮播中已下线的文章', params: { id: '555', publishStatus: 0 }, beforeReadId: slideR }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'infoApp.homeSlide.online', task: '下线并上线小程序首页轮播文章', params: { id: '555', publishStatus: 0 }, beforeReadId: slideR }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.equal(calls.length, nSlide);
+  assert.equal((await write.execute({
+    ...adminA, op: 'infoApp.homeSlide.online', task: '下线小程序首页轮播中正在展示的文章',
+    params: { id: '555', publishStatus: 0 }, beforeReadId: slideR,
+  }, exec)).ok, true);
+});
+
+test('C4, C5: typed resource handles, single-purpose incremental workflows, state-aware no-op checks, structured intentSpec, and write risk-tier confirmation', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [];
+  const approvals = [];
+  let approvalDecision = 'allowed-once';
+  let groupMembers = [{ userId: '101', name: '甲' }, { userId: '102', name: '乙' }];
+  let adminRow = {
+    userId: '809',
+    username: '张三',
+    isAdmin: 1,
+    identityList: [{ branchId: 0, adminRoleIds: [1] }, { branchId: 8, adminRoleIds: [33] }],
+  };
+  let companyAdminId = '700';
+  let slide555Status = 1;
+
+  const makeFetcher = () => async (url, init) => {
+    const parsed = new URL(url);
+    const rawBody = init?.body ? String(init.body) : '';
+    const body = !rawBody ? null
+      : (rawBody.trim().startsWith('{') || rawBody.trim().startsWith('[') ? JSON.parse(rawBody) : Object.fromEntries(new URLSearchParams(rawBody)));
+    calls.push({ path: parsed.pathname, method: init?.method || 'GET', body, search: Object.fromEntries(parsed.searchParams) });
+    if (parsed.pathname === '/admin/chamberConfig/formConfig') {
+      return Response.json({ errno: 0, data: { memberPool: 10, userPool: 20, companyPool: 30, personalMemberForm: 101 } });
+    }
+    if (parsed.pathname === '/admin/activity/555/detailV3') {
+      return Response.json({ errno: 0, data: { id: '555', title: '2026年会', signUpFormId: '999' } });
+    }
+    if (parsed.pathname === '/admin/signUp/signUpInfoBySuId') {
+      const suId = parsed.searchParams.get('suId');
+      return Response.json({ errno: 0, data: suId === '2' ? { type: 2, formId: '888' } : { type: 1, formId: '999' } });
+    }
+    if (parsed.pathname === '/admin/form/pageWithAnswer') {
+      const fid = parsed.searchParams.get('formId');
+      if (fid === '20') {
+        return Response.json({ errno: 0, data: [{ id: 1, pageFieldAnswers: [{ fields: [{ id: '201', formId: 20, pageId: 1, fieldName: '手机号', fixed: false }, { id: '202', formId: 20, pageId: 1, fieldName: '姓名', fixed: true }] }] }] });
+      }
+      if (fid === '101') {
+        return Response.json({ errno: 0, data: [{ id: 2, pageFieldAnswers: [{ fields: [{ id: '1011', formId: 101, pageId: 2, fieldName: '手机号', refId: 201, fixed: false }] }] }] });
+      }
+      if (fid === '999') {
+        return Response.json({ errno: 0, data: [{ id: 3, pageFieldAnswers: [{ fields: [{ id: '992', formId: 999, pageId: 3, fieldName: '手机号', refId: 201, fixed: false }] }] }] });
+      }
+      return Response.json({ errno: 0, data: [] });
+    }
+    if (parsed.pathname === '/admin/expertApply/getExpertApplyFields') {
+      return Response.json({ errno: 0, data: [{ id: '601', pageFieldAnswers: [{ fields: [{ id: '611', pageId: '601', fieldName: '研究方向', fixed: false }, { id: '612', pageId: '601', fieldName: '姓名', fixed: true }] }] }] });
+    }
+    if (parsed.pathname === '/admin/memberOffer/getApplyFields') {
+      return Response.json({ errno: 0, data: [{ id: '701', pageFieldAnswers: [{ fields: [{ id: '711', pageId: '701', fieldName: '拟任职务', fixed: false }] }] }] });
+    }
+    if (parsed.pathname === '/admin/process/userGroupList') {
+      const t = Number(parsed.searchParams.get('type'));
+      return Response.json({ errno: 0, data: { list: t === 0 ? [{ id: '12', groupName: '初审组' }] : [], count: t === 0 ? 1 : 0 } });
+    }
+    if (parsed.pathname === '/admin/process/groupDetail') {
+      return Response.json({ errno: 0, data: { id: '12', groupName: '初审组', groupUserList: groupMembers.map(u => ({ ...u })) } });
+    }
+    if (parsed.pathname === '/admin/process/saveGroupUser') {
+      if (body.groupId) groupMembers = (body.users || []).map(u => ({ userId: String(u.userId), name: u.name || '' }));
+      return Response.json({ errno: 0, data: true });
+    }
+    if (parsed.pathname === '/admin/chamber_admin/adminList') {
+      return Response.json({ errno: 0, data: { list: adminRow ? [structuredClone(adminRow)] : [] } });
+    }
+    if (parsed.pathname === '/admin/chamber_admin/updateAdmin') {
+      if (Number(body.isAdmin) === 0) adminRow = null;
+      else adminRow = { userId: String(body.userId), username: '张三', isAdmin: 1, identityList: body.identityList || [] };
+      return Response.json({ errno: 0, data: true });
+    }
+    if (parsed.pathname === '/admin/user/manage/getCompanyList') {
+      return Response.json({ errno: 0, data: { list: [{ id: '601', companyName: '星辰科技', adminUserId: companyAdminId }] } });
+    }
+    if (parsed.pathname === '/admin/user/manage/changeCompanyAdmin') {
+      companyAdminId = String(body.userId);
+      return Response.json({ errno: 0, data: true });
+    }
+    if (parsed.pathname === '/admin/user/findMemberUsers') {
+      const t = Number(parsed.searchParams.get('type') ?? 0);
+      if (t === 2) return Response.json({ errno: 0, data: { list: [{ id: '601', companyName: '星辰科技' }] } });
+      return Response.json({ errno: 0, data: { list: [{ id: '809', username: '张三' }, { id: '103', username: '丙' }, { id: '700', username: '老王' }] } });
+    }
+    if (parsed.pathname === '/admin/user/memberList') {
+      return Response.json({ errno: 0, data: { list: [{ id: '9001', memberId: '9001', userId: null, username: '无账号会员' }, { id: '9002', memberId: '9002', userId: '812', username: '李四' }] } });
+    }
+    if (parsed.pathname === '/admin/infoApp/homeSlide/list') {
+      const st = Number(parsed.searchParams.get('slideType') ?? 0);
+      if (st === 1) return Response.json({ errno: 0, data: { list: [{ id: '556', slideTitle: '官网焦点图', slideType: 1, publishStatus: 1 }] } });
+      return Response.json({ errno: 0, data: { list: [{ id: '555', slideTitle: '重点文章', slideType: 0, publishStatus: slide555Status }] } });
+    }
+    if (parsed.pathname === '/admin/infoApp/homeSlide/online') {
+      slide555Status = Number(body.publishStatus);
+      return Response.json({ errno: 0, data: true });
+    }
+    return Response.json({ errno: 0, data: true });
+  };
+
+  const rt1 = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: makeFetcher() });
+  const rt2 = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: makeFetcher() });
+  rt1.credStore.saveAdminSession({ shId: '101', branchId: '0', adminId: '88', chamberName: '测试协会', token: 'admin-88', version: '5.10.0' });
+  rt1.credStore.saveAdminSession({ shId: '101', branchId: '0', adminId: '89', chamberName: '测试协会', token: 'admin-89', version: '5.10.0' });
+  const [find1, read1, write1, , wf1] = createXhyTools({ ...rt1, requestApproval: async ({ reason }) => { approvals.push(reason); return approvalDecision; } });
+  const [, read2, , , wf2] = createXhyTools({ ...rt2, requestApproval: async ({ reason }) => { approvals.push(reason); return approvalDecision; } });
+  const exec = { agent: { id: 'safe-wf-test' }, callId: 'c1' };
+  const adminA = { shId: '101', branchId: '0', adminId: '88' };
+  const adminB = { shId: '101', branchId: '0', adminId: '89' };
+
+  // 1. Catalog exposes all 13 safe workflows & writeCheck surfaces recommendedWorkflows.
+  const wfDetails = JSON.parse(await find1.execute({
+    ops: [
+      'workflow.approval_group.add_members', 'workflow.approval_group.remove_members', 'workflow.approval_group.create',
+      'workflow.admin.grant_branches', 'workflow.admin.revoke_branches', 'workflow.admin.revoke_all', 'workflow.company_admin.transfer',
+      'workflow.field.remove_from_business_form', 'workflow.field.remove_apply_field', 'workflow.field.delete_from_source_pool',
+      'workflow.carousel.publish', 'workflow.carousel.set_status', 'workflow.carousel.delete',
+    ],
+  }));
+  assert.equal(wfDetails.items.length, 13);
+  assert.ok(wfDetails.items.every(item => item.kind === 'workflow' && !item.error));
+  const rawAdminFind = JSON.parse(await find1.execute({ query: '把张三设为协会管理员', includeDetails: true }));
+  assert.ok(rawAdminFind.items[0]?.writeCheck?.recommendedWorkflows?.includes('workflow.admin.grant_branches'));
+
+  // 2. Typed handles minted on xhy_read with strict kind separation (no memberId-as-userId, no fixed/page IDs).
+  const cfgRead = await read1.execute({ ...adminA, op: 'chamberConfig.formConfig' }, exec);
+  const userPoolHandle = cfgRead.handles.find(h => h.kind === 'source_pool' && h.label === 'userPool')?.handle;
+  assert.ok(userPoolHandle);
+  const poolFieldsRead = await read1.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '20' } }, exec);
+  assert.equal(poolFieldsRead.handles.length, 1);
+  assert.equal(poolFieldsRead.handles[0].kind, 'pool_field');
+  const poolFieldHandle = poolFieldsRead.handles[0].handle;
+
+  const actRead = await read1.execute({ ...adminA, op: 'activity._id_.detailV3', path: '/activity/555/detailV3' }, exec);
+  const actFormHandle = actRead.handles.find(h => h.kind === 'dynamic_form' && h.id === '999')?.handle;
+  assert.ok(actFormHandle);
+  const actFieldsRead = await read1.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '999' } }, exec);
+  const actFieldHandle = actFieldsRead.handles.find(h => h.kind === 'business_form_field' && h.id === '992')?.handle;
+  assert.ok(actFieldHandle);
+
+  const memberListRead = await read1.execute({ ...adminA, op: 'user.memberList', params: { page: 1, size: 10 } }, exec);
+  const nullUidMemberHandle = memberListRead.handles.find(h => h.kind === 'member' && h.id === '9001')?.handle;
+  assert.ok(nullUidMemberHandle);
+  assert.equal(memberListRead.handles.find(h => h.kind === 'person_user' && h.id === '9001'), undefined);
+  assert.ok(memberListRead.handles.find(h => h.kind === 'person_user' && h.id === '812'));
+
+  const findType2Read = await read1.execute({ ...adminA, op: 'user.findMemberUsers', params: { type: 2 } }, exec);
+  assert.equal(findType2Read.handles, undefined);
+  const findType0Read = await read1.execute({ ...adminA, op: 'user.findMemberUsers', params: { type: 0 } }, exec);
+  const person103Handle = findType0Read.handles.find(h => h.kind === 'person_user' && h.id === '103')?.handle;
+  const person700Handle = findType0Read.handles.find(h => h.kind === 'person_user' && h.id === '700')?.handle;
+  const person809Handle = findType0Read.handles.find(h => h.kind === 'person_user' && h.id === '809')?.handle;
+  assert.ok(person103Handle && person700Handle && person809Handle);
+
+  // 3. Approval group incremental workflows + cross-instance stale-handle invalidation.
+  const g1 = await read1.execute({ ...adminA, op: 'process.groupDetail', params: { id: '12' } }, exec);
+  const g2 = await read2.execute({ ...adminA, op: 'process.groupDetail', params: { id: '12' } }, exec);
+  const groupHandle1 = g1.handles.find(h => h.kind === 'approval_group')?.handle;
+  const groupHandle2 = g2.handles.find(h => h.kind === 'approval_group')?.handle;
+  assert.ok(groupHandle1 && groupHandle2);
+  // Cross-identity handle rejected!
+  await assert.rejects(
+    () => wf1.execute({ name: 'workflow.approval_group.add_members', params: { ...adminB, groupHandle: groupHandle1, userHandles: [person103Handle] } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // member handle rejected where person_user required!
+  await assert.rejects(
+    () => wf1.execute({ name: 'workflow.approval_group.add_members', params: { ...adminA, groupHandle: groupHandle1, userHandles: [nullUidMemberHandle] } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // Incremental add preserves [101, 102] and appends 103!
+  const addGrpRes = await wf1.execute({
+    name: 'workflow.approval_group.add_members',
+    params: { ...adminA, groupHandle: groupHandle1, userHandles: [person103Handle] },
+  }, exec);
+  assert.equal(addGrpRes.ok, true);
+  assert.deepEqual(addGrpRes.diff, { before: ['101', '102'], after: ['101', '102', '103'], added: ['103'], removed: [] });
+  assert.deepEqual(groupMembers.map(u => u.userId), ['101', '102', '103']);
+  // Cross-instance stale handle on rt2 is rejected automatically!
+  await assert.rejects(
+    () => wf2.execute({ name: 'workflow.approval_group.add_members', params: { ...adminA, groupHandle: groupHandle2, addUsers: [{ userId: '809' }] } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // Duplicate member no-op rejected; accidental empty group blocked unless allowEmpty:true; create rejects groupId.
+  await assert.rejects(
+    () => wf1.execute({ name: 'workflow.approval_group.add_members', params: { ...adminA, groupId: '12', addUsers: [{ userId: '103' }] } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => wf1.execute({ name: 'workflow.approval_group.remove_members', params: { ...adminA, groupId: '12', removeUserIds: ['101', '102', '103'] } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  const rmGrpRes = await wf1.execute({
+    name: 'workflow.approval_group.remove_members',
+    params: { ...adminA, groupId: '12', removeUserIds: ['102'] },
+  }, exec);
+  assert.deepEqual(rmGrpRes.diff, { before: ['101', '102', '103'], after: ['101', '103'], added: [], removed: ['102'] });
+  await assert.rejects(
+    () => wf1.execute({ name: 'workflow.approval_group.create', params: { ...adminA, groupId: '12', groupName: '新组', users: [{ userId: '103' }] } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+
+  // 4. Admin & company admin safe workflows (zero inverted retention, zero non-admin revoke, zero memberId spoof, zero no-op).
+  const admRead = await read1.execute({ ...adminA, op: 'chamber_admin.adminList', params: {} }, exec);
+  const adminHandle = admRead.handles.find(h => h.kind === 'assoc_admin' && h.id === '809')?.handle;
+  assert.ok(adminHandle);
+  // Grant branch 9 while preserving [0, 8].
+  const grantRes = await wf1.execute({
+    name: 'workflow.admin.grant_branches',
+    params: { ...adminA, userHandle: adminHandle, grants: [{ branchId: 9, adminRoleIds: [35] }] },
+  }, exec);
+  assert.equal(grantRes.ok, true);
+  assert.deepEqual(grantRes.diff.afterBranches, ['0', '8', '9']);
+  // Identical re-grant rejected as no-op!
+  await assert.rejects(
+    () => wf1.execute({ name: 'workflow.admin.grant_branches', params: { ...adminA, userId: '809', grants: [{ branchId: 9, adminRoleIds: [35] }] } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // Revoke branches [8, 9] keeping [0] computes exact remaining identityList!
+  const revokeBrRes = await wf1.execute({
+    name: 'workflow.admin.revoke_branches',
+    params: { ...adminA, userId: '809', removeBranchIds: [8, 9], keepBranchIds: [0] },
+  }, exec);
+  assert.equal(revokeBrRes.ok, true);
+  assert.deepEqual(revokeBrRes.diff.afterBranches, ['0']);
+  // Removing the last remaining branch [0] is rejected by revoke_branches (guides to revoke_all)!
+  await assert.rejects(
+    () => wf1.execute({ name: 'workflow.admin.revoke_branches', params: { ...adminA, userId: '809', removeBranchIds: [0] } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // revoke_all rejects non-admin & extra branchIds, succeeds on existing admin with clean { userId, isAdmin: 0 }.
+  await assert.rejects(
+    () => wf1.execute({ name: 'workflow.admin.revoke_all', params: { ...adminA, userId: '9999' } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => wf1.execute({ name: 'workflow.admin.revoke_all', params: { ...adminA, userId: '809', branchIds: [0] } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  const revokeAllRes = await wf1.execute({ name: 'workflow.admin.revoke_all', params: { ...adminA, userId: '809' } }, exec);
+  assert.equal(revokeAllRes.ok, true);
+  assert.deepEqual(calls.filter(c => c.path === '/admin/chamber_admin/updateAdmin').at(-1).body, { userId: '809', isAdmin: 0, shId: '101' });
+
+  // Company admin transfer: rejects member handle & no-op current admin, succeeds with company + person_user handle.
+  const compRead = await read1.execute({ ...adminA, op: 'user.manage.getCompanyList', params: {} }, exec);
+  const companyHandle = compRead.handles.find(h => h.kind === 'company' && h.id === '601')?.handle;
+  assert.ok(companyHandle);
+  await assert.rejects(
+    () => wf1.execute({ name: 'workflow.company_admin.transfer', params: { ...adminA, companyHandle, newAdminHandle: nullUidMemberHandle } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => wf1.execute({ name: 'workflow.company_admin.transfer', params: { ...adminA, companyHandle, newAdminHandle: person700Handle } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  const compTransferOk = await wf1.execute({
+    name: 'workflow.company_admin.transfer',
+    params: { ...adminA, companyHandle, newAdminHandle: person809Handle },
+  }, exec);
+  assert.equal(compTransferOk.ok, true);
+  assert.equal(companyAdminId, '809');
+
+  // 5. Field deletion safe workflows: physical separation of business form vs global source pool + blast-radius scan.
+  await assert.rejects(
+    () => wf1.execute({ name: 'workflow.field.remove_from_business_form', params: { ...adminA, formHandle: userPoolHandle, fieldId: '201' } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => wf1.execute({ name: 'workflow.field.remove_from_business_form', params: { ...adminA, formId: '20', fieldId: '201' } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => wf1.execute({ name: 'workflow.field.remove_from_business_form', params: { ...adminA, formHandle: actFormHandle, fieldHandle: poolFieldHandle } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  const bizFieldDelOk = await wf1.execute({
+    name: 'workflow.field.remove_from_business_form',
+    params: { ...adminA, formHandle: actFormHandle, fieldHandle: actFieldHandle, poolProvenanceHandle: poolFieldHandle },
+  }, exec);
+  assert.equal(bizFieldDelOk.ok, true);
+  assert.equal(bizFieldDelOk.sourcePoolTouched, false);
+
+  // Apply field workflow strictly separates expert_apply_field vs offer_apply_field.
+  const expApplyRead = await read1.execute({ ...adminA, op: 'expertApply.getExpertApplyFields', params: {} }, exec);
+  const offApplyRead = await read1.execute({ ...adminA, op: 'memberOffer.getApplyFields', params: {} }, exec);
+  const expFieldHandle = expApplyRead.handles.find(h => h.kind === 'expert_apply_field' && h.id === '611')?.handle;
+  const offFieldHandle = offApplyRead.handles.find(h => h.kind === 'offer_apply_field' && h.id === '711')?.handle;
+  assert.ok(expFieldHandle && offFieldHandle);
+  assert.equal(expApplyRead.handles.find(h => h.id === '601' || h.id === '612'), undefined);
+  await assert.rejects(
+    () => wf1.execute({ name: 'workflow.field.remove_apply_field', params: { ...adminA, applyType: 'expert', fieldHandle: offFieldHandle } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.equal((await wf1.execute({ name: 'workflow.field.remove_apply_field', params: { ...adminA, applyType: 'expert', fieldHandle: expFieldHandle } }, exec)).ok, true);
+
+  // Global source pool deletion requires confirmGlobalCascade: true and reports impactedFixedForms!
+  const poolFieldsRead2 = await read1.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '20' } }, exec);
+  const poolFieldHandle2 = poolFieldsRead2.handles[0].handle;
+  await assert.rejects(
+    () => wf1.execute({ name: 'workflow.field.delete_from_source_pool', params: { ...adminA, poolKey: 'userPool', fieldHandle: poolFieldHandle2 } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  const poolDelOk = await wf1.execute({
+    name: 'workflow.field.delete_from_source_pool',
+    params: { ...adminA, poolKey: 'userPool', fieldHandle: poolFieldHandle2, confirmGlobalCascade: true },
+  }, exec);
+  assert.equal(poolDelOk.ok, true);
+  assert.deepEqual(poolDelOk.impactedFixedForms, ['personalMemberForm(101)']);
+  assert.match(approvals.at(-1), /personalMemberForm\(101\)/);
+
+  // 6. Carousel safe workflows: channel-typed handles + zero-regex state-aware no-op guard + single-ID wire path.
+  const miniSlides = await read1.execute({ ...adminA, op: 'infoApp.homeSlide.list', params: { shId: '101', slideType: 0 } }, exec);
+  const webSlides = await read1.execute({ ...adminA, op: 'infoApp.homeSlide.list', params: { shId: '101', slideType: 1 } }, exec);
+  const miniSlideHandle = miniSlides.handles.find(h => h.kind === 'miniapp_home_slide' && h.id === '555')?.handle;
+  const webSlideHandle = webSlides.handles.find(h => h.kind === 'web_home_slide' && h.id === '556')?.handle;
+  assert.ok(miniSlideHandle && webSlideHandle);
+  // Wrong channel handle blocked!
+  await assert.rejects(
+    () => wf1.execute({ name: 'workflow.carousel.set_status', params: { ...adminA, channel: 'miniapp_home', targetStatus: 'offline', slideHandle: webSlideHandle } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // Zero-regex no-op guard: slide 555 is currently online (1), requesting targetStatus="online" is blocked!
+  await assert.rejects(
+    () => wf1.execute({ name: 'workflow.carousel.set_status', params: { ...adminA, channel: 'miniapp_home', targetStatus: 'online', slideHandle: miniSlideHandle } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  const slideOffRes = await wf1.execute({
+    name: 'workflow.carousel.set_status',
+    params: { ...adminA, channel: 'miniapp_home', targetStatus: 'offline', slideHandle: miniSlideHandle },
+  }, exec);
+  assert.equal(slideOffRes.ok, true);
+  assert.equal(slideOffRes.beforeStatus, '1');
+  assert.equal(slideOffRes.afterStatus, '0');
+  // Publish routes web_view_carousel to infoApp.web.addArticleToViewCarousel (never homeSlide.add)!
+  const pubWebRes = await wf1.execute({
+    name: 'workflow.carousel.publish',
+    params: { ...adminA, channel: 'web_view_carousel', articleId: '777' },
+  }, exec);
+  assert.equal(pubWebRes.ok, true);
+  assert.equal(calls.at(-1).path, '/admin/infoApp/web/addArticleToViewCarousel');
+  // Delete builds exact single-ID path /admin/infoApp/homeSlide/555/delete!
+  const miniSlides2 = await read1.execute({ ...adminA, op: 'infoApp.homeSlide.list', params: { shId: '101', slideType: 0 } }, exec);
+  const miniSlideHandle2 = miniSlides2.handles[0].handle;
+  const delSlideRes = await wf1.execute({
+    name: 'workflow.carousel.delete',
+    params: { ...adminA, channel: 'miniapp_home', slideHandle: miniSlideHandle2 },
+  }, exec);
+  assert.equal(delSlideRes.ok, true);
+  assert.equal(calls.at(-1).path, '/admin/infoApp/homeSlide/555/delete');
+
+  // 7. Raw xhy_write upgraded with targetHandle, intentSpec, state-aware no-op, and write risk-tier confirmation.
+  // Slide 555 is now offline (0): raw xhy_write with publishStatus=0 is blocked by zero-regex state-aware no-op guard!
+  const miniSlides3 = await read1.execute({ ...adminA, op: 'infoApp.homeSlide.list', params: { shId: '101', slideType: 0 } }, exec);
+  const miniSlideHandle3 = miniSlides3.handles[0].handle;
+  await assert.rejects(
+    () => write1.execute({
+      ...adminA, op: 'infoApp.homeSlide.online', task: '撤下小程序首页轮播文章',
+      params: { id: '555', publishStatus: 0 }, targetHandle: miniSlideHandle3,
+    }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // Raw xhy_write with targetHandle auto-binds beforeReadId and succeeds on valid 0 -> 1 transition!
+  const rawSlideOn = await write1.execute({
+    ...adminA, op: 'infoApp.homeSlide.online', task: '上线小程序首页轮播文章',
+    params: { id: '555', publishStatus: 1 }, targetHandle: miniSlideHandle3,
+    intentSpec: { channel: 'miniapp_home', direction: 'online' },
+  }, exec);
+  assert.equal(rawSlideOn.ok, true);
+  // Write risk-tier confirmation: notify & mixed-negation ordinary writes CANNOT execute silently when approval is denied!
+  approvalDecision = 'denied';
+  const nRisk = calls.length;
+  await assert.rejects(
+    () => write1.execute({
+      ...adminA, op: 'declaration.noticeExpertComment', task: '通知专家评审',
+      params: { declarationId: '1' },
+    }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => write1.execute({
+      ...adminA, op: 'declaration.expert.score.category.update', task: '修改专家评审类别名称，不要新增专家评审打分类别',
+      params: { id: '504', declarationId: '1', name: '技术指标(修订)' },
+    }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.equal(calls.length, nRisk);
+});
+
+test('C1, C4, C13: enriched catalog splits mega-domains, collapses duplicate clones, indexes console page trees, supports structured entity/action/page/channel queries, surfaces distinguishFrom cards, and resolves colloquial paraphrases', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const rt = createRuntime({ credRoot, stateDir, protectFn: fakeProtect });
+  const [find] = createXhyTools(rt);
+
+  // 1. Mega-domain cleanup: system split cleanly below 200 endpoints and comment.delete moved out of branch.
+  const sysTable = await find.execute({ mode: 'domain', domain: 'system' });
+  const sysCount = Number(sysTable.match(/count=(\d+)/)?.[1] || 0);
+  assert.ok(sysCount > 0 && sysCount < 200, `expected system domain < 200, got ${sysCount}`);
+  const expertTable = await find.execute({ mode: 'domain', domain: 'expert' });
+  assert.match(expertTable, /expert\.save:/);
+  assert.equal(rt.catalog.lookup({ op: 'comment.delete' })?.domain, 'article');
+
+  // 2. Real console page-tree browsing narrows 2080 endpoints down to page-scoped canonical ops.
+  const pageOverview = await find.execute({ mode: 'pages' });
+  assert.match(pageOverview, /^mode=pages .*totalPages=\d+/);
+  assert.match(pageOverview, /项目评审/);
+  const declPage = await find.execute({ mode: 'pages', page: '项目评审/项目申报记录' });
+  assert.match(declPage, /## 项目评审\/项目申报记录/);
+  assert.match(declPage, /declaration\./);
+  assert.match(await find.execute({ mode: 'pages', domain: 'system' }), /^用法/);
+
+  // 3. Structured facet search (entity, action, page, channel) returns exact canonical targets + distinguishFrom cards.
+  const compAdmin = JSON.parse(await find.execute({ entity: 'company_admin', action: 'update', includeDetails: true }));
+  assert.equal(compAdmin.items[0]?.id, 'workflow.company_admin.transfer');
+  assert.equal(compAdmin.items[1]?.id, 'user.manage.changeCompanyAdmin');
+  assert.equal(compAdmin.items[1]?.entity, 'company_admin');
+  assert.match(compAdmin.items[1]?.distinguishFrom || '', /chamber_admin\.updateAdmin/);
+
+  const billingDel = JSON.parse(await find.execute({ entity: 'activity_billing_ratio', action: 'delete', includeDetails: true }));
+  assert.equal(billingDel.items[0]?.id, 'signUp.deleteBillingRatio');
+  assert.match(billingDel.items[0]?.distinguishFrom || '', /signUp\.updateFeeOnline/);
+
+  const webCarousel = JSON.parse(await find.execute({ entity: 'web_carousel', channel: 'web', includeDetails: true }));
+  assert.ok(webCarousel.items.some(i => i.id === 'infoApp.web.addArticleToViewCarousel'));
+  assert.ok(webCarousel.items.every(i => !i.id.startsWith('infoApp.homeSlide.')));
+
+  const pageScoped = JSON.parse(await find.execute({ page: '项目评审/项目申报记录', action: 'export', includeDetails: true }));
+  assert.ok(pageScoped.items.length > 0 && pageScoped.items.every(i => i.pages?.some(p => p.includes('项目申报记录'))));
+
+  // 4. Duplicate collapsing hides redundant _2/_3 clones in search while preserving exact ID lookup.
+  const prizeSearch = JSON.parse(await find.execute({ query: '查询活动奖项和奖品列表', includeDetails: true, limit: 3 }));
+  assert.equal(prizeSearch.items[0]?.id, 'activity_prize.list');
+  assert.equal(prizeSearch.items.filter(i => i.id.startsWith('activity_prize.list')).length, 1);
+  assert.equal(JSON.parse(await find.execute({ ops: ['activity_prize.list_2'] })).items[0]?.id, 'activity_prize.list_2');
+
+  // 5. Concept-normalized BM25 hits completely rephrased colloquial queries on the first try.
+  for (const [q, expected] of [
+    ['把这个企业的后台号换给李四', 'user.manage.changeCompanyAdmin'],
+    ['把王五踢出初审流程组', 'process.saveGroupUser'],
+    ['停掉这个活动早鸟票收费档位', 'signUp.updateFeeOnline'],
+    ['把这篇资讯顶到小程序首屏焦点图', 'infoApp.homeSlide.add'],
+    ['看看有哪些领证申请等着批', 'cert.auditList'],
+    ['拉一份各企业报名人数汇总表', 'activity_user.exportCompanySignStat'],
+  ]) {
+    const res = JSON.parse(await find.execute({ query: q, includeDetails: true }));
+    assert.equal(res.items[0]?.id, expected, q);
+  }
+});
+
+test('C4, C5, C13: Round-7 fixes enforce groupUserList fail-closed preservation, interrogative read/write boundary, structured-filter intersection, exact entity matching, complete page tree with unknown split, and structured distinguish exclusion', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [];
+  let failShapeGroupDetail = false;
+  let groupMembers = [{ userId: '101', name: '甲' }, { userId: '102', name: '乙' }];
+  const rt = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      const parsed = new URL(url);
+      const body = init?.body ? JSON.parse(init.body) : {};
+      calls.push({ method: init?.method || 'GET', path: parsed.pathname, body });
+      if (parsed.pathname === '/admin/process/userGroupList') {
+        const t = Number(parsed.searchParams.get('type'));
+        return Response.json({ errno: 0, data: { list: t === 0 ? [{ id: '12', groupName: '初审组' }] : [], count: t === 0 ? 1 : 0 } });
+      }
+      if (parsed.pathname === '/admin/process/groupDetail') {
+        if (failShapeGroupDetail) return Response.json({ errno: 0, data: { id: '12', groupName: '初审组' } });
+        return Response.json({ errno: 0, data: { id: '12', groupName: '初审组', groupUserList: groupMembers.map(u => ({ ...u })) } });
+      }
+      if (parsed.pathname === '/admin/process/saveGroupUser') {
+        groupMembers = (body.users || []).map(u => ({ userId: String(u.userId), name: u.name || '' }));
+        return Response.json({ errno: 0, data: true });
+      }
+      return Response.json({ errno: 0, data: true });
+    },
+  });
+  rt.credStore.saveAdminSession({ shId: '101', branchId: '0', adminId: '88', chamberName: '测试协会', token: 'admin-88', version: '5.10.0' });
+  const [find, read, write, , wf] = createXhyTools({ ...rt, requestApproval: async () => 'allowed-once' });
+  const exec = { agent: { id: 'round7-test' }, callId: 'r7' };
+  const adminA = { shId: '101', branchId: '0', adminId: '88' };
+
+  // 1. P0 groupUserList preservation via live groupId fetch AND fail-closed when member array is absent.
+  const addById = await wf.execute({
+    name: 'workflow.approval_group.add_members',
+    params: { ...adminA, groupId: '12', addUsers: [{ userId: '103', name: '丙' }] },
+  }, exec);
+  assert.equal(addById.ok, true);
+  assert.deepEqual(addById.diff, { before: ['101', '102'], after: ['101', '102', '103'], added: ['103'], removed: [] });
+  assert.deepEqual(groupMembers.map(u => u.userId), ['101', '102', '103']);
+  failShapeGroupDetail = true;
+  const gMissingShape = await read.execute({ ...adminA, op: 'process.groupDetail', params: { id: '12' } }, exec);
+  const badHandle = gMissingShape.handles.find(h => h.kind === 'approval_group')?.handle;
+  await assert.rejects(
+    () => wf.execute({ name: 'workflow.approval_group.add_members', params: { ...adminA, groupHandle: badHandle, addUsers: [{ userId: '104' }] } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  failShapeGroupDetail = false;
+
+  // 2. P0 interrogative read query NEVER recommends or executes destructive writes.
+  const qAsk = '这份项目申请现在交给哪几位专家评了';
+  const qFound = JSON.parse(await find.execute({ query: qAsk, includeDetails: true, limit: 3 }));
+  assert.equal(qFound.scope?.intent, 'read');
+  assert.equal(qFound.items[0]?.id, 'declaration.expert.getRoundsByRecordId');
+  assert.ok(qFound.items.every(i => i.effect === 'read'));
+  const callsBeforeWrite = calls.length;
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'declaration.expert.finishExpertComment', task: qAsk, params: { recordId: '1' } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.equal(calls.length, callsBeforeWrite);
+
+  // 3. P1 structured filters intersect with fieldDiscovery & taskRoute, never bypassing business-scope guards.
+  const fq = '删除活动报名用的个人字段池手机号，仅限本次活动';
+  const fDel = JSON.parse(await find.execute({ query: fq, action: 'delete', includeDetails: true }));
+  assert.equal(fDel.items[0]?.id, 'form.delete');
+  const fConflict = JSON.parse(await find.execute({ query: fq, entity: 'source_pool_field', includeDetails: true }));
+  assert.equal(fConflict.items.length, 0);
+  assert.match(fConflict.note || '', /冲突/);
+  const fPage = JSON.parse(await find.execute({ query: fq, page: '活动管理/参会者列表', includeDetails: true }));
+  assert.ok(fPage.items.every(i => i.id !== 'activity_user.batchDelete'));
+
+  // 4. P1 exact canonical entity matching (member does not swallow member_fee/member_cert/member_offer).
+  const strictMember = rt.catalog.find({ entity: 'member', limit: 15 });
+  assert.ok(strictMember.items.every(e => (e.entity || e.evidence?.entity) === 'member'));
+  assert.ok(strictMember.totalMatched < 200);
+
+  // 5. P1 catalog facets, multi-action addrelease, complete page tree, unknown-vs-write split, and structured distinguish exclusion.
+  const slideEdit = await find.execute({ mode: 'pages', page: '信息发布/编辑首页轮播' });
+  assert.match(slideEdit, /addrelease/);
+  const impFiles = await find.execute({ mode: 'pages', page: '平台版块/重要文件' });
+  assert.match(impFiles, /read=0 write=0 unknown=4 total=4/);
+  assert.equal(rt.catalog.lookup({ op: 'form.deleteByFieldName' })?.evidence?.facets?.action, 'delete');
+  assert.equal(rt.catalog.lookup({ op: 'declaration.detail' })?.evidence?.facets?.action, 'read');
+  assert.equal(rt.catalog.lookup({ op: 'mms.declaration.recordDetail' })?.evidence?.facets?.action, 'read');
+  assert.equal(rt.catalog.lookup({ op: 'addrelease' })?.evidence?.entity, 'miniapp_carousel');
+  assert.deepEqual(rt.catalog.lookup({ op: 'addrelease' })?.evidence?.facets?.actions, ['create', 'update']);
+  const rmExpert = JSON.parse(await find.execute({ query: '这份项目申报不需要王老师来评了，把他从已分配的专家里移除', includeDetails: true }));
+  assert.equal(rmExpert.items[0]?.id, 'declaration.removeExpertToRecord');
+  assert.ok(rmExpert.items.every(i => i.id !== 'declaration.expert.deleteGroup'));
+});
+
+test('C4, C5, C13: Round-8 fixes enforce P0-1 source-pool non-delete safety and annual-event dynamic form guard, P0-2 lock-internal live re-fetch preserving web-console concurrent edits, P1-1 historical interrogative read safety, P1-2/P1-3 orthogonal sideEffects without false ordinary-write popups, P1-4 execution-layer distinguish guard, and P1-5 frontend-only write isolation on read queries', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [];
+  const approvals = [];
+  let approvalDecision = 'allowed-once';
+  let groupMembers = [{ userId: '101', name: '甲' }, { userId: '102', name: '乙' }];
+  let adminIdentities = [{ branchId: 0, adminRoleIds: [1] }];
+  const rt = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      const parsed = new URL(url);
+      const rawBody = init?.body ? String(init.body) : '';
+      const body = !rawBody ? {}
+        : (rawBody.trim().startsWith('{') || rawBody.trim().startsWith('[') ? JSON.parse(rawBody) : Object.fromEntries(new URLSearchParams(rawBody)));
+      calls.push({ method: init?.method || 'GET', path: parsed.pathname, body });
+      if (parsed.pathname === '/admin/process/userGroupList') {
+        const t = Number(parsed.searchParams.get('type'));
+        return Response.json({ errno: 0, data: { list: t === 0 ? [{ id: '12', groupName: '初审组' }] : [], count: t === 0 ? 1 : 0 } });
+      }
+      if (parsed.pathname === '/admin/process/groupDetail') {
+        return Response.json({ errno: 0, data: { id: '12', groupName: '初审组', groupUserList: groupMembers.map(u => ({ ...u })) } });
+      }
+      if (parsed.pathname === '/admin/process/saveGroupUser') {
+        groupMembers = (body.users || []).map(u => ({ userId: String(u.userId), name: u.name || '' }));
+        return Response.json({ errno: 0, data: true });
+      }
+      if (parsed.pathname === '/admin/chamber_admin/adminList') {
+        return Response.json({ errno: 0, data: { list: [{ userId: '809', username: '张三', isAdmin: 1, identityList: adminIdentities.map(i => ({ ...i })) }] } });
+      }
+      if (parsed.pathname === '/admin/chamber_admin/updateAdmin') {
+        adminIdentities = (body.identityList || []).map(i => ({ ...i }));
+        return Response.json({ errno: 0, data: true });
+      }
+      if (parsed.pathname === '/admin/chamberConfig/formConfig') {
+        return Response.json({ errno: 0, data: { memberPool: 10, userPool: 20, companyPool: 30, personalMemberForm: 101 } });
+      }
+      if (parsed.pathname === '/admin/form/pageWithAnswer') {
+        return Response.json({ errno: 0, data: [{ id: 1, pageFieldAnswers: [{ fields: [{ id: '201', formId: 20, pageId: 1, fieldName: '手机号', fixed: false }] }] }] });
+      }
+      return Response.json({ errno: 0, data: true });
+    },
+  });
+  rt.credStore.saveAdminSession({ shId: '101', branchId: '0', adminId: '88', chamberName: '测试协会', token: 'admin-88', version: '5.10.0' });
+  const [find, read, write, , wf] = createXhyTools({ ...rt, requestApproval: async ({ reason }) => { approvals.push(reason); return approvalDecision; } });
+  const exec = { agent: { id: 'round8-test' }, callId: 'r8' };
+  const adminA = { shId: '101', branchId: '0', adminId: '88' };
+
+  // 1. P0-1: source_pool_field non-delete tasks return form.save/form.isRequired (never cascade delete!), and annual-event registration blocks userPool delete.
+  for (const [q, exp] of [['新增单位字段池地址', 'form.save'], ['修改个人字段池的手机号', 'form.save'], ['个人字段池手机号设为必填', 'form.isRequired']]) {
+    const r = JSON.parse(await find.execute({ query: q, entity: 'source_pool_field', includeDetails: true }));
+    assert.equal(r.items[0]?.id, exp, q);
+    assert.ok(r.items.every(i => i.id !== 'workflow.field.delete_from_source_pool'), q);
+  }
+  const cfgRec = await read.execute({ ...adminA, op: 'chamberConfig.formConfig' }, exec);
+  const poolRec = await read.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '20' } }, exec);
+  await assert.rejects(
+    () => write.execute({
+      ...adminA, op: 'form.delete', task: '删除年会报名里的个人字段池手机号',
+      params: { id: '201' }, configReadId: cfgRec.readReceiptId, beforeReadId: poolRec.readReceiptId, poolKey: 'userPool',
+    }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+
+  // 2. P0-2: lock-internal live re-fetch preserves concurrent web-console edits on BOTH approval group AND admin branches!
+  const gSnap = await read.execute({ ...adminA, op: 'process.groupDetail', params: { id: '12' } }, exec);
+  const gHandle = gSnap.handles.find(h => h.kind === 'approval_group')?.handle;
+  // Simulate concurrent web-console user adding member 104 after gSnap!
+  groupMembers.push({ userId: '104', name: '丁' });
+  const addRes = await wf.execute({
+    name: 'workflow.approval_group.add_members',
+    params: { ...adminA, groupHandle: gHandle, addUsers: [{ userId: '103', name: '丙' }] },
+  }, exec);
+  assert.equal(addRes.ok, true);
+  assert.deepEqual(addRes.diff.before, ['101', '102', '104']);
+  assert.deepEqual(addRes.diff.after, ['101', '102', '104', '103']);
+  assert.deepEqual(groupMembers.map(u => u.userId), ['101', '102', '104', '103']);
+  assert.match(approvals.at(-1), /外部新增\[104\]/);
+
+  const admSnap = await read.execute({ ...adminA, op: 'chamber_admin.adminList', params: {} }, exec);
+  const admHandle = admSnap.handles.find(h => h.kind === 'assoc_admin' && h.id === '809')?.handle;
+  // Simulate concurrent web-console user granting branch 7 after admSnap!
+  adminIdentities.push({ branchId: 7, adminRoleIds: [22] });
+  const grantRes = await wf.execute({
+    name: 'workflow.admin.grant_branches',
+    params: { ...adminA, userHandle: admHandle, grants: [{ branchId: 9, adminRoleIds: [35] }] },
+  }, exec);
+  assert.equal(grantRes.ok, true);
+  assert.deepEqual(grantRes.diff.afterBranches, ['0', '7', '9']);
+  assert.match(approvals.at(-1), /外部新增分支\[7\]/);
+
+  // 3. P1-1: historical export & review-completion questions stay strictly read-only and block xhy_write!
+  for (const [q, expTop] of [
+    ['今天谁导出了会员名单', 'home.exportTaskList'],
+    ['上次导出了哪些会员', 'home.exportTaskList'],
+    ['昨天导出的报名表在哪儿', 'home.exportTaskList'],
+    ['项目评审轮次结束了没', 'declaration.expert.getRoundsByRecordId'],
+  ]) {
+    const r = JSON.parse(await find.execute({ query: q, includeDetails: true }));
+    assert.equal(r.scope?.intent, 'read', q);
+    assert.equal(r.items[0]?.id, expTop, q);
+    assert.ok(r.items.every(i => i.effect === 'read'), q);
+  }
+  const nBeforeHist = calls.length;
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'user.getUserListForExport', task: '今天谁导出了会员名单', params: {} }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.equal(calls.length, nBeforeHist);
+
+  // 4. P1-2 & P1-3: orthogonal sideEffects — ordinary writes execute directly with ZERO confirmation popups, while real external_notify still prompts; pay_notify.updateOfflinePay wins audit & pay_notify.reject is blocked on confirm-paid!
+  const payConfirm = JSON.parse(await find.execute({ query: '确认这笔线下支付已到账', entity: 'invoice_order', action: 'audit', includeDetails: true }));
+  assert.equal(payConfirm.items[0]?.id, 'workflow.offline_pay.confirm');
+  assert.equal(payConfirm.items[1]?.id, 'pay_notify.updateOfflinePay');
+  assert.ok(payConfirm.items.every(i => i.id !== 'pay_notify.reject'));
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'pay_notify.reject', task: '确认这笔线下支付已到账', params: { id: '500' } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  // Set approvalDecision='denied' to prove ordinary writes NEVER prompt for confirmation!
+  approvalDecision = 'denied';
+  const approvalsBeforeOrdinary = approvals.length;
+  for (const [op, params, task] of [
+    ['group.create', { groupName: '新分组' }, '新增通知用户组'],
+    ['group.update', { id: '1', groupName: '改名分组' }, '更新通知用户组'],
+    ['home.process_user_birthday', { id: '1' }, '更新会员生日提醒处理状态'],
+    ['activity_user.updateReminder', { ids: '1', reminder: '准时参会' }, '修改报名人员提醒内容'],
+    ['sms.updateSmsCloseById', { id: '1', status: 0 }, '关闭指定类型短信通知开关'],
+  ]) {
+    const res = await write.execute({ ...adminA, op, params, task }, exec);
+    assert.equal(res.ok, true, `ordinary write ${op} must execute directly without confirmation popup`);
+  }
+  assert.equal(approvals.length, approvalsBeforeOrdinary, 'ordinary writes must trigger 0 confirmation dialogs');
+  // Meanwhile a real source-verified external_notify endpoint MUST still prompt and reject when denied!
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'declaration.noticeExpertComment', task: '通知专家评审', params: { declarationId: '1' } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  approvalDecision = 'allowed-once';
+
+  // 5. P1-4: execution-layer distinguish guard blocks cross-object writes even if model passes wrong op!
+  const nBeforeCross = calls.length;
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'activity.live.updatePhotoTime', task: '活动照常举办，线上报名入口今天就关掉', params: { activityId: '1' } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'expertExtract.markAvoided', task: '沿用昨天那条专家抽签记录再抽一轮', params: { id: '1' } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  assert.equal(calls.length, nBeforeCross);
+
+  // 6. P1-5: read query excludes frontend-only delete entry declaration.removeExpertToRecord and surfaces declaration.expert.getRoundsByRecordId!
+  const p15 = JSON.parse(await find.execute({ query: '这条项目申报目前指派了哪几位专家来评审', includeDetails: true }));
+  assert.equal(p15.scope?.intent, 'read');
+  assert.equal(p15.items[0]?.id, 'declaration.expert.getRoundsByRecordId');
+  assert.ok(p15.items.every(i => i.id !== 'declaration.removeExpertToRecord'));
+});
+
+test('C4, C5, C13: Round-9 fixes — field attribute vs delete, offline pay payStatus direction, post-confirm live drift guard, contract-derived requiredParams, DML-level sideEffects, and typed handle invariants', async () => {
+  const { credRoot, stateDir, fakeProtect } = makeTempEnv();
+  const calls = [], approvals = [];
+  let approvalDecision = 'allowed-once';
+  let onApprovalHook = null;
+  let personalGroupName = '个人初审组';
+  let personalGroupMembers = [{ userId: '101', name: '甲', isLeader: false, isChecker: false }, { userId: '102', name: '乙', isLeader: false, isChecker: false }];
+  let companyGroupMembers = [{ userId: '601', name: '单位甲' }];
+  let adminIdentities = [{ branchId: 0, adminRoleIds: [11] }, { branchId: 8, adminRoleIds: [34] }];
+  const rt = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      const parsed = new URL(url);
+      const body = init?.body && typeof init.body === 'string' && init.body.startsWith('{') ? JSON.parse(init.body) : null;
+      calls.push({ path: parsed.pathname, method: init?.method || 'GET', body, search: parsed.search });
+      // C13: match real Java ProcessUserGroupBo (NO type field on groupDetail!) and real process.userGroupList(type=0/1).
+      if (parsed.pathname === '/admin/process/userGroupList') {
+        const t = Number(parsed.searchParams.get('type'));
+        if (t === 1) return Response.json({ errno: 0, data: { list: [{ id: '22', groupName: '单位初审组' }], count: 1 } });
+        if (t === 0) return Response.json({ errno: 0, data: { list: [{ id: '12', groupName: personalGroupName }], count: 1 } });
+        return Response.json({ errno: 0, data: { list: [], count: 0 } });
+      }
+      if (parsed.pathname === '/admin/process/groupDetail') {
+        const gid = parsed.searchParams.get('id');
+        if (gid === '22') {
+          return Response.json({ errno: 0, data: { id: '22', groupName: '单位初审组', groupUserList: companyGroupMembers.map(u => ({ ...u })) } });
+        }
+        if (gid === '99') {
+          return Response.json({ errno: 0, data: { id: '99', groupName: '未知类型组', groupUserList: [] } });
+        }
+        return Response.json({ errno: 0, data: { id: '12', groupName: personalGroupName, groupUserList: personalGroupMembers.map(u => ({ ...u })) } });
+      }
+      if (parsed.pathname === '/admin/process/saveGroupUser') {
+        if (String(body?.groupId) === '22') {
+          companyGroupMembers = (body.users || []).map(u => ({ userId: String(u.userId), name: u.name || '' }));
+        } else {
+          if (body?.groupName) personalGroupName = body.groupName;
+          personalGroupMembers = (body.users || []).map(u => ({ userId: String(u.userId), name: u.name || '', isLeader: Boolean(u.isLeader), isChecker: Boolean(u.isChecker) }));
+        }
+        return Response.json({ errno: 0, data: true });
+      }
+      if (parsed.pathname === '/admin/chamber_admin/adminList') {
+        return Response.json({ errno: 0, data: { list: [{ userId: '809', username: '张三', isAdmin: 1, identityList: adminIdentities.map(i => ({ ...i })) }] } });
+      }
+      if (parsed.pathname === '/admin/chamber_admin/updateAdmin') {
+        adminIdentities = (body?.identityList || []).map(i => ({ ...i }));
+        return Response.json({ errno: 0, data: true });
+      }
+      if (parsed.pathname === '/admin/user/manage/getCompanyList') {
+        return Response.json({ errno: 0, data: { list: [{ id: '601', companyName: '单位甲' }, { id: '602', companyName: '单位乙' }] } });
+      }
+      if (parsed.pathname === '/admin/user/manage/getPersonList') {
+        return Response.json({ errno: 0, data: { list: [{ id: '103', username: '丙' }, { id: '104', username: '丁' }] } });
+      }
+      if (parsed.pathname === '/admin/chamberConfig/formConfig') {
+        return Response.json({ errno: 0, data: { memberPool: 10, userPool: 20, companyPool: 30, personalMemberForm: 101 } });
+      }
+      if (parsed.pathname === '/admin/form/pageWithAnswer') {
+        const fid = parsed.searchParams.get('formId');
+        if (fid === '20') {
+          return Response.json({ errno: 0, data: [{ id: 1, pageFieldAnswers: [{ fields: [{ id: '201', formId: 20, pageId: 1, fieldName: '手机号', fixed: false }] }] }] });
+        }
+        return Response.json({
+          errno: 0,
+          data: [{ id: 1, pageFieldAnswers: [{ fields: [
+            { id: '301', formId: 101, pageId: 1, fieldName: '手机号', refId: 201, fixed: false },
+            { id: '302', formId: 101, pageId: 1, fieldName: '邮箱', refId: 202, fixed: false },
+          ] }] }],
+        });
+      }
+      if (parsed.pathname === '/admin/infoApp/homeSlide/list') {
+        return Response.json({ errno: 0, data: { list: [{ id: '301', slideTitle: '首屏图1', slideType: 0, publishStatus: 1 }] } });
+      }
+      return Response.json({ errno: 0, data: true });
+    },
+  });
+  rt.credStore.saveAdminSession({ shId: '101', branchId: '0', adminId: '88', chamberName: '测试协会', token: 'admin-88', version: '5.10.0' });
+  const [find, read, write, , wf] = createXhyTools({
+    ...rt,
+    requestApproval: async ({ reason }) => {
+      approvals.push(reason);
+      if (onApprovalHook) await onApprovalHook(reason);
+      return approvalDecision;
+    },
+  });
+  const exec = { agent: { id: 'round9-test' }, callId: 'r9' };
+  const adminA = { shId: '101', branchId: '0', adminId: '88' };
+
+  // 1. P0-1: canceling field requiredness ("去掉...必填限制/校验") NEVER routes to or allows form.delete / delete_from_source_pool.
+  for (const [q, extra] of [
+    ['去掉个人字段池手机号的必填要求', {}],
+    ['去掉个人字段池的手机号必填限制', {}],
+    ['去掉个人字段池手机号的必填校验', {}],
+    ['去掉个人字段池的手机号必填限制', { entity: 'source_pool_field' }],
+    ['去掉个人字段池手机号的必填校验', { entity: 'source_pool_field' }],
+  ]) {
+    const r = JSON.parse(await find.execute({ query: q, ...extra, includeDetails: true }));
+    assert.equal(r.items[0]?.id, 'form.isRequired', `${q} ${JSON.stringify(extra)}`);
+    assert.ok(r.items.every(i => i.id !== 'form.delete' && i.id !== 'workflow.field.delete_from_source_pool'), q);
+  }
+  const cfgRec = await read.execute({ ...adminA, op: 'chamberConfig.formConfig' }, exec);
+  const poolRec = await read.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '20' } }, exec);
+  // Executing form.isRequired rejects omitted `required` (backend default=1!) and opposite `required=true`, and succeeds cleanly with `required=false`!
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'form.isRequired', task: '去掉个人字段池的手机号必填限制', params: { id: '201' } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  await assert.rejects(
+    () => write.execute({ ...adminA, op: 'form.isRequired', task: '去掉个人字段池的手机号必填限制', params: { id: '201', required: true } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  const apBeforeReq = approvals.length;
+  const reqRes = await write.execute({
+    ...adminA, op: 'form.isRequired', task: '去掉个人字段池的手机号必填限制',
+    params: { id: '201', required: false },
+  }, exec);
+  assert.equal(reqRes.ok, true);
+  assert.equal(approvals.length, apBeforeReq);
+  // Independently blocks form.delete even with valid pool receipts & approval!
+  await assert.rejects(
+    () => write.execute({
+      ...adminA, op: 'form.delete', task: '去掉个人字段池的手机号必填限制',
+      params: { id: '201' }, configReadId: cfgRec.readReceiptId, beforeReadId: poolRec.readReceiptId, poolKey: 'userPool',
+    }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+
+  // 2. P0-2 & Round-10 P0-1: offline payment direction ranking, batch reject support, payStatus guard, and single-purpose safe workflows.
+  for (const [q, extra, expTop, forbidden] of [
+    ['把这笔对公转账设为已支付', { entity: 'invoice_order', action: 'audit' }, 'workflow.offline_pay.confirm', 'workflow.offline_pay.terminate'],
+    ['这笔线下支付没收到钱，请让对方重新上传凭证', { entity: 'invoice_order', action: 'audit' }, 'workflow.offline_pay.reject_for_edit', 'workflow.offline_pay.confirm'],
+    ['驳回的对公转账这次确认到账', {}, 'workflow.offline_pay.confirm', 'pay_notify.reject'],
+    ['批量驳回这些对公转账', {}, 'pay_notify.batchAuditOfflinePay', 'workflow.offline_pay.reject_for_edit'],
+  ]) {
+    const r = JSON.parse(await find.execute({ query: q, ...extra, includeDetails: true }));
+    assert.equal(r.items[0]?.id, expTop, q);
+    assert.ok(r.items[0]?.id !== forbidden, q);
+  }
+  const callsBeforePayBad = calls.length;
+  for (const [task, payStatus] of [
+    ['确认这笔线下支付已到账', -4],
+    ['确认这笔线下支付已到账', -3],
+    ['这笔对公转账审核通过', -4],
+    ['驳回这笔对公转账', 1],
+    ['终止这笔对公转账', 1],
+  ]) {
+    await assert.rejects(
+      () => write.execute({ ...adminA, op: 'pay_notify.updateOfflinePay', task, params: { notifyId: '501', payStatus } }, exec),
+      { code: 'WRITE_TARGET_UNVERIFIED' },
+    );
+  }
+  assert.equal(calls.length, callsBeforePayBad, 'opposite payStatus must send 0 HTTP requests');
+  // Valid confirm-paid executes directly with ZERO popup; batch reject (-4) is allowed cleanly!
+  const apBeforePayOk = approvals.length;
+  const payOk = await write.execute({
+    ...adminA, op: 'pay_notify.updateOfflinePay', task: '确认这笔线下支付已到账',
+    params: { notifyId: '501', payStatus: 1 },
+  }, exec);
+  assert.equal(payOk.ok, true);
+  assert.equal(approvals.length, apBeforePayOk);
+  const batchRejectOk = await write.execute({
+    ...adminA, op: 'pay_notify.batchAuditOfflinePay', task: '批量驳回这些对公转账',
+    params: { notifyIds: '501,502', payStatus: -4, tips: '凭证不全' },
+  }, exec);
+  assert.equal(batchRejectOk.ok, true);
+  // Single-purpose offline pay workflows bind exact payStatus and reject conflicting payStatus overrides.
+  await assert.rejects(
+    () => wf.execute({ name: 'workflow.offline_pay.confirm', params: { ...adminA, notifyId: '502', payStatus: -4 } }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  const wfConfirm = await wf.execute({ name: 'workflow.offline_pay.confirm', params: { ...adminA, notifyId: '502' } }, exec);
+  assert.equal(wfConfirm.ok, true);
+  assert.equal(wfConfirm.payStatus, 1);
+  const wfReject = await wf.execute({ name: 'workflow.offline_pay.reject_for_edit', params: { ...adminA, notifyId: '503', tips: '凭证模糊' } }, exec);
+  assert.equal(wfReject.ok, true);
+  assert.equal(wfReject.payStatus, -4);
+  const wfTerm = await wf.execute({ name: 'workflow.offline_pay.terminate', params: { ...adminA, notifyId: '504' } }, exec);
+  assert.equal(wfTerm.ok, true);
+  assert.equal(wfTerm.payStatus, -3);
+
+  // 3. P0-3 + P1-6 + carousel hide: interrogative/list read queries NEVER recommend or execute writes, and "先隐藏，过几天再上" routes to homeSlide.online(0).
+  for (const [q, badOp] of [
+    ['专家评审到底结束没有', 'declaration.expert.finishExpertComment'],
+    ['帮我找下昨天导出会员名单的那条任务', 'user.getUserListForExport'],
+    ['上周导出的那份会员名单还能下载不', 'user.getUserListForExport'],
+    ['给我一份已经分配完评审组的申报材料清单', 'declaration.materialVerify'],
+  ]) {
+    const r = JSON.parse(await find.execute({ query: q, includeDetails: true }));
+    assert.equal(r.scope?.intent, 'read', q);
+    assert.ok(r.items.every(i => i.effect === 'read'), q);
+    await assert.rejects(
+      () => write.execute({ ...adminA, op: badOp, task: q, params: {} }, exec),
+      { code: 'WRITE_TARGET_UNVERIFIED' },
+    );
+  }
+  const hideRes = JSON.parse(await find.execute({ query: '小程序首页第一张轮播先隐藏，过几天再上', includeDetails: true }));
+  assert.equal(hideRes.items[0]?.id, 'infoApp.homeSlide.online');
+  assert.ok(hideRes.items.every(i => i.id !== 'infoApp.homeSlide.add' && i.id !== 'infoApp.homeSlide._id_.delete'));
+  const slideListRec = await read.execute({ ...adminA, op: 'infoApp.homeSlide.list', params: { slideType: 0 } }, exec);
+  await assert.rejects(
+    () => write.execute({
+      ...adminA, op: 'infoApp.homeSlide.online', task: '小程序首页第一张轮播先隐藏，过几天再上',
+      params: { id: '301', publishStatus: 1 }, beforeReadId: slideListRec.readReceiptId,
+    }, exec),
+    { code: 'WRITE_TARGET_UNVERIFIED' },
+  );
+  const hideWrite = await write.execute({
+    ...adminA, op: 'infoApp.homeSlide.online', task: '小程序首页第一张轮播先隐藏，过几天再上',
+    params: { id: '301', publishStatus: 0 }, beforeReadId: slideListRec.readReceiptId,
+  }, exec);
+  assert.equal(hideWrite.ok, true);
+
+  // 4. P0-4: post-confirmation live drift check aborts writes when web console mutates approval group or admin DURING the open approval dialog!
+  const pListRec = await read.execute({ ...adminA, op: 'user.manage.getPersonList', params: {} }, exec);
+  const person103Handle = pListRec.handles.find(h => h.kind === 'person_user' && h.id === '103')?.handle;
+  const g12Rec = await read.execute({ ...adminA, op: 'process.groupDetail', params: { id: '12' } }, exec);
+  const g12Handle = g12Rec.handles.find(h => h.kind === 'approval_group' && h.id === '12')?.handle;
+  const saveCountBeforeWfDrift = calls.filter(c => c.path === '/admin/process/saveGroupUser').length;
+  onApprovalHook = () => { personalGroupMembers.push({ userId: '104', name: '丁' }); };
+  await assert.rejects(
+    () => wf.execute({
+      name: 'workflow.approval_group.add_members',
+      params: { ...adminA, groupHandle: g12Handle, userHandles: [person103Handle] },
+    }, exec),
+    err => err.code === 'WRITE_TARGET_UNVERIFIED' && /外部新增\[104\]/.test(err.message),
+  );
+  onApprovalHook = null;
+  assert.equal(calls.filter(c => c.path === '/admin/process/saveGroupUser').length, saveCountBeforeWfDrift, 'must NOT overwrite 104 added during dialog');
+  assert.deepEqual(personalGroupMembers.map(u => u.userId), ['101', '102', '104']);
+
+  // Same open-dialog drift protection on raw xhy_write(op="process.saveGroupUser")!
+  const g12Rec2 = await read.execute({ ...adminA, op: 'process.groupDetail', params: { id: '12' } }, exec);
+  onApprovalHook = () => { personalGroupMembers.push({ userId: '105', name: '戊' }); };
+  await assert.rejects(
+    () => write.execute({
+      ...adminA, op: 'process.saveGroupUser', task: '把丙加进个人初审审批组',
+      params: { groupId: '12', users: [{ userId: '101' }, { userId: '102' }, { userId: '104' }, { userId: '103' }] },
+      beforeReadId: g12Rec2.readReceiptId,
+    }, exec),
+    err => err.code === 'WRITE_TARGET_UNVERIFIED' && /外部新增\[105\]/.test(err.message),
+  );
+  onApprovalHook = null;
+  assert.equal(calls.filter(c => c.path === '/admin/process/saveGroupUser').length, saveCountBeforeWfDrift);
+
+  // Full-snapshot drift check (P1-4): changing isLeader/groupName during dialog with SAME member IDs also aborts BOTH workflow and raw saveGroupUser!
+  const g12RoleRec = await read.execute({ ...adminA, op: 'process.groupDetail', params: { id: '12' } }, exec);
+  const g12RoleHandle = g12RoleRec.handles.find(h => h.kind === 'approval_group' && h.id === '12')?.handle;
+  onApprovalHook = () => { personalGroupMembers[0].isLeader = true; personalGroupName = '改名后的初审组'; };
+  await assert.rejects(
+    () => wf.execute({
+      name: 'workflow.approval_group.add_members',
+      params: { ...adminA, groupHandle: g12RoleHandle, userHandles: [person103Handle] },
+    }, exec),
+    err => err.code === 'WRITE_TARGET_UNVERIFIED' && /组名变更|组长\/审核权限变更/.test(err.message),
+  );
+  onApprovalHook = null;
+  const g12RoleRec2 = await read.execute({ ...adminA, op: 'process.groupDetail', params: { id: '12' } }, exec);
+  onApprovalHook = () => { personalGroupMembers[1].isChecker = true; };
+  await assert.rejects(
+    () => write.execute({
+      ...adminA, op: 'process.saveGroupUser', task: '把丙加进个人初审审批组',
+      params: { groupId: '12', users: [...personalGroupMembers.map(u => ({ userId: u.userId })), { userId: '103' }] },
+      beforeReadId: g12RoleRec2.readReceiptId,
+    }, exec),
+    err => err.code === 'WRITE_TARGET_UNVERIFIED' && /组长\/审核权限变更/.test(err.message),
+  );
+  onApprovalHook = null;
+  assert.equal(calls.filter(c => c.path === '/admin/process/saveGroupUser').length, saveCountBeforeWfDrift);
+
+  // Same open-dialog drift protection on workflow.admin.grant_branches!
+  const admRec = await read.execute({ ...adminA, op: 'chamber_admin.adminList', params: {} }, exec);
+  const admHandle = admRec.handles.find(h => h.kind === 'assoc_admin' && h.id === '809')?.handle;
+  const adminUpdatesBefore = calls.filter(c => c.path === '/admin/chamber_admin/updateAdmin').length;
+  onApprovalHook = () => { adminIdentities.push({ branchId: 7, adminRoleIds: [22] }); };
+  await assert.rejects(
+    () => wf.execute({
+      name: 'workflow.admin.grant_branches',
+      params: { ...adminA, userHandle: admHandle, grants: [{ branchId: 9, adminRoleIds: [35] }] },
+    }, exec),
+    err => err.code === 'WRITE_TARGET_UNVERIFIED' && /外部变更/.test(err.message),
+  );
+  onApprovalHook = null;
+  assert.equal(calls.filter(c => c.path === '/admin/chamber_admin/updateAdmin').length, adminUpdatesBefore);
+
+  // 5. P1-5: contract-derived distinguish.requiredParams contains ONLY unconditional required params; conditional/optional key params stay separate in optionalKeyParams.
+  const lookup = op => rt.catalog.lookup({ op });
+  assert.deepEqual(lookup('pay_notify.updateOfflinePay').evidence.distinguish.requiredParams, ['notifyId', 'payStatus']);
+  assert.deepEqual(lookup('signUp.updateFeeOnline').evidence.distinguish.requiredParams, ['feeId', 'online']);
+  assert.deepEqual(lookup('declaration.expert.finishExpertComment').evidence.distinguish.requiredParams, ['processIds', 'nodeId']);
+  assert.deepEqual(lookup('activity.online').evidence.distinguish.requiredParams, ['activityId']);
+  assert.deepEqual(lookup('activity.online').evidence.distinguish.optionalKeyParams, ['publishStatus']);
+  assert.deepEqual(lookup('expert.updateSingleFieldAns').evidence.distinguish.requiredParams, ['fieldId', 'answers']);
+  assert.deepEqual(lookup('chamber_admin.updateAdmin').evidence.distinguish.requiredParams, []);
+  assert.deepEqual(lookup('chamber_admin.updateAdmin').evidence.distinguish.optionalKeyParams, ['userId', 'isAdmin', 'identityList']);
+  assert.deepEqual(lookup('process.saveGroupUser').evidence.distinguish.requiredParams, []);
+  assert.deepEqual(lookup('user.batchTransferMember').evidence.distinguish.requiredParams, ['branchId', 'jobIds', 'transferType']);
+  assert.deepEqual(lookup('user.batchTransferMember').evidence.distinguish.optionalKeyParams, ['memberIds', 'offerIds']);
+  assert.deepEqual(lookup('workflow.admin.grant_branches').distinguish.requiredParams, ['grants']);
+  assert.deepEqual(lookup('workflow.admin.grant_branches').distinguish.optionalKeyParams, ['userHandle']);
+  assert.deepEqual(lookup('workflow.approval_group.add_members').distinguish.requiredParams, []);
+
+  // 6. P1-6 & P1-7: DML-level sideEffects — non-sending writes have NO popup; sendWxSub, publishDraft & sms.schedule_rearm DO prompt!
+  approvalDecision = 'denied';
+  const apBeforeDml = approvals.length;
+  for (const [op, path, params, task] of [
+    ['message._id_.read', '/message/1/read', {}, '标记站内消息已读'],
+    ['sms.schedule_cancel', undefined, { id: '1' }, '取消定时短信批次'],
+    ['receiptMessage.create', undefined, { title: '草稿通知' }, '新建回执消息草稿'],
+    ['infoApp.article.syncCancel', undefined, { id: '1' }, '取消文章定时同步公众号'],
+  ]) {
+    const res = await write.execute({ ...adminA, op, ...(path ? { path } : {}), params, task }, exec);
+    assert.equal(res.ok, true, `non-sending write ${op} must NOT prompt for confirmation`);
+  }
+  assert.equal(approvals.length, apBeforeDml);
+  for (const [op, params, task] of [
+    ['infoApp.article.sendWxSub', { articleId: '1' }, '把文章发送到微信公众号预览'],
+    ['infoApp.wxMaterial.publishDraft', { appId: 'wx1', articleId: 'm1' }, '发布微信公众号图文草稿'],
+    ['sms.schedule_rearm', { id: '1', planSendTime: '2026-12-25 09:00:00' }, '重新定时之前取消的短信'],
+  ]) {
+    await assert.rejects(
+      () => write.execute({ ...adminA, op, params, task }, exec),
+      { code: 'WRITE_TARGET_UNVERIFIED' },
+    );
+  }
+  approvalDecision = 'allowed-once';
+
+  // 7. P1-7: typed-handle & parameter hard invariants (null branchId, fieldHandle vs fieldName, unit vs personal approval group).
+  const admRec2 = await read.execute({ ...adminA, op: 'chamber_admin.adminList', params: {} }, exec);
+  const admHandle2 = admRec2.handles.find(h => h.kind === 'assoc_admin' && h.id === '809')?.handle;
+  await assert.rejects(
+    () => wf.execute({ name: 'workflow.admin.grant_branches', params: { ...adminA, userHandle: admHandle2, grants: [{ adminRoleIds: [33] }] } }, exec),
+    err => err.code === 'WRITE_TARGET_UNVERIFIED' && /branchId/.test(err.message),
+  );
+  await assert.rejects(
+    () => wf.execute({ name: 'workflow.admin.revoke_branches', params: { ...adminA, adminHandle: admHandle2, removeBranchIds: [null] } }, exec),
+    err => err.code === 'WRITE_TARGET_UNVERIFIED' && /branchId/.test(err.message),
+  );
+
+  // fieldHandle("手机号") + fieldName("邮箱") MUST be rejected!
+  const bizFormRec = await read.execute({ ...adminA, op: 'form.pageWithAnswer', params: { formId: '101' } }, exec);
+  const mobileHandle = bizFormRec.handles.find(h => h.id === '301')?.handle;
+  await assert.rejects(
+    () => wf.execute({
+      name: 'workflow.field.remove_from_business_form',
+      params: { ...adminA, mode: 'by_name', fieldHandle: mobileHandle, fieldName: '邮箱', pageId: '1' },
+    }, exec),
+    err => err.code === 'WRITE_TARGET_UNVERIFIED' && /冲突/.test(err.message),
+  );
+
+  // Unit approval group (type=1) rejects person_user handle and accepts company handle; personal group (type=0) rejects company handle!
+  const compRec = await read.execute({ ...adminA, op: 'user.manage.getCompanyList', params: {} }, exec);
+  const comp602Handle = compRec.handles.find(h => h.kind === 'company' && h.id === '602')?.handle;
+  const g22Rec = await read.execute({ ...adminA, op: 'process.groupDetail', params: { id: '22' } }, exec);
+  const g22Handle = g22Rec.handles.find(h => h.kind === 'approval_group' && h.id === '22')?.handle;
+  await assert.rejects(
+    () => wf.execute({
+      name: 'workflow.approval_group.add_members',
+      params: { ...adminA, groupHandle: g22Handle, userHandles: [person103Handle] },
+    }, exec),
+    err => err.code === 'WRITE_TARGET_UNVERIFIED' && /仅接受 company/.test(err.message),
+  );
+  const g22Added = await wf.execute({
+    name: 'workflow.approval_group.add_members',
+    params: { ...adminA, groupHandle: g22Handle, companyHandles: [comp602Handle] },
+  }, exec);
+  assert.equal(g22Added.ok, true);
+  assert.equal(g22Added.groupType, 1);
+  assert.deepEqual(g22Added.diff.after, ['601', '602']);
+
+  const g12Rec3 = await read.execute({ ...adminA, op: 'process.groupDetail', params: { id: '12' } }, exec);
+  const g12Handle3 = g12Rec3.handles.find(h => h.kind === 'approval_group' && h.id === '12')?.handle;
+  await assert.rejects(
+    () => wf.execute({
+      name: 'workflow.approval_group.add_members',
+      params: { ...adminA, groupHandle: g12Handle3, userHandles: [comp602Handle] },
+    }, exec),
+    err => err.code === 'WRITE_TARGET_UNVERIFIED' && /person_user/.test(err.message),
+  );
+  // Group 99 absent from process.userGroupList(type=0/1) MUST fail closed (never guess type=0)!
+  await assert.rejects(
+    () => wf.execute({
+      name: 'workflow.approval_group.add_members',
+      params: { ...adminA, groupId: '99', userHandles: [person103Handle] },
+    }, exec),
+    err => err.code === 'WRITE_TARGET_UNVERIFIED' && /userGroupList/.test(err.message),
+  );
 });

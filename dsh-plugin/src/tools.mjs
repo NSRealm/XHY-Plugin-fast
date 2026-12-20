@@ -41,17 +41,24 @@ export function localPreviewImageFiles(value, stateDir) {
   return files;
 }
 
-function findCatalog(catalog, requestIndex, { mode, domain, query, service, effect, limit, ops, catalogRev, includeDetails }, exec) {
+function findCatalog(catalog, requestIndex, { mode, domain, query, service, effect, page, entity, action, channel, limit, ops, catalogRev, includeDetails }, exec) {
   const keyword = query?.trim() || '';
-  const hasFilters = service !== undefined || effect !== undefined || limit !== undefined;
+  const hasFilters = service !== undefined || effect !== undefined || page !== undefined || entity !== undefined || action !== undefined || channel !== undefined || limit !== undefined;
   const hasSearch = (mode ? query !== undefined : Boolean(keyword)) || hasFilters;
   const hasDomain = domain !== undefined;
   const hasOps = ops !== undefined;
 
+  if (mode === 'pages') {
+    if (hasDomain || hasOps || query !== undefined || service !== undefined || effect !== undefined || entity !== undefined || action !== undefined || channel !== undefined || limit !== undefined || catalogRev !== undefined || includeDetails !== undefined) {
+      return '用法：按后台菜单/页面浏览传 mode="pages"，可选附 page 筛选页面名称。';
+    }
+    return catalog.pagesTable(page || '');
+  }
+
   if (includeDetails === true) {
     if (mode !== undefined || hasOps) return '用法：includeDetails 只用于按任务原话或筛选条件取紧凑候选；已知 ID 请用 ops 取详情，全库兜底请显式传 mode="index"。';
-    if (!keyword && !hasDomain && service === undefined && effect === undefined) return '用法：includeDetails 需要配合业务原话 query，或至少一个 domain/service/effect 条件。';
-    return catalog.compactCandidates({ query: keyword, domain, service, effect, limit: limit ?? 3 });
+    if (!keyword && !hasDomain && service === undefined && effect === undefined && page === undefined && entity === undefined && action === undefined && channel === undefined) return '用法：includeDetails 需要配合业务原话 query，或至少一个 domain/page/entity/action/channel/service/effect 条件。';
+    return catalog.compactCandidates({ query: keyword, domain, service, effect, page, entity, action, channel, limit: limit ?? 3 });
   }
 
   if (mode === 'details' || (!mode && hasOps)) {
@@ -74,8 +81,8 @@ function findCatalog(catalog, requestIndex, { mode, domain, query, service, effe
     if (hasSearch || hasOps) return '用法：按域取全表只传 domain，可附 mode="domain"。筛选请省略 mode 并使用关键词或旧筛选参数。';
     return catalog.domainTable(domain) ?? `请选择一个实际域名。\n${catalog.overview()}`;
   }
-  if (mode) return '用法：单传 domain 取全表，传 query 补查，传 ops 取详情，或显式传 mode="index"。';
-  if (hasSearch) return catalog.candidates({ query: keyword, domain, service, effect, limit });
+  if (mode) return '用法：单传 domain 取全表，mode="pages" 按后台菜单页浏览，传 query/page/entity/action 补查，传 ops 取详情，或显式传 mode="index"。';
+  if (hasSearch) return catalog.candidates({ query: keyword, domain, service, effect, page, entity, action, channel, limit });
   return catalog.overview();
 }
 
@@ -153,17 +160,21 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
   return [
     {
       name: 'xhy_find',
-      description: '选协会易接口或工作流。参数齐全的已知工作流直接执行；不知道操作时用任务原话 query 并传 includeDetails=true 取紧凑用法，需要时再用 ops 批量取详情；仍缺项按 domain 取全表，最后才显式传 mode="index"。无参看域概览。仅供发现的接口待核实，已迁移接口按替代 ID 取详情。',
+      description: '选协会易接口或工作流。参数齐全的已知工作流直接执行；不知道操作时用任务原话 query 并传 includeDetails=true 取紧凑用法，需要时再用 ops 批量取详情；仍缺项按 domain 取全表，最后才显式传 mode="index"。无参看域概览。字段池按 fieldGuide 区分源字段与业务表单引用，删除前先只读核对影响范围。后端未匹配入口按 frontendUsage 与 alternative 核对，不套用其他业务同名接口。仅供发现的接口待核实，已迁移接口按替代 ID 取详情。',
       parameters: {
         type: 'object',
         additionalProperties: false,
         properties: {
-          domain: { type: 'string', description: '单独传一个概览中的准确域名取该域全表，例如 activity、member。与关键词或旧筛选参数同用时只限定候选范围。' },
-          mode: { type: 'string', enum: ['domain', 'details', 'index'], description: 'domain 等价于单传 domain，details 等价于传 ops，index 显式请求全库兜底。' },
-          ops: { type: 'array', minItems: 1, items: { type: 'string', minLength: 1 }, description: '从域表或候选中选出的准确操作 ID，也可直接填写已知 ID。' },
+          domain: { type: 'string', description: '单独传一个概览中的准确域名取该域全表，例如 activity、member、expert、training、exam、approval、message。与关键词或筛选参数同用时只限定候选范围。' },
+          mode: { type: 'string', enum: ['domain', 'pages', 'details', 'index'], description: 'domain 取域全表，pages 按协会后台真实菜单/页面树浏览（可配 page），details 等价于传 ops，index 显式请求全库兜底。' },
+          ops: { type: 'array', minItems: 1, items: { type: 'string', minLength: 1 }, description: '从域表、页面树或候选中选出的准确操作 ID，也可直接填写已知 ID。' },
           catalogRev: { type: 'string', description: '选出 ops 时的目录版本，直接查已知 ID 可省略。' },
-          query: { type: 'string', description: '补查用的业务原话、关键词或接口路径。仅传空白 query 等同无参。' },
-          includeDetails: { type: 'boolean', description: '与任务原话 query 同用时返回紧凑候选契约（ID、用途、必要参数、用法、执行限制），默认展示 3 项。' },
+          query: { type: 'string', description: '补查用的业务原话、口语描述、关键词或接口路径。仅传空白 query 等同无参。' },
+          page: { type: 'string', description: '可选：按协会后台真实菜单/页面名称定位（如「会员管理/会员列表」「项目申报记录」「管理账号」），把候选范围直接收窄到该页面实际调用的接口。' },
+          entity: { type: 'string', description: '可选：按规范业务对象筛选（如 company_admin、assoc_admin、approval_group、activity_signup_fee、miniapp_carousel、web_carousel、member_cert、declaration_expert 等，或传中文对象名）。' },
+          action: { type: 'string', enum: ['read', 'create', 'update', 'delete', 'status', 'audit', 'import', 'export', 'notify', 'sort', 'template', 'submit'], description: '可选：按经核实的操作方向硬过滤。' },
+          channel: { type: 'string', enum: ['miniapp', 'web'], description: '可选：按投放/展示渠道硬过滤（miniapp=小程序，web=官网）。' },
+          includeDetails: { type: 'boolean', description: '与任务原话 query 或结构化筛选条件同用时返回紧凑候选契约（含 ID、用途、必要参数、易混区分 distinguishFrom、writeCheck 与执行限制），默认展示 3 项。' },
           service: { type: 'string', enum: ['all', ...catalog.services], description: '候选服务过滤，默认 all。' },
           effect: { type: 'string', enum: ['all', 'read', 'write'], description: '候选读写过滤，默认 all。' },
           limit: { type: 'integer', minimum: 1, maximum: 15, description: '仅用于候选条数，默认 12（includeDetails 时默认 3）。' },
@@ -220,7 +231,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     },
     {
       name: 'xhy_write',
-      description: '执行协会易后台/超管/MMS 写操作（含任意已发现的冷门前端接口）。所有写操作执行前均自动落盘留存改前快照（可查到改前数据时存原始数据，否则存元数据快照），无需人工确认；内置防重入账本防止重复脏数据。新增、编辑文章时传入正文 HTML 和封面，params.sourceUrl 传源站文章完整地址用于解析相对路径。自动转存媒体到目标协会 COS，失败保留原链接，返回 media.uploaded、media.retained。',
+      description: '执行协会易后台/超管/MMS 写操作（含任意已发现的冷门前端接口）。所有写操作执行前均自动落盘留存改前快照（可查到改前数据时存原始数据，否则存元数据快照），内置防重入账本防止重复脏数据。删除、颁发证书及修改已有审批组须按 xhy_find 的 writeCheck 提供原始任务和相应查询回执，核对影响后由宿主确认。新增、编辑文章时传入正文 HTML 和封面，params.sourceUrl 传源站文章完整地址用于解析相对路径。自动转存媒体到目标协会 COS，失败保留原链接，返回 media.uploaded、media.retained。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -243,7 +254,17 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
           files: { type: 'object', additionalProperties: true, description: '需要文件的 multipart 接口使用本地文件映射，例如 { file: "D:/data.xlsx" }（禁止传凭证或私钥路径）。' },
           idempotencyKey: { type: 'string', description: '可选业务幂等键，防止重复提交' },
           snapshot: { type: 'object', additionalProperties: true, description: '可选改前只读查询定义 { op/path, method, encoding, params }，宿主在写入前实时读取并留底' },
-          beforeReadId: { type: 'string', description: '可选：刚才 xhy_read 返回的宿主只读回执 ID（rr_...），同身份可逆修改可直接复用为改前快照' },
+          task: { type: 'string', description: '删除、颁发证书或修改已有审批组时传本次业务任务原话，检查影响时不得执行。' },
+          configReadId: { type: 'string', description: '按 ID 删除表单字段时必传同身份 chamberConfig.formConfig 回执。' },
+          formSourceReadId: { type: 'string', description: '删除动态业务表单（入会申请、活动报名、项目申报等）字段时必传对应来源接口（如 user_apply_config.applyTypes、activity._id_.detailV3）的同身份查询回执，用于核验 formId 归属。' },
+          poolReadId: { type: 'string', description: '删除业务表单中指定来源字段池的引用字段时必传该源池的 form.pageWithAnswer 回执，用于核验目标字段 refId 归属。' },
+          personReadId: { type: 'string', description: '更换单位管理员（user.manage.changeCompanyAdmin）时必传同身份人员查询回执（user.findMemberUsers(type!=2) / user.getMemberUsers / user.manage.getPersonList / user.memberList），用于核验真实 userId。' },
+          targetHandle: { type: 'string', description: '可选：xhy_read 返回的带类型对象句柄（h:rr_...:<kind>:<key>），用于强类型绑定目标对象并自动校验类型、编号与跨实例版本。' },
+          personHandle: { type: 'string', description: '可选：更换单位管理员时传 xhy_read 返回的 person_user / assoc_admin 句柄（拒绝 member 句柄）。' },
+          intentSpec: { type: 'object', additionalProperties: true, description: '可选结构化操作声明：{ scope:"single_form"|"global_pool", channel:"miniapp_home"|"miniapp_activity"|"web_home"|"web_view_carousel", direction:"online"|"offline"|"delete"|"grant"|"revoke_partial"|"revoke_all", keepBranches, removeBranches, applyType:"expert"|"offer" }，与底层参数和线上状态做确定性交叉核对。' },
+          poolKey: { type: 'string', enum: ['memberPool','userPool','companyPool'], description: '删除源池字段时必传。' },
+          formId: { type: 'string', description: '仅删除业务表单引用时传目标业务表单 ID。' },
+          beforeReadId: { type: 'string', description: '按 writeCheck 要求提供。刚才 xhy_read 返回的宿主只读回执 ID（rr_...），同身份可逆修改可直接复用为改前快照' },
           restoreHint: { type: 'string', description: '可选还原方式说明' },
           reason: { type: 'string', description: '向技术支持展示的一句话业务说明' },
         },
@@ -320,7 +341,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     },
     {
       name: 'xhy_workflow',
-      description: '执行高频多步组合工作流：workflow.member.reconcile（会员名单核对：读本地名单表，按协会字段定义与全量在册会员一次比对出已匹配/未找到/待复核，并生成遮盖证件号与手机号的本地明细表；当前仅个人会员）、workflow.member.stats（一键按等级/分支统计会员人数）、workflow.site.inspect（官网搭建盘点与 view="design" 紧凑设计投影）、workflow.site.local_preview（建站必先用，原参数传 modules 或单模块 html / 公共 section，自绘 SVG、只读本地预览、看图精修复拍），workflow.site.compose_apply（整页写入，须提供最新 localPreviewId 和 visualReview，单模块和公共配置同样适用）、workflow.site.public_update（官网公共配置/导航安全更新与回查）、workflow.site.custom_module_save（官网单个自定义动态模块 showType=100 模板校验、正文上传与保存回查）、workflow.site.preview（官网首页/内页多视口截图与 P0/P1 体检）、workflow.ssl.deploy（官网SSL校验与部署）、workflow.cos.upload（COS文件上传）、workflow.article.convert（微信文章离线转换）、workflow.wechat.crawl（公众号文章抓取，--push-articles 自动转存媒体，失败保留原链接）、workflow.snapshot.list / workflow.snapshot.restore（查看与还原改前快照，含整页基线复合还原）。',
+      description: '执行高频多步组合与单义安全工作流：字段删除（workflow.field.remove_from_business_form / remove_apply_field / delete_from_source_pool）、管理员与单位管理员（workflow.admin.grant_branches / revoke_branches / revoke_all、workflow.company_admin.transfer）、审批组增量维护（workflow.approval_group.add_members / remove_members / create，区分个人组与单位组并做提交前防漂移核对）、轮播渠道操作（workflow.carousel.publish / set_status / delete）、线下支付单义审核（workflow.offline_pay.confirm / reject_for_edit / terminate）、会员统计与核对（workflow.member.reconcile / stats）、官网搭建闭环（workflow.site.inspect / local_preview / compose_apply / public_update / custom_module_save / preview）、SSL/COS/微信文章（workflow.ssl.deploy / cos.upload / article.convert / wechat.crawl）、改前快照（workflow.snapshot.list / restore）。高危写工作流均支持 xhy_read 返回的带类型对象句柄（handles）与线上状态 Diff 确认。',
       parameters: {
         type: 'object',
         additionalProperties: false,

@@ -19,7 +19,7 @@ export const name = 'xhy-admin';
 export const inject = [];
 
 // C1: concise fallback prompt note; all tools remain fully self-contained even if host omits systemPrompt injection.
-const SYSTEM_NOTE = '用 xhy_find 发现协会易操作：参数齐全的已知工作流直接执行；不知道操作时用任务原话 query 并传 includeDetails=true 取紧凑用法，需要时再用 ops 批量取详情；仍缺项按 domain 取全表，最后才显式传 mode="index"。无参看域概览。域表外存时用 read 从缺少的首行分段补齐，每页从实际返回的末行加一续读，按原序核对同一选择请求中的域名、catalogRev 和完整条数。补不齐时报告域名、预期条数及原因。仅供发现的接口待核实，已迁移接口按替代 ID 取详情。相互独立的只读查询可在同一步提交；需要全量数据时由工具分页并核对 complete/stopReason，会员名单核对用 xhy_workflow(workflow.member.reconcile)。遇到缺页、身份歧义或证据冲突时说明具体问题，不扩大查询范围。xhy_read 支持分页、多步串联与本地表格 readTable/diff/groupBy/export；xhy_write 写入前自动留存改前快照（无改前数据时记录操作元数据快照）；xhy_auth 管理凭证，滑块由人工完成；xhy_workflow 运行组合流程。官网搭建先 site.inspect(view="design")，自主绘制行业 SVG，用 site.local_preview 看图反复精修，通过后再写入，最后 site.preview 检查真实官网。';
+const SYSTEM_NOTE = '用 xhy_find 发现协会易操作：参数齐全的已知工作流直接执行；不知道操作时用任务原话 query 并传 includeDetails=true 取紧凑用法（可附结构化筛选 page/entity/action/channel，关注易混区分 distinguishFrom），需要时再用 ops 批量取详情；仍缺项可传 mode="pages" 按后台真实菜单页定位或按细分 domain 取全表，最后才显式传 mode="index"。无参看域概览。域表外存时用 read 从缺少的首行分段补齐，每页从实际返回的末行加一续读，按原序核对同一选择请求中的域名、catalogRev 和完整条数。补不齐时报告域名、预期条数及原因。字段池按 fieldGuide 区分源池与业务表单，删除前先只读核对影响。后端未匹配入口按 frontendUsage 与 alternative（current 为当前页面做法须按说明传参，related 仅供分辨）核对，不套用其他业务同名接口。仅供发现的接口待核实，已迁移接口按替代 ID 取详情。相互独立的只读查询可在同一步提交；需要全量数据时由工具分页并核对 complete/stopReason，会员名单核对用 xhy_workflow(workflow.member.reconcile)。遇到缺页、身份歧义或证据冲突时说明具体问题，不扩大查询范围。xhy_read 支持分页、多步串联、本地表格及对高危对象自动签发带类型句柄（handles）；字段删除、管理员/单位管理员、审批组增量维护与轮播渠道变更优先用 xhy_workflow 单义安全工作流（workflow.field.* / admin.* / company_admin.transfer / approval_group.* / carousel.*）；直调 xhy_write 写入前自动留存改前快照并按 writeCheck 传 task 和查询回执（可附 targetHandle/personHandle/intentSpec）；xhy_auth 管理凭证，滑块由人工完成；xhy_workflow 运行组合与安全流程。官网搭建先 site.inspect(view="design")，自主绘制行业 SVG，用 site.local_preview 看图反复精修，通过后再写入，最后 site.preview 检查真实官网。';
 
 export function createRuntime({ credRoot, stateDir, catalogFile, fetcher, protectFn, promptSuper, promptMobile, launchBrowser, COS } = {}) {
   const catalog = createCatalogIndex(catalogFile);
@@ -59,7 +59,7 @@ export function createRuntime({ credRoot, stateDir, catalogFile, fetcher, protec
       onExpired: () => {},
     }),
   });
-  const workflows = createWorkflowService({ http, ledger, credRoot: credStore.credRoot, fetcher, COS, launchBrowser });
+  const workflows = createWorkflowService({ http, ledger, catalog, credRoot: credStore.credRoot, fetcher, COS, launchBrowser });
   return { catalog, credStore, ledger, http, authService, workflows, chamberDirectory, workbenchSettings, workbenchSessions };
 }
 

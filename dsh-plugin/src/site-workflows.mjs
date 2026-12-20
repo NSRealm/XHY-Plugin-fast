@@ -1,3 +1,4 @@
+import { sitePreviewWrite } from './verify-target.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -206,7 +207,7 @@ export const SITE_BUILD_GUIDE = Object.freeze({
     '多端核验：已实际查看桌面首屏、桌面整页与页尾、390px 窄屏及内页截图，确认无断图、无人像拉伸、无水平溢出、无遮挡错位。',
   ],
   apiRules: {
-    modules: '文字列表类（含日期块公告、纯文字新闻和多栏目文字列表）统一用自定义模块 showType=100，通过 xhyDataSources 绑定文章栏目。原生 2/3 仅供识别和维护存量模块。已实测 showType: 0(容器)、1(首页轮播，配 homeSlide slideType=1)、2(日期块文章列表: categorySn/moduleHeight必填)、3(文字列表: categorySn/articleGroupStyle/moduleHeight必填/fontSize/hasMore/moreTag/showTime/showBranchTags)、4(图文列表: categorySn/moduleHeight必填/hasMore/moreTag/showTime/fontSize)、5(图文轮播列表: categorySn/hasMore/moreTag)、8(会刊: journalStyle/branchShowType/showTitle/hasMore/moreTag)、9(广告图: adBanner/adLink/adModuleHeight)、10(风采轮播: selectType/categorySn/articleIds/videoIds/showColumnsNum)、11(快捷入口: iconType/linkList)、19(存量富文本: customerContent)、100(自定义动态模块，默认替代19)；其余未覆盖原生模块以实测为准。整页混排优先用 workflow.site.local_preview + workflow.site.compose_apply；单改 showType=100 用 workflow.site.custom_module_save；其余模块 addModule 传 parentId/showType/settings，updateModule 传 id/parentId/showType 及完整 settings；deleteModule 传 id；updateModuleStatus 无 online 参数，调用即切换状态，务必先查当前状态，禁止盲重试。',
+    modules: '文字列表类（含日期块公告、纯文字新闻和多栏目文字列表）统一用自定义模块 showType=100，通过 xhyDataSources 绑定文章栏目。原生 2/3 仅供识别和维护存量模块。已实测 showType: 0(容器)、1(首页轮播，配 homeSlide slideType=1)、2(日期块文章列表: categorySn/moduleHeight必填)、3(文字列表: categorySn/articleGroupStyle/moduleHeight必填/fontSize/hasMore/moreTag/showTime/showBranchTags)、4(图文列表: categorySn/moduleHeight必填/hasMore/moreTag/showTime/fontSize)、5(图文轮播列表: categorySn/hasMore/moreTag)、8(会刊: journalStyle/branchShowType/showTitle/hasMore/moreTag)、9(广告图: adBanner/adLink/adModuleHeight)、10(风采轮播: selectType/categorySn/articleIds/videoIds/showColumnsNum)、11(快捷入口: iconType/linkList)、19(存量富文本: customerContent)、100(自定义动态模块，默认替代19)；其余未覆盖原生模块以实测为准。整页混排、调整模块排序（moduleOrder）与切换模块上下线（moduleStatusChanges）统一先经 workflow.site.local_preview 本地预览看图，再通过 workflow.site.compose_apply 写入；单改 showType=100 用 workflow.site.custom_module_save；禁止直接 xhy_write 底层 infoApp.web.* 写接口。',
     publicSettings: 'global.moduleStyle 须为 JSON 字符串；saveNavBars 的 navBars 须为递归 {categorySn,children} 的 JSON 字符串；普通修改务必使用 workflow.site.public_update 防止覆盖联系方式、邮编、备案或二维码。',
     homeSlides: '官网轮播 slideType=1（小程序为 0，不可混用）；按协会作用域生效，不含 siteId，多站点需注意共享影响。',
     articleMigration: '衔接文章迁移时复用栏目映射，按完整路径区分同名栏目，不擅自发布草稿或替换封面凑版面。',
@@ -938,6 +939,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
     if (section === 'navigation') {
       const desiredTree = desiredNavTree;
       const writeRes = await http.executeWrite({
+        [sitePreviewWrite]: true,
         op: spec.writeOp,
         ...target,
         params: { shId: target.shId, siteId, navBars: JSON.stringify(wireNavTree(desiredTree)) },
@@ -966,6 +968,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
 
     const built = plannedPublic.get(section);
     const writeRes = await http.executeWrite({
+      [sitePreviewWrite]: true,
       op: spec.writeOp,
       ...target,
       params: built.params,
@@ -1249,6 +1252,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
       : { shId: target.shId, siteId, parentId, showType: 100, settings };
 
     const writeRes = await http.executeWrite({
+      [sitePreviewWrite]: true,
       op: moduleId ? 'infoApp.web.updateModule' : 'infoApp.web.addModule',
       ...target,
       params: writeParams,
@@ -1324,7 +1328,8 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
     const previewOnly = action === 'local_preview';
     const revision = previewOnly ? reviews.begin(target, siteId, request.previousDraftId) : reviews.lookup(target, siteId, request.localPreviewId);
     const keys = ['section', 'navBars', 'initialize', 'patch', 'mode', 'modules', 'publicSettings', 'navigation',
-      'sharedCss', 'allowClearAllModules', 'keepModuleIds', 'id', 'parentId', 'widthType', 'moduleWidth',
+      'sharedCss', 'allowClearAllModules', 'keepModuleIds', 'moduleOrder', 'moduleStatusChanges',
+      'id', 'parentId', 'widthType', 'moduleWidth',
       'html', 'htmlFile', 'artwork', 'xhyDataSources', 'previewData'];
     const provided = Object.fromEntries(keys.filter(k => Object.hasOwn(request, k)).map(k => [k, request[k]]));
     const draft = Object.keys(provided).length ? structuredClone(provided) : revision?.draft;
@@ -1362,10 +1367,20 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
     if (!Array.isArray(rawKeepIds)) {
       throw new Error('keepModuleIds 必须为模块 ID 数组。');
     }
+    const rawModuleOrder = bound.moduleOrder === undefined ? [] : bound.moduleOrder;
+    if (!Array.isArray(rawModuleOrder)) {
+      throw new Error('moduleOrder 必须为数组（元素为 { id, sortOrder }）。');
+    }
+    const rawModuleStatus = bound.moduleStatusChanges === undefined ? [] : bound.moduleStatusChanges;
+    if (!Array.isArray(rawModuleStatus)) {
+      throw new Error('moduleStatusChanges 必须为数组（元素为 { id, online }）。');
+    }
     const hasPublic = Boolean(rawPublic && Object.keys(rawPublic).length);
     const hasNav = bound.navigation !== undefined;
-    if (!hasPublic && !hasNav && !rawModules.length && !(bound.modules !== undefined && bound.allowClearAllModules === true)) {
-      throw new Error('compose_apply 至少需要提供 publicSettings、navigation 或非空 modules 之一。');
+    const hasModuleOrder = rawModuleOrder.length > 0;
+    const hasModuleStatus = rawModuleStatus.length > 0;
+    if (!hasPublic && !hasNav && !rawModules.length && !hasModuleOrder && !hasModuleStatus && !(bound.modules !== undefined && bound.allowClearAllModules === true)) {
+      throw new Error('compose_apply 至少需要提供 publicSettings、navigation、modules、moduleOrder 或 moduleStatusChanges 之一。');
     }
 
     const previewUrls = buildPreviewUrls(site, siteId);
@@ -1426,6 +1441,66 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
         }
       } catch (err) {
         preflightErrors.push({ field: 'keepModuleIds', message: err.message });
+      }
+    }
+
+    // C10: validate preview-gated moduleOrder (infoApp.web.move) and moduleStatusChanges (infoApp.web.updateModuleStatus).
+    const plannedModuleOrder = [];
+    for (const item of rawModuleOrder) {
+      if (!item || typeof item !== 'object') {
+        preflightErrors.push({ field: 'moduleOrder', message: 'moduleOrder 每项必须为 { id, sortOrder } 对象。' });
+        continue;
+      }
+      try {
+        const mid = requireNumericId(item.id, 'moduleOrder.id');
+        const sortOrder = Number(item.sortOrder);
+        if (!Number.isInteger(sortOrder) || sortOrder < 0) {
+          preflightErrors.push({ field: 'moduleOrder', message: `moduleOrder[${mid}].sortOrder 必须为非负整数。` });
+        } else if (!currentModMap.has(mid)) {
+          preflightErrors.push({ field: 'moduleOrder', message: `moduleOrder 中的模块 id=${mid} 在站点 ${siteId} 不存在。` });
+        } else {
+          plannedModuleOrder.push({ id: mid, sortOrder });
+        }
+      } catch (err) {
+        preflightErrors.push({ field: 'moduleOrder', message: err.message });
+      }
+    }
+    if (plannedModuleOrder.length) {
+      const siblingCounts = new Map();
+      for (const m of currentModules) {
+        const pid = String(m.parentId ?? '0');
+        siblingCounts.set(pid, (siblingCounts.get(pid) || 0) + 1);
+      }
+      const checkedMoveParents = new Set();
+      for (const ord of plannedModuleOrder) {
+        const pid = String(currentModMap.get(ord.id)?.parentId ?? '0');
+        if (checkedMoveParents.has(pid)) continue;
+        checkedMoveParents.add(pid);
+        if ((siblingCounts.get(pid) || 0) > 500) {
+          preflightErrors.push({ field: 'moduleOrder', message: `父容器 parentId=${pid} 下模块数超过 500，后端不支持拖拽排序。` });
+        }
+      }
+    }
+    const plannedModuleStatusChanges = [];
+    for (const item of rawModuleStatus) {
+      if (!item || typeof item !== 'object') {
+        preflightErrors.push({ field: 'moduleStatusChanges', message: 'moduleStatusChanges 每项必须为 { id, online } 对象。' });
+        continue;
+      }
+      try {
+        const mid = requireNumericId(item.id, 'moduleStatusChanges.id');
+        const rawOnline = item.online;
+        const desiredOnline = rawOnline === true || rawOnline === 1 || rawOnline === '1' ? 1
+          : (rawOnline === false || rawOnline === 0 || rawOnline === '0' ? 0 : null);
+        if (desiredOnline === null) {
+          preflightErrors.push({ field: 'moduleStatusChanges', message: `moduleStatusChanges[${mid}].online 必须为 boolean 或 0/1。` });
+        } else if (!currentModMap.has(mid)) {
+          preflightErrors.push({ field: 'moduleStatusChanges', message: `moduleStatusChanges 中的模块 id=${mid} 在站点 ${siteId} 不存在。` });
+        } else {
+          plannedModuleStatusChanges.push({ id: mid, online: desiredOnline });
+        }
+      } catch (err) {
+        preflightErrors.push({ field: 'moduleStatusChanges', message: err.message });
       }
     }
 
@@ -1801,6 +1876,8 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
 
     const replace = mode === 'replace_all' && (preparedModules.length > 0 || bound.allowClearAllModules === true);
     const keepIds = new Set(keepModuleIdSet);
+    for (const ord of plannedModuleOrder) keepIds.add(ord.id);
+    for (const sc of plannedModuleStatusChanges) keepIds.add(sc.id);
     for (const mod of preparedModules) {
       if (mod.id) keepIds.add(mod.id);
       if (mod.parentId !== '0') keepIds.add(mod.parentId);
@@ -1809,9 +1886,73 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
       const parent = currentModMap.get(id)?.parentId;
       if (parent && parent !== '0') keepIds.add(parent);
     }
+    const statusOverrideMap = new Map(plannedModuleStatusChanges.map(s => [s.id, s.online]));
+    // C10: mirror compose_apply execution order (add new modules -> delete unkept -> SortDragEnable.arrangeSort per parentId) so local preview & expectedMovedByParent match backend exactly.
+    const survivingCurrent = replace ? currentModules.filter(m => keepIds.has(String(m.id))) : currentModules;
+    const projectedByParent = new Map();
+    for (const m of survivingCurrent) {
+      const pid = String(m.parentId ?? '0');
+      if (!projectedByParent.has(pid)) projectedByParent.set(pid, []);
+      projectedByParent.get(pid).push({
+        key: String(m.id),
+        existing: true,
+        module: {
+          ...m,
+          ...(statusOverrideMap.has(String(m.id)) ? { online: statusOverrideMap.get(String(m.id)) } : {}),
+        },
+      });
+    }
+    const containerIdBySlotKey = new Map(
+      preparedModules.filter(m => m.showType === 0 && m.id).map(m => [m.slotKey, String(m.id)]),
+    );
+    for (const mod of preparedModules) {
+      if (mod.id) continue;
+      // C10: map parentSlotKey targeting an existing container onto that container's real moduleId so existing children and new children share one sibling list.
+      const pid = mod.parentSlotKey
+        ? (containerIdBySlotKey.get(mod.parentSlotKey) || `__slot:${mod.parentSlotKey}`)
+        : String(mod.parentId ?? '0');
+      if (!projectedByParent.has(pid)) projectedByParent.set(pid, []);
+      projectedByParent.get(pid).push({
+        key: `__slot:${mod.slotKey}`,
+        existing: false,
+        slotKey: mod.slotKey,
+      });
+    }
+    const touchedMoveParents = new Set();
+    for (const ord of plannedModuleOrder) {
+      for (const [pid, list] of projectedByParent) {
+        const idx = list.findIndex(item => item.key === ord.id);
+        if (idx !== -1) {
+          const [self] = list.splice(idx, 1);
+          const total = list.length + 1;
+          const pos = ord.sortOrder > total || ord.sortOrder <= 0 ? 1 : ord.sortOrder;
+          list.splice(pos - 1, 0, self);
+          for (let i = 0; i < list.length; i++) {
+            if (list[i].existing && list[i].module) list[i].module.sortOrder = i + 1;
+          }
+          touchedMoveParents.add(pid);
+          break;
+        }
+      }
+    }
+    const expectedMovedByParent = new Map();
+    for (const pid of touchedMoveParents) {
+      expectedMovedByParent.set(pid, projectedByParent.get(pid).map(item => item.key));
+    }
+    const projectedOrderByParent = Object.fromEntries(
+      [...projectedByParent.entries()].map(([pid, list]) => [pid, list.map(item => item.key)]),
+    );
+    const previewModules = [];
+    for (const list of projectedByParent.values()) {
+      for (const item of list) {
+        if (item.existing && item.module) previewModules.push(item.module);
+      }
+    }
+
     const plan = {
       target, siteId, kind, mode, replace, keepIds: [...keepIds], site: { name: site.name || site.siteName },
-      currentModules, currentPublic, currentNav, preparedModules,
+      currentModules: previewModules, projectedOrderByParent, currentPublic, currentNav, preparedModules,
+      moduleOrder: plannedModuleOrder, moduleStatusChanges: plannedModuleStatusChanges,
       changes: Object.fromEntries(plannedPublic), desiredNavTree,
       settings: Object.fromEntries(['global', 'head', 'foot'].map(k => [k, plannedPublic.get(k)?.params ?? currentPublic[k] ?? {}])),
       navigation: desiredNavTree ?? currentNav,
@@ -1869,6 +2010,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
         if (!built) continue;
         const spec = PUBLIC_OP_MAP[section];
         const writeRes = await http.executeWrite({
+          [sitePreviewWrite]: true,
           op: spec.writeOp,
           ...target,
           params: built.params,
@@ -1884,6 +2026,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
 
       if (desiredNavTree !== null) {
         const navWriteRes = await http.executeWrite({
+          [sitePreviewWrite]: true,
           op: 'infoApp.web.saveNavBars',
           ...target,
           params: { shId: target.shId, siteId, navBars: JSON.stringify(wireNavTree(desiredNavTree)) },
@@ -1942,6 +2085,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
           ? { shId: target.shId, siteId, id: mod.id, parentId: effectiveParentId, showType: mod.showType, settings }
           : { shId: target.shId, siteId, parentId: effectiveParentId, showType: mod.showType, settings };
         const writeRes = await http.executeWrite({
+          [sitePreviewWrite]: true,
           op: mod.id ? 'infoApp.web.updateModule' : 'infoApp.web.addModule',
           ...target,
           params: writeParams,
@@ -2020,6 +2164,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
         );
         for (const oldMod of toDelete) {
           await http.executeWrite({
+            [sitePreviewWrite]: true,
             op: 'infoApp.web.deleteModule',
             ...target,
             params: { shId: target.shId, siteId, id: String(oldMod.id) },
@@ -2037,6 +2182,52 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
         }
       }
 
+      const moduleOrderResults = [];
+      for (const ord of plannedModuleOrder) {
+        const moveRes = await http.executeWrite({
+          [sitePreviewWrite]: true,
+          op: 'infoApp.web.move',
+          ...target,
+          params: { id: ord.id, sortOrder: ord.sortOrder },
+          snapshot: {
+            op: 'infoApp.web.getModules',
+            params: { shId: target.shId, siteId, parentId: String(currentModMap.get(ord.id)?.parentId ?? '0') },
+          },
+          idempotencyKey: subKey(`move:${ord.id}:${ord.sortOrder}`),
+          reason: `${batchReason} - 调整模块 ${ord.id} 排序至 ${ord.sortOrder}`,
+          requestApproval: bound.requestApproval,
+          signal: bound.signal,
+        });
+        moduleOrderResults.push({ moduleId: ord.id, sortOrder: ord.sortOrder, writeId: moveRes.writeId });
+        completedSteps.push(`move:${ord.id}`);
+      }
+
+      const moduleStatusResults = [];
+      for (const sc of plannedModuleStatusChanges) {
+        const curMod = currentModMap.get(sc.id);
+        const curOnline = Number(curMod?.online ?? curMod?.publishStatus ?? 1) === 1 ? 1 : 0;
+        if (curOnline === sc.online) {
+          moduleStatusResults.push({ moduleId: sc.id, online: sc.online, skipped: true });
+          continue;
+        }
+        const statusRes = await http.executeWrite({
+          [sitePreviewWrite]: true,
+          op: 'infoApp.web.updateModuleStatus',
+          ...target,
+          params: { shId: target.shId, siteId, id: sc.id },
+          snapshot: {
+            op: 'infoApp.web.getModules',
+            params: { shId: target.shId, siteId, parentId: String(curMod?.parentId ?? '0') },
+          },
+          idempotencyKey: subKey(`status:${sc.id}:${sc.online}`),
+          reason: `${batchReason} - 切换模块 ${sc.id} 为${sc.online ? '上线' : '下线'}`,
+          requestApproval: bound.requestApproval,
+          signal: bound.signal,
+        });
+        moduleStatusResults.push({ moduleId: sc.id, online: sc.online, writeId: statusRes.writeId });
+        completedSteps.push(`status:${sc.id}`);
+      }
+
       const finalModRes = await loadAllSiteModules(target, siteId);
       const finalNavRes = desiredNavTree !== null
         ? await http.executeRead({ op: 'infoApp.web.navBars', ...target, params: siteParams })
@@ -2044,20 +2235,26 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
       const modulesVerified = moduleResults.every(mr =>
         finalModRes.modules.some(r => matchesModuleRecord(r, mr)),
       );
+      const statusVerified = plannedModuleStatusChanges.every(sc => {
+        const row = finalModRes.modules.find(r => String(r.id) === sc.id);
+        return row && (Number(row.online ?? row.publishStatus ?? 1) === 1 ? 1 : 0) === sc.online;
+      });
       const navVerified = desiredNavTree === null
         ? true
         : sameNavTree(Array.isArray(finalNavRes?.data) ? finalNavRes.data : [], desiredNavTree);
 
-      // Verify sibling order matches declared order within each parentId group.
+      // C10: verify actual post-move sibling order (including newly created modules resolved from __slot: tokens) against SortDragEnable-simulated expectedMovedByParent.
       let orderVerified = true;
-      const declaredByParent = new Map();
-      for (const mr of moduleResults) {
-        const pid = String(mr.parentId ?? '0');
-        if (!declaredByParent.has(pid)) declaredByParent.set(pid, []);
-        if (mr.moduleId) declaredByParent.get(pid).push(String(mr.moduleId));
-      }
-      for (const [pid, expectedOrder] of declaredByParent) {
-        if (expectedOrder.length < 2) continue;
+      const slotToFinalId = new Map(moduleResults.filter(mr => mr.slotKey && mr.moduleId).map(mr => [mr.slotKey, String(mr.moduleId)]));
+      for (const [rawPid, expectedTokens] of expectedMovedByParent) {
+        const pid = rawPid.startsWith('__slot:') ? (slotToFinalId.get(rawPid.slice(7)) || resolvedIdBySlotKey.get(rawPid.slice(7)) || '') : rawPid;
+        const expectedOrder = expectedTokens.map(tok => (tok.startsWith('__slot:')
+          ? (slotToFinalId.get(tok.slice(7)) || resolvedIdBySlotKey.get(tok.slice(7)) || '')
+          : tok));
+        if (!pid || expectedOrder.some(x => !x)) {
+          orderVerified = false;
+          break;
+        }
         const expectedSet = new Set(expectedOrder);
         const actualOrder = finalModRes.modules
           .filter(m => String(m.parentId ?? '0') === pid && expectedSet.has(String(m.id)))
@@ -2065,6 +2262,26 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
         if (JSON.stringify(actualOrder) !== JSON.stringify(expectedOrder)) {
           orderVerified = false;
           break;
+        }
+      }
+      if (orderVerified) {
+        const declaredByParent = new Map();
+        for (const mr of moduleResults) {
+          const pid = String(mr.parentId ?? '0');
+          if (expectedMovedByParent.has(pid)) continue;
+          if (!declaredByParent.has(pid)) declaredByParent.set(pid, []);
+          if (mr.moduleId) declaredByParent.get(pid).push(String(mr.moduleId));
+        }
+        for (const [pid, expectedOrder] of declaredByParent) {
+          if (expectedOrder.length < 2) continue;
+          const expectedSet = new Set(expectedOrder);
+          const actualOrder = finalModRes.modules
+            .filter(m => String(m.parentId ?? '0') === pid && expectedSet.has(String(m.id)))
+            .map(m => String(m.id));
+          if (JSON.stringify(actualOrder) !== JSON.stringify(expectedOrder)) {
+            orderVerified = false;
+            break;
+          }
         }
       }
 
@@ -2076,12 +2293,18 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
         baselineSnapshotId: baselineSnapshot.snapshotId,
         publicResults,
         moduleResults,
+        ...(moduleOrderResults.length ? { moduleOrderResults } : {}),
+        ...(moduleStatusResults.length ? { moduleStatusResults } : {}),
         deletedModuleIds,
         keptModuleIds: [...keepModuleIdSet],
         finalModuleCount: finalModRes.modules.length,
         orderVerified,
-        ...(!orderVerified ? { orderWarning: '部分模块最终顺序与声明顺序不一致（通常发生在更新与新增混排时），可按需用 infoApp.web.move 调整排序。' } : {}),
-        verified: modulesVerified && navVerified,
+        ...(!orderVerified ? {
+          orderWarning: plannedModuleOrder.length
+            ? '后端最终模块顺序与 moduleOrder 预期顺序不一致，请检查后台模块列表。'
+            : '部分模块最终顺序与声明顺序不一致（通常发生在更新与新增混排时），请通过 workflow.site.local_preview 与 workflow.site.compose_apply 传入 moduleOrder 调整排序。',
+        } : {}),
+        verified: modulesVerified && navVerified && statusVerified && (!plannedModuleOrder.length || orderVerified),
         previewUrls,
       };
     } catch (err) {
@@ -2171,6 +2394,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
       if (curPublic[section] && Object.entries(patch).every(([k, v]) => curPublic[section][k] === v)) continue;
       const built = buildPublicUpdatePayload(section, curPublic[section], patch, { shId: target.shId, siteId }, { initialize: curPublic[section] == null });
       await http.executeWrite({
+        [sitePreviewWrite]: true,
         op: PUBLIC_OP_MAP[section].writeOp,
         ...target,
         params: built.params,
@@ -2186,6 +2410,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
       const navTree = normalizeNavTree(base.publicSettings.navigation);
       if (!sameNavTree(Array.isArray(navRes.data) ? navRes.data : [], navTree)) {
         await http.executeWrite({
+          [sitePreviewWrite]: true,
           op: 'infoApp.web.saveNavBars',
           ...target,
           params: { shId: target.shId, siteId, navBars: JSON.stringify(wireNavTree(navTree)) },
@@ -2205,6 +2430,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
 
     const createOldModule = async (m, parentId) => {
       const writeRes = await http.executeWrite({
+        [sitePreviewWrite]: true,
         op: 'infoApp.web.addModule',
         ...target,
         params: {
@@ -2267,6 +2493,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
     let deletedModuleCount = 0;
     for (const m of toDelete) {
       await http.executeWrite({
+        [sitePreviewWrite]: true,
         op: 'infoApp.web.deleteModule',
         ...target,
         params: { shId: target.shId, siteId, id: String(m.id) },

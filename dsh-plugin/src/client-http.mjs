@@ -7,6 +7,7 @@ import { buildSignedRequest, safePath, scopeAdminParams, scopeMmsParams } from '
 import { DEFAULT_CONSOLE_VERSION, publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
 import { catalogRequestPath, pathMatchesEntry } from './catalog.mjs';
+import { verifyTarget } from './verify-target.mjs';
 import { executeLocalStep } from './local-steps.mjs';
 
 function getByPath(obj, dotPath) {
@@ -330,7 +331,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
     const service = entry.executionService || entry.service;
     const canonical = service === 'admin' ? catalogRequestPath(service, routePath).slice('/admin'.length) || routePath : routePath;
     const dynamicRead = entry.pathKind === 'dynamic' && !entry.frontendRequest?.pathVariants?.length &&
-      pathEntry?.effect === 'read' && pathEntry.verified;
+      pathEntry?.effect === 'read' && (pathEntry.verified || pathEntry.evidence?.effectProof?.kind === 'reviewed-query');
     return {
       entry,
       opId: entry.id,
@@ -418,6 +419,46 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
     return JSON.stringify([rows.length, rows[0] ?? null, rows[rows.length - 1] ?? null]);
   }
 
+  // C4, C5: map reads and writes on the same association-level business object to shared mutation-epoch keys so out-of-order stale reads can never overwrite newer writes.
+  function objectEpochKeys({ opId, routePath, target, params }) {
+    if (!target?.shId) return [];
+    const prefix = `${target?.service || 'admin'}:${target.shId}`;
+    const p = String(routePath || '').replace(/^\/admin\//, '/').replace(/\/+$/, '');
+    if (opId === 'process.groupDetail' || p === '/process/groupDetail') {
+      const gid = params?.id !== undefined && String(params.id).trim() !== '' ? String(params.id).trim() : '';
+      return gid ? [`${prefix}:group:${gid}`] : [`${prefix}:group`];
+    }
+    if (opId === 'process.saveGroupUser' || p === '/process/saveGroupUser') {
+      const gid = params?.groupId !== undefined && String(params.groupId).trim() !== '' ? String(params.groupId).trim() : '';
+      return gid ? [`${prefix}:group:${gid}`, `${prefix}:group`] : [`${prefix}:group`];
+    }
+    if (opId === 'form.pageWithAnswer' || p === '/form/pageWithAnswer'
+        || opId === 'form.delete' || p === '/form/delete'
+        || opId === 'form.deleteByFieldName' || p === '/form/deleteByFieldName'
+        || opId === 'form.deleteApplyField' || p === '/form/deleteApplyField'
+        || opId === 'expertApply.getExpertApplyFields' || p === '/expertApply/getExpertApplyFields'
+        || opId === 'memberOffer.getApplyFields' || p === '/memberOffer/getApplyFields') {
+      return [`${prefix}:form`];
+    }
+    if (opId === 'chamber_admin.adminList' || p === '/chamber_admin/adminList'
+        || opId === 'chamber_admin.updateAdmin' || p === '/chamber_admin/updateAdmin') {
+      return [`${prefix}:adminList`];
+    }
+    if (opId === 'user.manage.getCompanyList' || p === '/user/manage/getCompanyList'
+        || opId === 'user.manage.changeCompanyAdmin' || p === '/user/manage/changeCompanyAdmin') {
+      return [`${prefix}:companyAdmin`];
+    }
+    if (opId === 'infoApp.homeSlide.list' || p === '/infoApp/homeSlide/list'
+        || opId === 'infoApp.homeSlide.detail' || p === '/infoApp/homeSlide/detail'
+        || opId === 'infoApp.homeSlide.online' || p === '/infoApp/homeSlide/online'
+        || opId === 'infoApp.homeSlide.add' || p === '/infoApp/homeSlide/add'
+        || opId === 'infoApp.homeSlide.update' || p === '/infoApp/homeSlide/update'
+        || /^\/infoApp\/homeSlide\/[^/]+\/delete$/.test(p)) {
+      return [`${prefix}:homeSlide`];
+    }
+    return [];
+  }
+
   // C1: a paged read yields both the model-facing summary and the private complete dataset
   // used by later steps, so a short page or a changed total can never pass as a full set.
   async function readSingle({ op, path: routePath, service, method, encoding, params = {}, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, pickFields, maxItems, paginate, exportName, _selectors, _checkIdentity }, chooseAssociation, defaultAssociation, signal) {
@@ -439,6 +480,8 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
 
     if (!paginate) {
       signal?.throwIfAborted?.();
+      const objKeys = objectEpochKeys({ opId: spec.opId || spec.entry?.id, routePath: spec.routePath, target: ctx.target, params });
+      const startEpochs = ledger.snapshotEpochs(objKeys);
       const res = await dispatchRaw({ ...spec, params, ...ctx, signal });
       const rawData = res.data ?? null;
       let data = rawData;
@@ -450,6 +493,8 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
         encoding: spec.encoding,
         params,
         data: rawData,
+        objectKeys: objKeys,
+        startEpochs,
       });
       if (pickFields?.length) {
         if (Array.isArray(data)) data = data.map(r => projectRow(r, pickFields));
@@ -464,7 +509,19 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
           data = { items: data.slice(0, limit), total: data.length, truncated: true };
         }
       }
-      const result = { ok: true, op: spec.opId || spec.routePath, readReceiptId, identity: ctx.target, data };
+      const allHandles = ledger.getReceiptHandles(readReceiptId);
+      const handleLimit = maxItems !== undefined ? Math.min(40, Math.max(0, Number(maxItems) || 0)) : 40;
+      const handles = handleLimit > 0 && allHandles.length ? allHandles.slice(0, handleLimit) : undefined;
+      const handlesTruncated = handles && allHandles.length > handles.length ? true : undefined;
+      const result = {
+        ok: true,
+        op: spec.opId || spec.routePath,
+        readReceiptId,
+        ...(handles ? { handles } : {}),
+        ...(handlesTruncated ? { handlesTruncated, totalHandles: allHandles.length } : {}),
+        identity: ctx.target,
+        data,
+      };
       return { result, dataset: rawData };
     }
 
@@ -635,6 +692,10 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
       ...(exportSkipped ? { exportSkipped } : {}),
       sample,
     };
+    if (complete === true) result.readReceiptId = ledger.recordReadReceipt({
+      target: ctx.target, opId: spec.opId, routePath: spec.routePath, method: spec.method,
+      encoding: spec.encoding, params, data: filtered,
+    });
     const dataset = {
       rows: filtered,
       totalFetched: collected.length,
@@ -920,174 +981,215 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
   }
 
   // C4, C5, C6: write with the resolved identity, redact output, and block duplicate dispatch.
-  async function executeWrite({
-    op,
-    path: routePath,
-    service,
-    method,
-    encoding,
-    params = {},
-    query,
-    files,
-    chamber,
-    shId,
-    branchId,
-    adminId,
-    userId,
-    memberId,
-    offerId,
-    companyId,
-    level,
-    idempotencyKey,
-    snapshot,
-    beforeReadId,
-    restoreHint,
-    reason,
-    requestApproval,
-    signal,
-  }, chooseAssociation, defaultAssociation) {
+  async function executeWrite(request, chooseAssociation, defaultAssociation) {
+    const {
+      op, path: routePath, service, method, encoding, params: input = {}, query, files,
+      chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level,
+      idempotencyKey, snapshot, beforeReadId, restoreHint, reason, signal,
+    } = request;
     const spec = resolveOperationSpec({ op, path: routePath, service, method, encoding });
     // C6: never allow SMS code or credential-issuing endpoints via xhy_write.
     assertNotInternalSecretPath(spec.routePath);
-    const ctx = await resolveConfirmedContext({ service: spec.service, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, params }, chooseAssociation, defaultAssociation);
+    const ctx = await resolveConfirmedContext({ service: spec.service, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, params: input }, chooseAssociation, defaultAssociation);
     // C4: a business parameter conflicting with the session selection must stop before snapshot reads or approval.
-    if (ctx.authKind === 'admin') scopeAdminParams(params, ctx.session);
-    params = normalizeParams(spec.entry, params);
-    const urlParams = resolveUrlParams(spec, query, params, ctx);
-    const secrets = sessionSecrets(ctx.session);
-    const requestParams = urlParams ? { query: urlParams, body: params } : params;
-    if (spec.multipartFieldsOnly && Object.keys(files || {}).length) {
-      throw Object.assign(new Error('此接口通过 params 接收文本字段。请先上传文件，再传文件地址。'), { code: 'OP_CONFLICT' });
-    }
-
-    let beforeData = undefined;
-    let snapshotSource = null;
-    let snapshotRequest = null;
-
-    if (beforeReadId) {
-      const receipt = ledger.getVerifiedReadReceipt(beforeReadId, ctx.target);
-      if (receipt) {
-        beforeData = receipt.data;
-        snapshotSource = `readReceipt:${receipt.readReceiptId}(${receipt.routePath})`;
-        snapshotRequest = {
-          service: receipt.target.service,
-          method: receipt.method,
-          encoding: receipt.encoding,
-          path: receipt.routePath,
-          params: receipt.params,
-        };
+    if (ctx.authKind === 'admin') scopeAdminParams(input, ctx.session);
+    let params = normalizeParams(spec.entry, structuredClone(input));
+    const fetchLive = async (liveOp, liveParams = {}) => {
+      const liveSpec = resolveOperationSpec({ op: liveOp });
+      assertNotInternalSecretPath(liveSpec.routePath);
+      const liveUrlParams = resolveUrlParams(liveSpec, undefined, liveParams, ctx);
+      return dispatchRaw({ ...liveSpec, params: liveParams, urlParams: liveUrlParams, ...ctx });
+    };
+    const reservation = await verifyTarget({ spec, params, ctx, ledger, catalog, request, fetchLive });
+    let dispatched = false;
+    try {
+      const urlParams = resolveUrlParams(spec, query, params, ctx);
+      const secrets = sessionSecrets(ctx.session);
+      const requestParams = urlParams ? { query: urlParams, body: params } : params;
+      if (spec.multipartFieldsOnly && Object.keys(files || {}).length) {
+        throw Object.assign(new Error('此接口通过 params 接收文本字段。请先上传文件，再传文件地址。'), { code: 'OP_CONFLICT' });
       }
-    }
 
-    if (beforeData === undefined && snapshot) {
-      const snapSpec = resolveOperationSpec({
-        op: snapshot.op,
-        path: snapshot.path || (!snapshot.op ? spec.entry?.snapshotPath : undefined),
-        service: snapshot.service || (!snapshot.op ? spec.service : undefined),
-        method: snapshot.method,
-        encoding: snapshot.encoding,
-      });
-      if (snapSpec.effect === 'read' && snapSpec.routePath) {
-        assertNotInternalSecretPath(snapSpec.routePath);
-        const snapParams = snapshot?.params || {};
-        try {
-          const snapRes = await dispatchRaw({
-            service: snapSpec.service,
-            authKind: ctx.authKind,
-            method: snapSpec.method,
-            encoding: snapSpec.encoding,
-            routePath: snapSpec.routePath,
-            params: snapParams,
-            session: ctx.session,
-            consoleVersion: ctx.consoleVersion,
-            expectedShId: ctx.expectedShId,
-            onExpired: ctx.onExpired,
-            associationOnly: snapSpec.associationOnly,
-          });
-          beforeData = snapRes.data ?? null;
-          snapshotSource = snapSpec.opId || snapSpec.routePath;
+      let beforeData = undefined;
+      let snapshotSource = null;
+      let snapshotRequest = null;
+
+      const snapshotReceiptId = beforeReadId || reservation?.readReceiptId;
+      if (snapshotReceiptId) {
+        const receipt = ledger.getVerifiedReadReceipt(snapshotReceiptId, ctx.target);
+        if (receipt) {
+          beforeData = receipt.data;
+          snapshotSource = `readReceipt:${receipt.readReceiptId}(${receipt.routePath})`;
           snapshotRequest = {
-            service: snapSpec.service,
-            method: snapSpec.method,
-            encoding: snapSpec.encoding,
-            path: snapSpec.routePath,
-            params: snapParams,
+            service: receipt.target.service,
+            method: receipt.method,
+            encoding: receipt.encoding,
+            path: receipt.routePath,
+            params: receipt.params,
           };
-        } catch {
-          beforeData = undefined;
         }
       }
-    }
 
-    if (beforeData === undefined) {
-      beforeData = null;
-      snapshotSource = 'metadata-only';
-    }
-
-    const capturedSnapshot = ledger.saveSnapshot({
-      target: ctx.target,
-      opId: spec.opId,
-      routePath: spec.routePath,
-      method: spec.method,
-      encoding: spec.encoding,
-      writeParams: params,
-      snapshotSource,
-      snapshotRequest,
-      beforeData,
-      restoreHint: restoreHint || spec.entry?.restoreHint,
-      secrets,
-      requestParams,
-    });
-
-    // C5: record write in persistent idempotency ledger BEFORE dispatch; block duplicates.
-    const keyParams = urlParams ? {
-      query: urlParams,
-      body: Array.isArray(params) ? params : Object.fromEntries(Object.entries(params).filter(([name]) => !Object.hasOwn(urlParams, name))),
-    } : params;
-    const key = ledger.computeKey({
-      idempotencyKey,
-      service: spec.service,
-      shId: ctx.target.shId,
-      branchId: ctx.target.branchId,
-      adminId: ctx.target.adminId,
-      method: spec.method,
-      path: spec.routePath,
-      params: files ? { ...keyParams, _files: files } : keyParams,
-    });
-    const entry = ledger.beginWrite({
-      key,
-      isExplicitKey: Boolean(idempotencyKey),
-      summary: redact(reason || spec.entry?.summary || spec.routePath, secrets, requestParams),
-      target: ctx.target,
-      opId: spec.opId,
-      routePath: spec.routePath,
-    });
-    onEvent({ type: 'write:start', writeId: entry.writeId, op: spec.opId || spec.routePath, target: ctx.target });
-
-    try {
-      // C4, C5, C12: resolve identity and reserve the original request before generating COS URLs.
-      let media;
-      if (spec.service === 'admin' && /^\/infoApp\/article\/(add|update)\/?$/.test(spec.routePath)) {
-        ({ params, media } = await migrateArticleMedia(params, fetcher, (fileName, bytes, typeName) =>
-          uploadBytes({ ctx, fileName, bytes, typeName, dispatchRaw, injectedCOS: COS }), signal));
+      if (beforeData === undefined && snapshot) {
+        const snapSpec = resolveOperationSpec({
+          op: snapshot.op,
+          path: snapshot.path || (!snapshot.op ? spec.entry?.snapshotPath : undefined),
+          service: snapshot.service || (!snapshot.op ? spec.service : undefined),
+          method: snapshot.method,
+          encoding: snapshot.encoding,
+        });
+        if (snapSpec.effect === 'read' && snapSpec.routePath) {
+          assertNotInternalSecretPath(snapSpec.routePath);
+          const snapParams = snapshot?.params || {};
+          try {
+            const snapRes = await dispatchRaw({
+              service: snapSpec.service,
+              authKind: ctx.authKind,
+              method: snapSpec.method,
+              encoding: snapSpec.encoding,
+              routePath: snapSpec.routePath,
+              params: snapParams,
+              session: ctx.session,
+              consoleVersion: ctx.consoleVersion,
+              expectedShId: ctx.expectedShId,
+              onExpired: ctx.onExpired,
+              associationOnly: snapSpec.associationOnly,
+            });
+            beforeData = snapRes.data ?? null;
+            snapshotSource = snapSpec.opId || snapSpec.routePath;
+            snapshotRequest = {
+              service: snapSpec.service,
+              method: snapSpec.method,
+              encoding: snapSpec.encoding,
+              path: snapSpec.routePath,
+              params: snapParams,
+            };
+          } catch {
+            beforeData = undefined;
+          }
+        }
       }
-      const res = await dispatchRaw({ ...spec, params, urlParams, files, ...ctx });
-      ledger.finishWrite(key, { status: 'completed', snapshotId: capturedSnapshot?.snapshotId || null });
-      onEvent({ type: 'write:done', writeId: entry.writeId, status: 'completed' });
-      return {
-        ok: true,
-        writeId: entry.writeId,
-        ...(media ? { media } : {}),
-        op: spec.opId || spec.routePath,
-        autonomous: true,
-        ...(capturedSnapshot ? { snapshotId: capturedSnapshot.snapshotId, restoreHint: capturedSnapshot.restoreHint } : {}),
-        identity: ctx.target,
-        data: res.data ?? null,
-      };
+
+      if (beforeData === undefined) {
+        beforeData = null;
+        snapshotSource = 'metadata-only';
+      }
+
+      const capturedSnapshot = ledger.saveSnapshot({
+        target: ctx.target,
+        opId: spec.opId,
+        routePath: spec.routePath,
+        method: spec.method,
+        encoding: spec.encoding,
+        writeParams: params,
+        snapshotSource,
+        snapshotRequest,
+        beforeData,
+        restoreHint: restoreHint || spec.entry?.restoreHint,
+        secrets,
+        requestParams,
+      });
+
+      // C5: record write in persistent idempotency ledger BEFORE dispatch; block duplicates.
+      const keyParams = urlParams ? {
+        query: urlParams,
+        body: Array.isArray(params) ? params : Object.fromEntries(Object.entries(params).filter(([name]) => !Object.hasOwn(urlParams, name))),
+      } : params;
+      const key = ledger.computeKey({
+        idempotencyKey,
+        service: spec.service,
+        shId: ctx.target.shId,
+        branchId: ctx.target.branchId,
+        adminId: ctx.target.adminId,
+        method: spec.method,
+        path: spec.routePath,
+        params: files ? { ...keyParams, _files: files } : keyParams,
+      });
+      const entry = ledger.beginWrite({
+        key,
+        isExplicitKey: Boolean(idempotencyKey),
+        summary: redact(reason || spec.entry?.summary || spec.routePath, secrets, requestParams),
+        target: ctx.target,
+        opId: spec.opId,
+        routePath: spec.routePath,
+      });
+      onEvent({ type: 'write:start', writeId: entry.writeId, op: spec.opId || spec.routePath, target: ctx.target });
+
+      // C4, C5: invalidate stale read receipts and bump association-level mutation epoch across all admins/branches on dispatch, completion, and TRANSPORT_UNKNOWN.
+      const assocTarget = { service: ctx.target.service, shId: ctx.target.shId };
+      const effOpId = spec.opId || spec.entry?.id || '';
+      const writeObjKeys = objectEpochKeys({ opId: effOpId, routePath: spec.routePath, target: ctx.target, params });
+      const invalidate = effOpId === 'process.saveGroupUser' && params?.groupId !== undefined && String(params.groupId).trim() !== ''
+        ? { target: assocTarget, routePath: '/process/groupDetail', matchParams: { id: String(params.groupId) } }
+        : (effOpId === 'form.delete' || effOpId === 'form.deleteByFieldName')
+          ? { target: assocTarget, routePath: '/form/pageWithAnswer' }
+          : effOpId === 'user.manage.changeCompanyAdmin'
+            ? { target: assocTarget, routePath: '/user/manage/getCompanyList' }
+            : effOpId === 'chamber_admin.updateAdmin'
+              ? { target: assocTarget, routePath: '/chamber_admin/adminList' }
+              : (effOpId === 'infoApp.homeSlide.online' || effOpId === 'infoApp.homeSlide._id_.delete' || effOpId === 'infoApp.homeSlide.add' || effOpId === 'infoApp.homeSlide.update')
+                ? { target: assocTarget, routePath: '/infoApp/homeSlide/list' }
+                : null;
+
+      try {
+        // C4, C5, C12: resolve identity and reserve the original request before generating COS URLs.
+        let media;
+        if (spec.service === 'admin' && /^\/infoApp\/article\/(add|update)\/?$/.test(spec.routePath)) {
+          ({ params, media } = await migrateArticleMedia(params, fetcher, (fileName, bytes, typeName) =>
+            uploadBytes({ ctx, fileName, bytes, typeName, dispatchRaw, injectedCOS: COS }), signal));
+        }
+        if (writeObjKeys.length) ledger.bumpMutationEpoch(writeObjKeys);
+        dispatched = true;
+        const res = await dispatchRaw({ ...spec, params, urlParams, files, ...ctx });
+        ledger.finishWrite(key, { status: 'completed', snapshotId: capturedSnapshot?.snapshotId || null });
+        if (writeObjKeys.length) ledger.bumpMutationEpoch(writeObjKeys);
+        if (reservation) ledger.commitWriteReceipt({ ...reservation, invalidate });
+        else {
+          if (beforeReadId) ledger.consumeReadReceipt(beforeReadId);
+          if (invalidate) ledger.invalidateReadReceipts(invalidate);
+        }
+        // C4: memberDepartApplyType.applyTypes is irreversible (may lazy-init defaults) yet returns authoritative depart-apply formIds; issue a verified receipt for formSourceReadId.
+        const sourceReadReceiptId = effOpId === 'memberDepartApplyType.applyTypes'
+          ? ledger.recordReadReceipt({
+            target: ctx.target,
+            opId: effOpId,
+            routePath: spec.routePath,
+            method: spec.method,
+            encoding: spec.encoding,
+            params,
+            data: res.data ?? null,
+          })
+          : null;
+        const sourceHandles = sourceReadReceiptId ? ledger.getReceiptHandles(sourceReadReceiptId).slice(0, 40) : [];
+        onEvent({ type: 'write:done', writeId: entry.writeId, status: 'completed' });
+        return {
+          ok: true,
+          writeId: entry.writeId,
+          ...(media ? { media } : {}),
+          ...(sourceReadReceiptId ? { readReceiptId: sourceReadReceiptId } : {}),
+          ...(sourceHandles.length ? { handles: sourceHandles } : {}),
+          op: spec.opId || spec.routePath,
+          autonomous: true,
+          ...(capturedSnapshot ? { snapshotId: capturedSnapshot.snapshotId, restoreHint: capturedSnapshot.restoreHint } : {}),
+          identity: ctx.target,
+          data: res.data ?? null,
+        };
+      } catch (err) {
+        const status = err.code === 'TRANSPORT_UNKNOWN' ? 'unknown' : 'failed';
+        ledger.finishWrite(key, { status, error: err.message });
+        if (status === 'unknown' && writeObjKeys.length) ledger.bumpMutationEpoch(writeObjKeys);
+        if (reservation) {
+          if (status === 'unknown') ledger.commitWriteReceipt({ ...reservation, invalidate });
+          else ledger.releaseWriteReceipt(reservation);
+        } else if (status === 'unknown') {
+          if (beforeReadId) ledger.consumeReadReceipt(beforeReadId);
+          if (invalidate) ledger.invalidateReadReceipts(invalidate);
+        }
+        onEvent({ type: 'write:done', writeId: entry.writeId, status });
+        throw err;
+      }
     } catch (err) {
-      const status = err.code === 'TRANSPORT_UNKNOWN' ? 'unknown' : 'failed';
-      ledger.finishWrite(key, { status, error: err.message });
-      onEvent({ type: 'write:done', writeId: entry.writeId, status });
+      if (!dispatched && reservation) ledger.releaseWriteReceipt(reservation);
       throw err;
     }
   }

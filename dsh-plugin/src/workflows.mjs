@@ -14,6 +14,10 @@ import { redact } from './dpapi.mjs';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
 import { createSiteWorkflows } from './site-workflows.mjs';
 import { createMemberReconcile } from './member-reconcile.mjs';
+import { createSafeWorkflows } from './safe-workflows.mjs';
+import { catalogRequestPath } from './catalog.mjs';
+import { SITE_PREVIEW_OPS, SITE_PREVIEW_PATHS } from './discovery.mjs';
+import { sitePreviewWrite } from './verify-target.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -73,9 +77,10 @@ function convertWechatArticlesLocal({ inputFile, outputDir, shId, categoryIds, p
   return { ok: true, count: articles.length, manifestPath, outputDir };
 }
 
-export function createWorkflowService({ http, ledger, credRoot, fetcher = fetch, COS: injectedCOS, launchBrowser }) {
+export function createWorkflowService({ http, ledger, catalog, credRoot, fetcher = fetch, COS: injectedCOS, launchBrowser }) {
   const site = createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fetcher, COS: injectedCOS });
   const memberReconcile = createMemberReconcile({ http, ledger });
+  const safe = createSafeWorkflows({ http, ledger, catalog });
   async function memberStats({ chamber, shId, branchId, adminId, jobName = '', memberType = 0, includeAllLevels } = {}, chooseAssociation) {
     const wantAll = includeAllLevels === true || !String(jobName || '').trim();
     const jobsRes = await http.executeRead({ op: 'job.listV2', chamber, shId, branchId, adminId, params: {} }, chooseAssociation);
@@ -268,6 +273,7 @@ export function createWorkflowService({ http, ledger, credRoot, fetcher = fetch,
     if (snap.opId === 'workflow.site.compose_apply' && snap.beforeData?.kind === 'site_compose_baseline') {
       return site.restoreComposeBaseline({ snapshotId, snap, requestApproval, signal });
     }
+    const targetService = snap.target?.service || 'admin';
     const targetPath = restorePath || snap.routePath;
     const targetMethod = restoreMethod || snap.method;
     const targetEncoding = restoreEncoding || snap.encoding;
@@ -275,13 +281,38 @@ export function createWorkflowService({ http, ledger, credRoot, fetcher = fetch,
     if (!payload || typeof payload !== 'object') {
       throw new Error('快照中缺少可直接用于还原的对象参数，请显式传入 restoreParams。');
     }
+    // C10: never allow snapshot restore to bypass website local-preview protection via unrelated snapshots or injected params/paths.
+    const normPath = p => catalogRequestPath(targetService, p || '').replace(/^\/admin\//, '/');
+    const snapEntry = (snap.opId && catalog?.lookup({ op: snap.opId }))
+      || catalog?.lookup({ path: snap.routePath, method: snap.method, service: targetService });
+    const targetEntry = (!restorePath && snap.opId && catalog?.lookup({ op: snap.opId }))
+      || catalog?.lookup({ path: targetPath, method: targetMethod, service: targetService });
+    const isSiteTarget = SITE_PREVIEW_OPS.has(targetEntry?.id) || SITE_PREVIEW_PATHS.has(normPath(targetPath));
+    const snapIsSite = SITE_PREVIEW_OPS.has(snapEntry?.id) || SITE_PREVIEW_PATHS.has(normPath(snap.routePath));
+    const sameSiteSnapshot = Boolean(
+      isSiteTarget
+      && snapIsSite
+      && normPath(targetPath) === normPath(snap.routePath)
+      && (!snapEntry || !targetEntry || snapEntry.id === targetEntry.id)
+      && (!restoreMethod || String(restoreMethod).toUpperCase() === String(snap.method || '').toUpperCase())
+      && restoreParams === undefined
+      && snap.beforeData
+      && typeof snap.beforeData === 'object',
+    );
+    if (isSiteTarget && !sameSiteSnapshot) {
+      throw Object.assign(
+        new Error(`禁止借快照还原绕过官网本地预览保护（C10）：还原 ${targetEntry?.id || targetPath} 必须使用该官网操作留存的原始快照，不得修改 restorePath/restoreMethod 或注入新 restoreParams；修改官网新配置请先调用 workflow.site.local_preview。`),
+        { code: 'LOCAL_PREVIEW_REQUIRED' },
+      );
+    }
     const liveSnapshotSpec = snapshot || snap.snapshotRequest || undefined;
     return http.executeWrite({
+      ...(sameSiteSnapshot ? { [sitePreviewWrite]: true } : {}),
       op: !restorePath && snap.opId ? snap.opId : undefined,
       path: targetPath,
       method: targetMethod,
       encoding: targetEncoding,
-      service: snap.target?.service || 'admin',
+      service: targetService,
       shId: snap.target?.shId,
       branchId: snap.target?.branchId,
       adminId: snap.target?.adminId,
@@ -320,6 +351,14 @@ export function createWorkflowService({ http, ledger, credRoot, fetcher = fetch,
     }
     if (name === 'workflow.site.preview' || name === 'site.preview') {
       return site.preview(params, chooseAssociation, defaultAssociation);
+    }
+    if (safe.has(name)) {
+      return safe.run({
+        name,
+        params: withDefaultAssociation(params, defaultAssociation, 'admin'),
+        requestApproval,
+        signal,
+      }, chooseAssociation);
     }
     throw new Error(`未知工作流：${name}`);
   }

@@ -1,0 +1,3713 @@
+[
+  {
+    "id": "user.getBeforeGuestUserList",
+    "method": "GET",
+    "path": "/admin/user/getBeforeGuestUserList",
+    "frontend": [
+      "src/api/activity.js#L289"
+    ],
+    "previousLocations": [
+      "src/api/activity.js#L289"
+    ],
+    "apiExport": "src/api/activity.js#getPeopleList",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "roleResource.resources",
+    "method": "GET",
+    "path": "/admin/roleResource/resources",
+    "frontend": [
+      "src/api/admin.js#L5"
+    ],
+    "previousLocations": [
+      "src/views/set/adminRole.vue#L65",
+      "src/api/admin.js#L5"
+    ],
+    "apiExport": "src/api/admin.js#resources",
+    "evidence": "callSite",
+    "usage": {
+      "status": "reachable",
+      "reason": "进入管理角色页后并行读取资源和角色。",
+      "pages": [
+        {
+          "page": "/set/adminRole",
+          "menu": [
+            "设置管理",
+            "管理角色"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L3822-L3829"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/set/adminRole.vue#L65",
+          "method": "getList"
+        }
+      ],
+      "trigger": "src/views/set/adminRole.vue#L60",
+      "alternative": {
+        "relation": "related",
+        "reason": "会员角色的资源设置在角色列表页。后台管理角色使用 adminRole.listRoleWithRoutes，两个权限范围不能混用。",
+        "operations": [
+          {
+            "id": "role.resourceList",
+            "site": "src/views/authority/roleList.vue#L292",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleController.java#L53"
+          },
+          {
+            "id": "role.list",
+            "site": "src/views/member/jobSetting.vue#L710-L713",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleController.java#L46"
+          },
+          {
+            "id": "role.getResourceSettings",
+            "site": "src/views/authority/roleList.vue#L303-L306",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleController.java#L60"
+          },
+          {
+            "id": "role.updateResourceSetting",
+            "site": "src/views/authority/roleList.vue#L352",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleController.java#L66"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "roleResource.roleList",
+    "method": "GET",
+    "path": "/admin/roleResource/roleList",
+    "frontend": [
+      "src/api/admin.js#L10"
+    ],
+    "previousLocations": [
+      "src/views/set/admin/adminChange.vue#L118",
+      "src/api/admin.js#L10"
+    ],
+    "apiExport": "src/api/admin.js#adminRoleList",
+    "evidence": "callSite",
+    "usage": {
+      "status": "reachable",
+      "reason": "管理角色页创建时读取。账号编辑页中的同名方法未被触发。",
+      "pages": [
+        {
+          "page": "/set/AdminChange",
+          "menu": [
+            "设置管理",
+            "账号编辑"
+          ],
+          "hidden": true,
+          "at": "src/router/index.js#L3812-L3820"
+        },
+        {
+          "page": "/set/adminRole",
+          "menu": [
+            "设置管理",
+            "管理角色"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L3822-L3829"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/set/admin/adminChange.vue#L118",
+          "method": "adminRoleList"
+        },
+        {
+          "at": "src/views/set/adminRole.vue#L65",
+          "method": "getList"
+        }
+      ],
+      "trigger": "src/views/set/adminRole.vue#L60",
+      "alternative": {
+        "relation": "related",
+        "reason": "会员角色的资源设置在角色列表页。后台管理角色使用 adminRole.listRoleWithRoutes，两个权限范围不能混用。",
+        "operations": [
+          {
+            "id": "role.resourceList",
+            "site": "src/views/authority/roleList.vue#L292",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleController.java#L53"
+          },
+          {
+            "id": "role.list",
+            "site": "src/views/member/jobSetting.vue#L710-L713",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleController.java#L46"
+          },
+          {
+            "id": "role.getResourceSettings",
+            "site": "src/views/authority/roleList.vue#L303-L306",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleController.java#L60"
+          },
+          {
+            "id": "role.updateResourceSetting",
+            "site": "src/views/authority/roleList.vue#L352",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleController.java#L66"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "roleResource.roleResources",
+    "method": "GET",
+    "path": "/admin/roleResource/roleResources",
+    "frontend": [
+      "src/api/admin.js#L27"
+    ],
+    "previousLocations": [
+      "src/views/set/adminRole.vue#L77-L79",
+      "src/api/admin.js#L27"
+    ],
+    "apiExport": "src/api/admin.js#getRoleResource",
+    "evidence": "callSite",
+    "usage": {
+      "status": "reachable",
+      "reason": "资源和角色均加载成功后查询授权关系。",
+      "pages": [
+        {
+          "page": "/set/adminRole",
+          "menu": [
+            "设置管理",
+            "管理角色"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L3822-L3829"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/set/adminRole.vue#L77-L79",
+          "method": "getRoleResource"
+        }
+      ],
+      "trigger": "src/views/set/adminRole.vue#L72",
+      "alternative": {
+        "relation": "related",
+        "reason": "会员角色的资源设置在角色列表页。后台管理角色使用 adminRole.listRoleWithRoutes，两个权限范围不能混用。",
+        "operations": [
+          {
+            "id": "role.resourceList",
+            "site": "src/views/authority/roleList.vue#L292",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleController.java#L53"
+          },
+          {
+            "id": "role.list",
+            "site": "src/views/member/jobSetting.vue#L710-L713",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleController.java#L46"
+          },
+          {
+            "id": "role.getResourceSettings",
+            "site": "src/views/authority/roleList.vue#L303-L306",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleController.java#L60"
+          },
+          {
+            "id": "role.updateResourceSetting",
+            "site": "src/views/authority/roleList.vue#L352",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleController.java#L66"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "roleResource.updateRoleResource",
+    "method": "POST",
+    "path": "/admin/roleResource/updateRoleResource",
+    "frontend": [
+      "src/api/admin.js#L36"
+    ],
+    "previousLocations": [
+      "src/views/set/adminRole.vue#L138",
+      "src/api/admin.js#L36"
+    ],
+    "apiExport": "src/api/admin.js#updateRoleResource",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "角色资源页保存按钮已注释，当前表格点击不保存。",
+      "pages": [
+        {
+          "page": "/set/adminRole",
+          "menu": [
+            "设置管理",
+            "管理角色"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L3822-L3829"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/set/adminRole.vue#L138",
+          "method": "save"
+        }
+      ],
+      "alternative": {
+        "relation": "related",
+        "reason": "会员角色的资源设置在角色列表页。后台管理角色使用 adminRole.listRoleWithRoutes，两个权限范围不能混用。",
+        "operations": [
+          {
+            "id": "role.resourceList",
+            "site": "src/views/authority/roleList.vue#L292",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleController.java#L53"
+          },
+          {
+            "id": "role.list",
+            "site": "src/views/member/jobSetting.vue#L710-L713",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleController.java#L46"
+          },
+          {
+            "id": "role.getResourceSettings",
+            "site": "src/views/authority/roleList.vue#L303-L306",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleController.java#L60"
+          },
+          {
+            "id": "role.updateResourceSetting",
+            "site": "src/views/authority/roleList.vue#L352",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleController.java#L66"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "chamber_admin._id_.detail",
+    "method": "GET",
+    "path": "/admin/chamber_admin/{id}/detail",
+    "frontend": [
+      "src/api/admin.js#L18",
+      "src/api/admin.js#L22",
+      "src/api/admin.js#L31",
+      "src/api/admin.js#L41",
+      "src/api/admin.js#L46",
+      "src/api/admin.js#L51",
+      "src/api/admin.js#L55",
+      "src/api/admin.js#L59",
+      "src/api/admin.js#L63"
+    ],
+    "previousLocations": [
+      "src/views/set/admin/adminChange.vue#L105"
+    ],
+    "apiExport": "src/api/admin.js#adminDetail",
+    "evidence": "callSite",
+    "usage": {
+      "status": "conditional",
+      "reason": "旧账号编辑页带 id 打开时读取。未找到从当前管理员列表跳入的入口。",
+      "pages": [
+        {
+          "page": "/set/AdminChange",
+          "menu": [
+            "设置管理",
+            "账号编辑"
+          ],
+          "hidden": true,
+          "at": "src/router/index.js#L3812-L3820"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/set/admin/adminChange.vue#L105",
+          "method": "getDetail"
+        }
+      ],
+      "trigger": "src/views/set/admin/adminChange.vue#L98",
+      "alternative": {
+        "relation": "related",
+        "reason": "当前管理账号页以列表行回填编辑框。列表不能按旧管理员 id 直接替代详情。",
+        "operations": [
+          {
+            "id": "chamber_admin.adminList",
+            "site": "src/views/activity/activityList/sign/activitySignList.vue#L1474",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminChamberAdminController.java#L118"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "chamber_admin.add",
+    "method": "POST",
+    "path": "/admin/chamber_admin/add",
+    "frontend": [
+      "src/api/admin.js#L46"
+    ],
+    "previousLocations": [
+      "src/views/set/admin/adminChange.vue#L167",
+      "src/api/admin.js#L46"
+    ],
+    "apiExport": "src/api/admin.js#addAdmin",
+    "evidence": "callSite",
+    "usage": {
+      "status": "conditional",
+      "reason": "旧账号编辑页不带 id 时保存。当前列表改为页内操作。",
+      "pages": [
+        {
+          "page": "/set/AdminChange",
+          "menu": [
+            "设置管理",
+            "账号编辑"
+          ],
+          "hidden": true,
+          "at": "src/router/index.js#L3812-L3820"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/set/admin/adminChange.vue#L167",
+          "method": "add"
+        }
+      ],
+      "trigger": "src/views/set/admin/adminChange.vue#L60",
+      "alternative": {
+        "relation": "current",
+        "reason": "管理账号页按 userId 管理已有人员的管理员身份，携带分支和角色，不沿用旧账号密码表单。",
+        "operations": [
+          {
+            "id": "chamber_admin.updateAdmin",
+            "site": "src/views/set/adminList.vue#L522",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminChamberAdminController.java#L130"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "chamber_admin.update",
+    "method": "POST",
+    "path": "/admin/chamber_admin/update",
+    "frontend": [
+      "src/api/admin.js#L51"
+    ],
+    "previousLocations": [
+      "src/views/set/admin/adminChange.vue#L153",
+      "src/api/admin.js#L51"
+    ],
+    "apiExport": "src/api/admin.js#updateAdmin",
+    "evidence": "callSite",
+    "usage": {
+      "status": "conditional",
+      "reason": "旧账号编辑页带 id 时保存。当前列表改为页内操作。",
+      "pages": [
+        {
+          "page": "/set/AdminChange",
+          "menu": [
+            "设置管理",
+            "账号编辑"
+          ],
+          "hidden": true,
+          "at": "src/router/index.js#L3812-L3820"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/set/admin/adminChange.vue#L153",
+          "method": "update"
+        }
+      ],
+      "trigger": "src/views/set/admin/adminChange.vue#L60",
+      "alternative": {
+        "relation": "current",
+        "reason": "管理账号页按 userId 管理已有人员的管理员身份，携带分支和角色，不沿用旧账号密码表单。",
+        "operations": [
+          {
+            "id": "chamber_admin.updateAdmin",
+            "site": "src/views/set/adminList.vue#L522",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminChamberAdminController.java#L130"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "chamber_admin.routerList",
+    "method": "GET",
+    "path": "/admin/chamber_admin/routerList",
+    "frontend": [
+      "src/api/admin.js#L55"
+    ],
+    "previousLocations": [
+      "src/components/roleMenuConfig/roleMenuConfig.vue#L56",
+      "src/api/admin.js#L55"
+    ],
+    "apiExport": "src/api/admin.js#navRoutList",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "菜单配置组件仍挂载在管理账号页，唯一打开方法 routSet 的按钮已注释。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/roleMenuConfig/roleMenuConfig.vue#L56",
+          "method": "show"
+        }
+      ],
+      "alternative": {
+        "relation": "related",
+        "reason": "管理角色页按角色授权路由，旧菜单配置按人员设置。请先明确授权范围。",
+        "operations": [
+          {
+            "id": "adminRole.allRoutes",
+            "site": "src/views/set/manageRole.vue#L142",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleRouteController.java#L44"
+          },
+          {
+            "id": "adminRole.listRoleWithRoutes",
+            "site": "src/views/set/manageRole.vue#L125",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleRouteController.java#L32"
+          },
+          {
+            "id": "adminRole.updateAdminRole",
+            "site": "src/views/set/manageRole.vue#L288",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleRouteController.java#L110"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "chamber_admin.routerSettings",
+    "method": "GET",
+    "path": "/admin/chamber_admin/routerSettings",
+    "frontend": [
+      "src/api/admin.js#L59"
+    ],
+    "previousLocations": [
+      "src/components/roleMenuConfig/roleMenuConfig.vue#L66-L69",
+      "src/api/admin.js#L59"
+    ],
+    "apiExport": "src/api/admin.js#routerSettings",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "菜单配置组件仍挂载在管理账号页，唯一打开方法 routSet 的按钮已注释。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/roleMenuConfig/roleMenuConfig.vue#L66-L69",
+          "method": "show"
+        }
+      ],
+      "alternative": {
+        "relation": "related",
+        "reason": "管理角色页按角色授权路由，旧菜单配置按人员设置。请先明确授权范围。",
+        "operations": [
+          {
+            "id": "adminRole.allRoutes",
+            "site": "src/views/set/manageRole.vue#L142",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleRouteController.java#L44"
+          },
+          {
+            "id": "adminRole.listRoleWithRoutes",
+            "site": "src/views/set/manageRole.vue#L125",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleRouteController.java#L32"
+          },
+          {
+            "id": "adminRole.updateAdminRole",
+            "site": "src/views/set/manageRole.vue#L288",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleRouteController.java#L110"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "chamber_admin.saverRouterSetting",
+    "method": "POST",
+    "path": "/admin/chamber_admin/saverRouterSetting",
+    "frontend": [
+      "src/api/admin.js#L63"
+    ],
+    "previousLocations": [
+      "src/components/roleMenuConfig/roleMenuConfig.vue#L78-L82",
+      "src/api/admin.js#L63"
+    ],
+    "apiExport": "src/api/admin.js#saverRouterSetting",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "菜单配置组件仍挂载在管理账号页，唯一打开方法 routSet 的按钮已注释。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/roleMenuConfig/roleMenuConfig.vue#L78-L82",
+          "method": "setRouter"
+        }
+      ],
+      "alternative": {
+        "relation": "related",
+        "reason": "管理角色页按角色授权路由，旧菜单配置按人员设置。请先明确授权范围。",
+        "operations": [
+          {
+            "id": "adminRole.allRoutes",
+            "site": "src/views/set/manageRole.vue#L142",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleRouteController.java#L44"
+          },
+          {
+            "id": "adminRole.listRoleWithRoutes",
+            "site": "src/views/set/manageRole.vue#L125",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleRouteController.java#L32"
+          },
+          {
+            "id": "adminRole.updateAdminRole",
+            "site": "src/views/set/manageRole.vue#L288",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminRoleRouteController.java#L110"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "adminBenefit.providerApplyList",
+    "method": "GET",
+    "path": "/admin/adminBenefit/providerApplyList",
+    "frontend": [
+      "src/api/adminBenefit.js#L5"
+    ],
+    "previousLocations": [
+      "src/api/adminBenefit.js#L5"
+    ],
+    "apiExport": "src/api/adminBenefit.js#providerApplyList",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "adminBenefit.reviewApplication",
+    "method": "POST",
+    "path": "/admin/adminBenefit/reviewApplication",
+    "frontend": [
+      "src/api/adminBenefit.js#L10"
+    ],
+    "previousLocations": [
+      "src/api/adminBenefit.js#L10"
+    ],
+    "apiExport": "src/api/adminBenefit.js#reviewApplication",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "adminBenefit.providerList",
+    "method": "GET",
+    "path": "/admin/adminBenefit/providerList",
+    "frontend": [
+      "src/api/adminBenefit.js#L15"
+    ],
+    "previousLocations": [
+      "src/api/adminBenefit.js#L15"
+    ],
+    "apiExport": "src/api/adminBenefit.js#providerList",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "adminBenefit.changeContract",
+    "method": "POST",
+    "path": "/admin/adminBenefit/changeContract",
+    "frontend": [
+      "src/api/adminBenefit.js#L20"
+    ],
+    "previousLocations": [
+      "src/api/adminBenefit.js#L20"
+    ],
+    "apiExport": "src/api/adminBenefit.js#changeContract",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "adminBenefit.providerPublishListByShId",
+    "method": "GET",
+    "path": "/admin/adminBenefit/providerPublishListByShId",
+    "frontend": [
+      "src/api/adminBenefit.js#L25"
+    ],
+    "previousLocations": [
+      "src/api/adminBenefit.js#L25"
+    ],
+    "apiExport": "src/api/adminBenefit.js#providerPublish",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "adminBenefit.providerPublishes",
+    "method": "GET",
+    "path": "/admin/adminBenefit/providerPublishes",
+    "frontend": [
+      "src/api/adminBenefit.js#L30"
+    ],
+    "previousLocations": [
+      "src/api/adminBenefit.js#L30"
+    ],
+    "apiExport": "src/api/adminBenefit.js#serviceByProvider",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "adminBenefit.benefitMemberListByPublishId",
+    "method": "GET",
+    "path": "/admin/adminBenefit/benefitMemberListByPublishId",
+    "frontend": [
+      "src/api/adminBenefit.js#L35"
+    ],
+    "previousLocations": [
+      "src/api/adminBenefit.js#L35"
+    ],
+    "apiExport": "src/api/adminBenefit.js#benefitMemberList",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "adminBenefit.addBenefitMember",
+    "method": "POST",
+    "path": "/admin/adminBenefit/addBenefitMember",
+    "frontend": [
+      "src/api/adminBenefit.js#L40"
+    ],
+    "previousLocations": [
+      "src/api/adminBenefit.js#L40"
+    ],
+    "apiExport": "src/api/adminBenefit.js#addBenefitMember",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "adminBenefit.updateBenefitMember",
+    "method": "POST",
+    "path": "/admin/adminBenefit/updateBenefitMember",
+    "frontend": [
+      "src/api/adminBenefit.js#L45"
+    ],
+    "previousLocations": [
+      "src/api/adminBenefit.js#L45"
+    ],
+    "apiExport": "src/api/adminBenefit.js#updateBenefitMember",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "adminBenefit.changeServiceStatus",
+    "method": "POST",
+    "path": "/admin/adminBenefit/changeServiceStatus",
+    "frontend": [
+      "src/api/adminBenefit.js#L51"
+    ],
+    "previousLocations": [
+      "src/api/adminBenefit.js#L51"
+    ],
+    "apiExport": "src/api/adminBenefit.js#changeServiceStatus",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "adminBenefit.consumerList",
+    "method": "GET",
+    "path": "/admin/adminBenefit/consumerList",
+    "frontend": [
+      "src/api/adminBenefit.js#L56"
+    ],
+    "previousLocations": [
+      "src/api/adminBenefit.js#L56"
+    ],
+    "apiExport": "src/api/adminBenefit.js#consumerList",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "adminBenefit.getProviderByPhoneOrName",
+    "method": "GET",
+    "path": "/admin/adminBenefit/getProviderByPhoneOrName",
+    "frontend": [
+      "src/api/adminBenefit.js#L61"
+    ],
+    "previousLocations": [
+      "src/api/adminBenefit.js#L61"
+    ],
+    "apiExport": "src/api/adminBenefit.js#getRegisterStatus",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "adminBenefit.settleIn",
+    "method": "POST",
+    "path": "/admin/adminBenefit/settleIn",
+    "frontend": [
+      "src/api/adminBenefit.js#L66"
+    ],
+    "previousLocations": [
+      "src/api/adminBenefit.js#L66"
+    ],
+    "apiExport": "src/api/adminBenefit.js#settleIn",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "adminBenefit.signAndSettleIn",
+    "method": "POST",
+    "path": "/admin/adminBenefit/signAndSettleIn",
+    "frontend": [
+      "src/api/adminBenefit.js#L71"
+    ],
+    "previousLocations": [
+      "src/api/adminBenefit.js#L71"
+    ],
+    "apiExport": "src/api/adminBenefit.js#signAndSettleIn",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "adminBenefit.publishProvider",
+    "method": "POST",
+    "path": "/admin/adminBenefit/publishProvider",
+    "frontend": [
+      "src/api/adminBenefit.js#L76"
+    ],
+    "previousLocations": [
+      "src/api/adminBenefit.js#L76"
+    ],
+    "apiExport": "src/api/adminBenefit.js#publishProvider",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "adminBenefit.publishDetail",
+    "method": "GET",
+    "path": "/admin/adminBenefit/publishDetail",
+    "frontend": [
+      "src/api/adminBenefit.js#L81"
+    ],
+    "previousLocations": [
+      "src/api/adminBenefit.js#L81"
+    ],
+    "apiExport": "src/api/adminBenefit.js#publishDetail",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "adminBenefit.updatePublish",
+    "method": "POST",
+    "path": "/admin/adminBenefit/updatePublish",
+    "frontend": [
+      "src/api/adminBenefit.js#L86"
+    ],
+    "previousLocations": [
+      "src/api/adminBenefit.js#L86"
+    ],
+    "apiExport": "src/api/adminBenefit.js#updatePublish",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "mallBook.accountInfoList",
+    "method": "GET",
+    "path": "/admin/mallBook/accountInfoList",
+    "frontend": [
+      "src/api/adminMallBook.js#L5"
+    ],
+    "previousLocations": [
+      "src/api/adminMallBook.js#L5"
+    ],
+    "apiExport": "src/api/adminMallBook.js#getAccountInfoList",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "detached",
+      "reason": "splitWithdrawals 页面仍有完整调用，路由块已注释，未找到其他挂载。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/views/finance/splitWithdrawals.vue#L190",
+          "method": "getList"
+        }
+      ]
+    }
+  },
+  {
+    "id": "mallBook.withdrawals",
+    "method": "POST",
+    "path": "/admin/mallBook/withdrawals",
+    "frontend": [
+      "src/api/adminMallBook.js#L10"
+    ],
+    "previousLocations": [
+      "src/api/adminMallBook.js#L10"
+    ],
+    "apiExport": "src/api/adminMallBook.js#doWithdrawals",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "detached",
+      "reason": "splitWithdrawals 页面仍有完整调用，路由块已注释，未找到其他挂载。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/views/finance/splitWithdrawals.vue#L240",
+          "method": "confirmWithdrawals"
+        }
+      ]
+    }
+  },
+  {
+    "id": "mallBook.getWithdrawalRecordList",
+    "method": "GET",
+    "path": "/admin/mallBook/getWithdrawalRecordList",
+    "frontend": [
+      "src/api/adminMallBook.js#L15"
+    ],
+    "previousLocations": [
+      "src/api/adminMallBook.js#L15"
+    ],
+    "apiExport": "src/api/adminMallBook.js#getWithdrawalRecordList",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "detached",
+      "reason": "splitWithdrawals 页面仍有完整调用，路由块已注释，未找到其他挂载。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/views/finance/splitWithdrawals.vue#L302",
+          "method": "getRecordList"
+        }
+      ]
+    }
+  },
+  {
+    "id": "cert.process",
+    "method": "POST",
+    "path": "/admin/cert/process",
+    "frontend": [
+      "src/api/cert.js#L134"
+    ],
+    "previousLocations": [
+      "src/views/cert/cert.vue#L227-L229",
+      "src/api/cert.js#L134"
+    ],
+    "apiExport": "src/api/cert.js#process",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "证书页的已处理按钮已注释，到期提醒页也未找到 handled 调用。",
+      "pages": [
+        {
+          "page": "/cert/cert",
+          "menu": [
+            "证书管理",
+            "资质提醒"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L3181-L3188"
+        },
+        {
+          "page": "/dashboard/expireRemind",
+          "menu": [
+            "首页",
+            "会费预警"
+          ],
+          "hidden": true,
+          "at": "src/router/index.js#L131-L139"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/cert/cert.vue#L227-L229",
+          "method": "handled"
+        },
+        {
+          "at": "src/views/dashboard/remind/expireRemind.vue#L878-L880",
+          "method": "handled"
+        }
+      ]
+    }
+  },
+  {
+    "id": "cert.updatePlate",
+    "method": "POST",
+    "path": "/admin/cert/updatePlate",
+    "frontend": [
+      "src/api/cert.js#L174"
+    ],
+    "previousLocations": [
+      "src/views/cert/certList.vue#L325",
+      "src/api/cert.js#L174"
+    ],
+    "apiExport": "src/api/cert.js#updatePlate",
+    "evidence": "callSite",
+    "usage": {
+      "status": "reachable",
+      "reason": "从系统证书模板打开底板，切换默认底板时调用。",
+      "pages": [
+        {
+          "page": "/cert/certList",
+          "menu": [
+            "证书管理",
+            "证书模板"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L3190-L3197"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/components/certComponents/addOrEditCert.vue#L1174",
+          "method": "setDefaultCertTemp"
+        },
+        {
+          "at": "src/views/cert/certList.vue#L325",
+          "method": "setDefaultCertTemp"
+        }
+      ],
+      "trigger": "src/views/cert/certList.vue#L84"
+    }
+  },
+  {
+    "id": "chamber.updatePayInfo",
+    "method": "POST",
+    "path": "/admin/chamber/updatePayInfo",
+    "frontend": [
+      "src/api/chamber.js#L240"
+    ],
+    "previousLocations": [
+      "src/api/chamber.js#L240"
+    ],
+    "apiExport": "src/api/chamber.js#updatePayInfo",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "detached",
+      "reason": "paymentInfo 保留支付设置表单，但无有效路由或组件挂载。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/views/set/basicSet/paymentInfo.vue#L445",
+          "method": "submitPaySet"
+        }
+      ]
+    }
+  },
+  {
+    "id": "chamber.addOrUpdateMBPayInfo",
+    "method": "POST",
+    "path": "/admin/chamber/addOrUpdateMBPayInfo",
+    "frontend": [
+      "src/api/chamber.js#L245"
+    ],
+    "previousLocations": [
+      "src/api/chamber.js#L245"
+    ],
+    "apiExport": "src/api/chamber.js#addOrUpdateMBPayInfo",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "detached",
+      "reason": "paymentInfo 保留支付设置表单，但无有效路由或组件挂载。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/views/set/basicSet/paymentInfo.vue#L423",
+          "method": "submitMallBookAccount"
+        }
+      ]
+    }
+  },
+  {
+    "id": "chamber.saveCorporateAccount",
+    "method": "POST",
+    "path": "/admin/chamber/saveCorporateAccount",
+    "frontend": [
+      "src/api/chamber.js#L262"
+    ],
+    "previousLocations": [
+      "src/api/chamber.js#L262"
+    ],
+    "apiExport": "src/api/chamber.js#saveCorporateAccount",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "detached",
+      "reason": "paymentInfo 保留支付设置表单，但无有效路由或组件挂载。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/views/set/basicSet/paymentInfo.vue#L303",
+          "method": "submitCorporateAccount"
+        }
+      ]
+    }
+  },
+  {
+    "id": "infoApp.chamber_guide.updateSort",
+    "method": "POST",
+    "path": "/admin/infoApp/chamber_guide/updateSort",
+    "frontend": [
+      "src/api/chamber.js#L280"
+    ],
+    "previousLocations": [
+      "src/api/chamber.js#L280"
+    ],
+    "apiExport": "src/api/chamber.js#chamberGuideUpdateSort",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "current",
+        "reason": "商会指南排序和拖拽都取行内 categoryId 作为 id，传入 sortOrder。不要传文章 id。",
+        "operations": [
+          {
+            "id": "infoApp.category.move",
+            "site": "src/views/publish/chamberGuide/chamberGuide.vue#L220-L224",
+            "handler": "xhy-info-service/src/main/java/com/info/controller/admin/AdminCategoryController.java#L149"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "expert.create",
+    "method": "POST",
+    "path": "/admin/expert/create",
+    "frontend": [
+      "src/api/expert.js#L12"
+    ],
+    "previousLocations": [
+      "src/api/expert.js#L12"
+    ],
+    "apiExport": "src/api/expert.js#expertCreate",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "current",
+        "reason": "专家编辑页统一保存，编辑传 expertId，两种操作都要组装 formPages。",
+        "operations": [
+          {
+            "id": "expert.save",
+            "site": "src/views/expert/expertEdit.vue#L539-L544",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminExpertController.java#L92"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "expert.update",
+    "method": "POST",
+    "path": "/admin/expert/update",
+    "frontend": [
+      "src/api/expert.js#L16",
+      "src/api/expert.js#L25",
+      "src/api/expert.js#L125",
+      "src/api/expert.js#L296"
+    ],
+    "previousLocations": [
+      "src/api/expert.js#L16"
+    ],
+    "apiExport": "src/api/expert.js#expertUpdate",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "current",
+        "reason": "专家编辑页统一保存，编辑传 expertId，两种操作都要组装 formPages。",
+        "operations": [
+          {
+            "id": "expert.save",
+            "site": "src/views/expert/expertEdit.vue#L539-L544",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminExpertController.java#L92"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "classification.list",
+    "method": "GET",
+    "path": "/admin/classification/list",
+    "frontend": [
+      "src/api/expert.js#L87"
+    ],
+    "previousLocations": [
+      "src/api/expert.js#L87"
+    ],
+    "apiExport": "src/api/expert.js#expertTagList",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "current",
+        "reason": "专家列表在 expertList.vue 第 717 行查询专家分类，传 type=1 及分页参数。",
+        "operations": [
+          {
+            "id": "classification.getList",
+            "site": "src/views/expert/expertList.vue#L717",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminClassificationController.java#L39"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "expertExtract.extract",
+    "method": "POST",
+    "path": "/admin/expertExtract/extract",
+    "frontend": [
+      "src/api/expert.js#L216"
+    ],
+    "previousLocations": [
+      "src/views/expert/expertDraw/expertDrawDetail.vue#L348",
+      "src/api/expert.js#L216"
+    ],
+    "apiExport": "src/api/expert.js#expertExtractExtract",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "继续抽取弹窗有确认按钮，但未找到调用 continueDrawing 打开弹窗的入口。",
+      "pages": [
+        {
+          "page": "/expert/expertDrawDetail",
+          "menu": [
+            "专家管理",
+            "专家抽签详情"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L3373-L3380"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/expert/expertDraw/expertDrawDetail.vue#L348",
+          "method": "continueDraw"
+        }
+      ],
+      "alternative": {
+        "relation": "current",
+        "reason": "专家列表可选已有抽签事项再抽取。先核对事项与缺额，保存并抽取可能产生新记录。",
+        "operations": [
+          {
+            "id": "expertExtract.saveAndExtract",
+            "site": "src/views/expert/expertList.vue#L997",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminExpertExtractController.java#L70"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "file.manage.list",
+    "method": "GET",
+    "path": "/admin/file/manage/list",
+    "frontend": [
+      "src/api/file.js#L4"
+    ],
+    "previousLocations": [
+      "src/views/column/file/fileList.vue#L160",
+      "src/api/file.js#L4"
+    ],
+    "apiExport": "src/api/file.js#fileList",
+    "evidence": "callSite",
+    "usage": {
+      "status": "reachable",
+      "reason": "进入重要文件页或切换分页时查询。",
+      "pages": [
+        {
+          "page": "/column/fileList",
+          "menu": [
+            "平台版块",
+            "重要文件"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L2805-L2812"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/column/file/fileList.vue#L160",
+          "method": "getList"
+        }
+      ],
+      "trigger": "src/views/column/file/fileList.vue#L148"
+    }
+  },
+  {
+    "id": "file.manage.create",
+    "method": "POST",
+    "path": "/admin/file/manage/create",
+    "frontend": [
+      "src/api/file.js#L8"
+    ],
+    "previousLocations": [
+      "src/views/column/file/fileList.vue#L224-L238"
+    ],
+    "apiExport": "src/api/file.js#fileCreate",
+    "evidence": "callSite",
+    "usage": {
+      "status": "reachable",
+      "reason": "添加文件后保存，无 id 时选择创建。",
+      "pages": [
+        {
+          "page": "/column/fileList",
+          "menu": [
+            "平台版块",
+            "重要文件"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L2805-L2812"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/column/file/fileList.vue#L238",
+          "method": "save"
+        }
+      ],
+      "trigger": "src/views/column/file/fileList.vue#L9"
+    }
+  },
+  {
+    "id": "file.manage.delete",
+    "method": "POST",
+    "path": "/admin/file/manage/delete",
+    "frontend": [
+      "src/api/file.js#L12"
+    ],
+    "previousLocations": [
+      "src/views/column/file/fileList.vue#L280",
+      "src/api/file.js#L12"
+    ],
+    "apiExport": "src/api/file.js#fileDelete",
+    "evidence": "callSite",
+    "usage": {
+      "status": "reachable",
+      "reason": "点击文件行删除并确认。",
+      "pages": [
+        {
+          "page": "/column/fileList",
+          "menu": [
+            "平台版块",
+            "重要文件"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L2805-L2812"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/column/file/fileList.vue#L280",
+          "method": "del"
+        }
+      ],
+      "trigger": "src/views/column/file/fileList.vue#L37"
+    }
+  },
+  {
+    "id": "file.manage.update",
+    "method": "POST",
+    "path": "/admin/file/manage/update",
+    "frontend": [
+      "src/api/file.js#L16"
+    ],
+    "previousLocations": [
+      "src/views/column/file/fileList.vue#L224-L238"
+    ],
+    "apiExport": "src/api/file.js#fileUpdate",
+    "evidence": "callSite",
+    "usage": {
+      "status": "reachable",
+      "reason": "编辑文件后保存，有 id 时选择更新。",
+      "pages": [
+        {
+          "page": "/column/fileList",
+          "menu": [
+            "平台版块",
+            "重要文件"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L2805-L2812"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/column/file/fileList.vue#L238",
+          "method": "save"
+        }
+      ],
+      "trigger": "src/views/column/file/fileList.vue#L35"
+    }
+  },
+  {
+    "id": "user.list_like_name",
+    "method": "GET",
+    "path": "/admin/user/list_like_name",
+    "frontend": [
+      "src/api/member.js#L533"
+    ],
+    "previousLocations": [
+      "src/api/member.js#L533"
+    ],
+    "apiExport": "src/api/member.js#userList",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "related",
+        "reason": "可查个人档案，包含非会员。仅查在册会员要用 user.memberList。",
+        "operations": [
+          {
+            "id": "user.manage.getPersonList",
+            "site": "src/views/guest/userList.vue#L475",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminUserManageController.java#L63"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "user._userId_.detail",
+    "method": "GET",
+    "path": "/admin/user/{userId}/detail",
+    "frontend": [
+      "src/api/member.js#L10",
+      "src/api/member.js#L55",
+      "src/api/member.js#L64",
+      "src/api/member.js#L74",
+      "src/api/member.js#L83",
+      "src/api/member.js#L169",
+      "src/api/member.js#L180",
+      "src/api/member.js#L209",
+      "src/api/member.js#L218",
+      "src/api/member.js#L227",
+      "src/api/member.js#L245",
+      "src/api/member.js#L494",
+      "src/api/member.js#L506",
+      "src/api/member.js#L515",
+      "src/api/member.js#L524",
+      "src/api/member.js#L533",
+      "src/api/member.js#L542",
+      "src/api/member.js#L551",
+      "src/api/member.js#L560",
+      "src/api/member.js#L570",
+      "src/api/member.js#L579",
+      "src/api/member.js#L588",
+      "src/api/member.js#L597",
+      "src/api/member.js#L633",
+      "src/api/member.js#L654",
+      "src/api/member.js#L701",
+      "src/api/member.js#L728",
+      "src/api/member.js#L882",
+      "src/api/member.js#L945",
+      "src/api/member.js#L956",
+      "src/api/member.js#L965",
+      "src/api/member.js#L974",
+      "src/api/member.js#L1046",
+      "src/api/member.js#L1072",
+      "src/api/member.js#L1137",
+      "src/api/member.js#L1146",
+      "src/api/member.js#L1155",
+      "src/api/member.js#L1328",
+      "src/api/member.js#L1346",
+      "src/api/member.js#L1355",
+      "src/api/member.js#L1368",
+      "src/api/member.js#L1377",
+      "src/api/member.js#L1386",
+      "src/api/member.js#L1494",
+      "src/api/member.js#L1530",
+      "src/api/member.js#L1539",
+      "src/api/member.js#L1548",
+      "src/api/member.js#L1557",
+      "src/api/member.js#L1566",
+      "src/api/member.js#L1575",
+      "src/api/member.js#L1584"
+    ],
+    "previousLocations": [
+      "src/api/member.js#L570"
+    ],
+    "apiExport": "src/api/member.js#memberUserDetail",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "related",
+        "reason": "按 userId 取个人资料。会籍详情另按 memberId 查询。",
+        "operations": [
+          {
+            "id": "user.manage.getUserInfo",
+            "site": "src/components/xhyDrawer/departDrawer.vue#L291-L294",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminUserManageController.java#L70"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "user.add",
+    "method": "POST",
+    "path": "/admin/user/add",
+    "frontend": [
+      "src/api/member.js#L588",
+      "src/api/member.js#L1557"
+    ],
+    "previousLocations": [
+      "src/api/member.js#L588"
+    ],
+    "apiExport": "src/api/member.js#addMemberUser",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "related",
+        "reason": "个人档案保存与新增会员是两件事，不使用新增会员接口更新档案。",
+        "operations": [
+          {
+            "id": "user.manage.updatePersonInfo",
+            "site": "src/views/guest/userUpdate.vue#L114",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminUserManageController.java#L114"
+          },
+          {
+            "id": "user.createMember",
+            "site": "src/views/member/memberList/memberAdd.vue#L488",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminMemberController.java#L295"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "user.update",
+    "method": "POST",
+    "path": "/admin/user/update",
+    "frontend": [
+      "src/api/member.js#L169",
+      "src/api/member.js#L180",
+      "src/api/member.js#L597",
+      "src/api/member.js#L1530",
+      "src/api/member.js#L1539",
+      "src/api/member.js#L1548",
+      "src/api/member.js#L1575"
+    ],
+    "previousLocations": [
+      "src/api/member.js#L597"
+    ],
+    "apiExport": "src/api/member.js#updateMemberUser",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "related",
+        "reason": "个人档案保存与新增会员是两件事，不使用新增会员接口更新档案。",
+        "operations": [
+          {
+            "id": "user.manage.updatePersonInfo",
+            "site": "src/views/guest/userUpdate.vue#L114",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminUserManageController.java#L114"
+          },
+          {
+            "id": "user.createMember",
+            "site": "src/views/member/memberList/memberAdd.vue#L488",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminMemberController.java#L295"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "import_exl.simple.import_preview",
+    "method": "POST",
+    "path": "/admin/import_exl/simple/import_preview",
+    "frontend": [
+      "src/api/member.js#L615"
+    ],
+    "previousLocations": [
+      "src/api/member.js#L615"
+    ],
+    "apiExport": "src/api/member.js#simpleImportPreview",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "untriggered",
+      "reason": "导入组件保留 member2 分支。未找到页面传入该类型。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/memberImport/memberImport.vue#L885",
+          "method": "member2"
+        }
+      ],
+      "alternative": {
+        "relation": "related",
+        "reason": "在册会员导入有预检步骤，需按当前模板传参。",
+        "operations": [
+          {
+            "id": "import_exl.import_preview",
+            "site": "src/views/member/memberList/memberList.vue#L1995",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminImportController.java#L73"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "user.bindingMember",
+    "method": "POST",
+    "path": "/admin/user/bindingMember",
+    "frontend": [
+      "src/api/member.js#L728"
+    ],
+    "previousLocations": [
+      "src/api/member.js#L728"
+    ],
+    "apiExport": "src/api/member.js#beMember",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "sms.autoSendIsOnOrOff",
+    "method": "GET",
+    "path": "/admin/sms/autoSendIsOnOrOff",
+    "frontend": [
+      "src/api/member.js#L1010"
+    ],
+    "previousLocations": [
+      "src/api/member.js#L1010"
+    ],
+    "apiExport": "src/api/member.js#autoSendIsOnOrOff",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "import-only",
+      "reason": "仅导入符号，未找到实际调用或分派。",
+      "pages": [],
+      "calls": [],
+      "imports": [
+        "src/views/member/memberList/remind/remind.vue#L125"
+      ]
+    }
+  },
+  {
+    "id": "member_field.updateMemberField_url_",
+    "method": "POST",
+    "path": "/admin/member_field/updateMemberField",
+    "frontend": [
+      "src/api/member.js#L1109"
+    ],
+    "previousLocations": [
+      "src/api/member.js#L1109",
+      "src/views/process/approvalProcess/approvalList.vue#L155-L171"
+    ],
+    "apiExport": "src/api/member.js#updateMemberField",
+    "evidence": "callSite",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "related",
+        "reason": "只在修改会员业务字段答案时适用，不能用于修改字段池定义或审批配置。",
+        "operations": [
+          {
+            "id": "user.updateBizFieldAnswer",
+            "site": "src/views/member/memberList/memberView.vue#L918",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminMemberController.java#L325"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "member_field.updateExtendMemberField_url_",
+    "method": "POST",
+    "path": "/admin/member_field/updateExtendMemberField",
+    "frontend": [
+      "src/api/member.js#L1119"
+    ],
+    "previousLocations": [
+      "src/api/member.js#L1119",
+      "src/views/process/approvalProcess/approvalList.vue#L155-L171"
+    ],
+    "apiExport": "src/api/member.js#updateExtendMemberField",
+    "evidence": "callSite",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "related",
+        "reason": "只在修改会员业务字段答案时适用，不能用于修改字段池定义或审批配置。",
+        "operations": [
+          {
+            "id": "user.updateBizFieldAnswer",
+            "site": "src/views/member/memberList/memberView.vue#L918",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminMemberController.java#L325"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "changeApply.audit",
+    "method": "POST",
+    "path": "/admin/changeApply/audit",
+    "frontend": [
+      "src/api/member.js#L1200"
+    ],
+    "previousLocations": [
+      "src/views/member/audit/auditMemberChange.vue#L288-L292",
+      "src/api/member.js#L1200"
+    ],
+    "apiExport": "src/api/member.js#changeApplyAudit",
+    "evidence": "callSite",
+    "usage": {
+      "status": "conditional",
+      "reason": "待审变更行的下拉命令触发。未找到直接跳入该页的导航。",
+      "pages": [
+        {
+          "page": "/user/auditMemberChange",
+          "menu": [
+            "会员管理",
+            "变更审核"
+          ],
+          "hidden": true,
+          "at": "src/router/index.js#L1171-L1179"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/member/audit/auditMemberChange.vue#L288-L292",
+          "method": "auditClick"
+        }
+      ],
+      "trigger": "src/views/member/audit/auditMemberChange.vue#L92"
+    }
+  },
+  {
+    "id": "infoApp.article.auditList",
+    "method": "GET",
+    "path": "/admin/infoApp/article/auditList",
+    "frontend": [
+      "src/api/new.js#L247"
+    ],
+    "previousLocations": [
+      "src/views/publish/news/articleAudit.vue#L151",
+      "src/api/new.js#L247"
+    ],
+    "apiExport": "src/api/new.js#articleAuditList",
+    "evidence": "callSite",
+    "usage": {
+      "status": "conditional",
+      "reason": "进入文章审核页时查询。未找到直接跳入该页的导航。",
+      "pages": [
+        {
+          "page": "/new/articleAudit",
+          "menu": [
+            "信息发布",
+            "文章审核"
+          ],
+          "hidden": true,
+          "at": "src/router/index.js#L429-L437"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/publish/news/articleAudit.vue#L151",
+          "method": "getList"
+        }
+      ],
+      "trigger": "src/views/publish/news/articleAudit.vue#L131"
+    }
+  },
+  {
+    "id": "infoApp.article.audit",
+    "method": "POST",
+    "path": "/admin/infoApp/article/audit",
+    "frontend": [
+      "src/api/new.js#L247",
+      "src/api/new.js#L256"
+    ],
+    "previousLocations": [
+      "src/views/publish/news/articleAudit.vue#L168-L173",
+      "src/views/publish/news/newsEventsEdit.vue#L732-L736",
+      "src/api/new.js#L256"
+    ],
+    "apiExport": "src/api/new.js#articleAudit",
+    "evidence": "callSite",
+    "usage": {
+      "status": "conditional",
+      "reason": "审核页通过或驳回。新闻编辑页带审核标记也可提交，未找到审核列表的直接导航。",
+      "pages": [
+        {
+          "page": "/new/articleAudit",
+          "menu": [
+            "信息发布",
+            "文章审核"
+          ],
+          "hidden": true,
+          "at": "src/router/index.js#L429-L437"
+        },
+        {
+          "page": "/new/NewsEventsEdit",
+          "menu": [
+            "信息发布",
+            "编辑新闻动态"
+          ],
+          "hidden": true,
+          "at": "src/router/index.js#L410-L419"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/publish/news/articleAudit.vue#L168-L173",
+          "method": "changeStatus"
+        },
+        {
+          "at": "src/views/publish/news/newsEventsEdit.vue#L733-L737",
+          "method": "changeStatus"
+        }
+      ],
+      "trigger": "src/views/publish/news/articleAudit.vue#L71"
+    }
+  },
+  {
+    "id": "practitioner.addEvaluationIndicator",
+    "method": "POST",
+    "path": "/admin/practitioner/addEvaluationIndicator",
+    "frontend": [
+      "src/api/practitioner.js#L14"
+    ],
+    "previousLocations": [
+      "src/api/practitioner.js#L14"
+    ],
+    "apiExport": "src/api/practitioner.js#createEvaluationIndex",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "practitioner.removeEvaluationIndicator",
+    "method": "POST",
+    "path": "/admin/practitioner/removeEvaluationIndicator",
+    "frontend": [
+      "src/api/practitioner.js#L18"
+    ],
+    "previousLocations": [
+      "src/api/practitioner.js#L18"
+    ],
+    "apiExport": "src/api/practitioner.js#deleteEvaluationIndex",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "practitioner.updateEvaluationIndicator",
+    "method": "POST",
+    "path": "/admin/practitioner/updateEvaluationIndicator",
+    "frontend": [
+      "src/api/practitioner.js#L28"
+    ],
+    "previousLocations": [
+      "src/api/practitioner.js#L28"
+    ],
+    "apiExport": "src/api/practitioner.js#updateEvaluationIndex",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "practitioner.addRegistrationType",
+    "method": "POST",
+    "path": "/admin/practitioner/addRegistrationType",
+    "frontend": [
+      "src/api/practitioner.js#L152"
+    ],
+    "previousLocations": [
+      "src/views/guest/practitioner/regType.vue#L112",
+      "src/api/practitioner.js#L152"
+    ],
+    "apiExport": "src/api/practitioner.js#addRegistrationType",
+    "evidence": "callSite",
+    "usage": {
+      "status": "reachable",
+      "reason": "执业岗位弹窗确认，无 id 时新增。",
+      "pages": [
+        {
+          "page": "/guest/regType",
+          "menu": [
+            "用户管理",
+            "执业岗位"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L1712-L1719"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/guest/practitioner/regType.vue#L112",
+          "method": "submitPraType"
+        }
+      ],
+      "trigger": "src/views/guest/practitioner/regType.vue#L9"
+    }
+  },
+  {
+    "id": "practitioner.updateRegistrationType",
+    "method": "POST",
+    "path": "/admin/practitioner/updateRegistrationType",
+    "frontend": [
+      "src/api/practitioner.js#L157"
+    ],
+    "previousLocations": [
+      "src/views/guest/practitioner/regType.vue#L112",
+      "src/api/practitioner.js#L157"
+    ],
+    "apiExport": "src/api/practitioner.js#updateRegistrationType",
+    "evidence": "callSite",
+    "usage": {
+      "status": "reachable",
+      "reason": "执业岗位弹窗确认，有 id 时修改。",
+      "pages": [
+        {
+          "page": "/guest/regType",
+          "menu": [
+            "用户管理",
+            "执业岗位"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L1712-L1719"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/guest/practitioner/regType.vue#L112",
+          "method": "submitPraType"
+        }
+      ],
+      "trigger": "src/views/guest/practitioner/regType.vue#L19"
+    }
+  },
+  {
+    "id": "practitioner.deleteRegistrationType",
+    "method": "POST",
+    "path": "/admin/practitioner/deleteRegistrationType",
+    "frontend": [
+      "src/api/practitioner.js#L162"
+    ],
+    "previousLocations": [
+      "src/views/guest/practitioner/regType.vue#L126-L129",
+      "src/api/practitioner.js#L162"
+    ],
+    "apiExport": "src/api/practitioner.js#deleteRegistrationType",
+    "evidence": "callSite",
+    "usage": {
+      "status": "reachable",
+      "reason": "删除执业岗位并确认。",
+      "pages": [
+        {
+          "page": "/guest/regType",
+          "menu": [
+            "用户管理",
+            "执业岗位"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L1712-L1719"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/guest/practitioner/regType.vue#L126-L129",
+          "method": "del"
+        }
+      ],
+      "trigger": "src/views/guest/practitioner/regType.vue#L20"
+    }
+  },
+  {
+    "id": "practitioner.batchAuditPractitioner",
+    "method": "POST",
+    "path": "/admin/practitioner/batchAuditPractitioner",
+    "frontend": [
+      "src/api/practitioner.js#L167"
+    ],
+    "previousLocations": [
+      "src/views/guest/practitioner/practitionerList.vue#L485-L488",
+      "src/api/practitioner.js#L167"
+    ],
+    "apiExport": "src/api/practitioner.js#batchAuditPractitioner",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "批量审核弹窗仍在，打开它的 clickBatchAudit 按钮已注释。",
+      "pages": [
+        {
+          "page": "/guest/practitionerList",
+          "menu": [
+            "用户管理",
+            "从业人员"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L1651-L1658"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/guest/practitioner/practitionerList.vue#L485-L488",
+          "method": "batchAudit"
+        }
+      ],
+      "alternative": {
+        "relation": "related",
+        "reason": "当前从业人员页面支持单条审核，无批量等价证据。",
+        "operations": [
+          {
+            "id": "practitioner.auditPractitioner",
+            "site": "src/views/guest/practiceCompany/components/PractitionerCompanyStaffPanel.vue#L249",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminPractitionerController.java#L96"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "process.addOrUpdateGroup",
+    "method": "POST",
+    "path": "/admin/process/addOrUpdateGroup",
+    "frontend": [
+      "src/api/process.js#L97"
+    ],
+    "previousLocations": [
+      "src/api/process.js#L97"
+    ],
+    "apiExport": "src/api/process.js#addOrUpdateGroup",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "current",
+        "reason": "审批组以整组保存。先读 process.groupDetail，保留全部应留成员，遗漏成员会被移除，空名单会清空成员。",
+        "operations": [
+          {
+            "id": "process.saveGroupUser",
+            "site": "src/views/process/userGroup.vue#L212",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminProcessController.java#L254"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "process.addGroupUser",
+    "method": "POST",
+    "path": "/admin/process/addGroupUser",
+    "frontend": [
+      "src/api/process.js#L129"
+    ],
+    "previousLocations": [
+      "src/api/process.js#L129"
+    ],
+    "apiExport": "src/api/process.js#addGroupUser",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "current",
+        "reason": "审批组以整组保存。先读 process.groupDetail，保留全部应留成员，遗漏成员会被移除，空名单会清空成员。",
+        "operations": [
+          {
+            "id": "process.saveGroupUser",
+            "site": "src/views/process/userGroup.vue#L212",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminProcessController.java#L254"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "process.removeGroupUser",
+    "method": "POST",
+    "path": "/admin/process/removeGroupUser",
+    "frontend": [
+      "src/api/process.js#L137"
+    ],
+    "previousLocations": [
+      "src/api/process.js#L137"
+    ],
+    "apiExport": "src/api/process.js#removeGroupUser",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "current",
+        "reason": "审批组以整组保存。先读 process.groupDetail，保留全部应留成员，遗漏成员会被移除，空名单会清空成员。",
+        "operations": [
+          {
+            "id": "process.saveGroupUser",
+            "site": "src/views/process/userGroup.vue#L212",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminProcessController.java#L254"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "product.updateSortOrder",
+    "method": "POST",
+    "path": "/admin/product/updateSortOrder",
+    "frontend": [
+      "src/api/product.js#L42"
+    ],
+    "previousLocations": [
+      "src/api/product.js#L42"
+    ],
+    "apiExport": "src/api/product.js#updateSortOrder",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "declaration.declarationReview",
+    "method": "POST",
+    "path": "/admin/declaration/declarationReview",
+    "frontend": [
+      "src/api/project.js#L119"
+    ],
+    "previousLocations": [
+      "src/views/project/declaration/declarationRecord.vue#L1512",
+      "src/api/project.js#L119"
+    ],
+    "apiExport": "src/api/project.js#declarationReview",
+    "evidence": "callSite",
+    "usage": {
+      "status": "reachable",
+      "reason": "无 processId 且 stage 为 3 的记录可进入旧评审，非只读状态下提交。",
+      "pages": [
+        {
+          "page": "/project/declarationRecord",
+          "menu": [
+            "项目评审",
+            "项目申报记录"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L3433-L3440"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/project/declaration/declarationRecord.vue#L1512",
+          "method": "verifySubmit"
+        }
+      ],
+      "trigger": "src/views/project/declaration/declarationRecord.vue#L191"
+    }
+  },
+  {
+    "id": "declaration.exportDeclaration",
+    "method": "POST",
+    "path": "/admin/declaration/exportDeclaration",
+    "frontend": [
+      "src/api/project.js#L137"
+    ],
+    "previousLocations": [
+      "src/api/project.js#L128",
+      "src/api/project.js#L137"
+    ],
+    "apiExport": "src/api/project.js#exportDeclaration",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "related",
+        "reason": "按导出表单答案或流程记录选择，不覆盖全部申报材料。",
+        "operations": [
+          {
+            "id": "declaration.exportRecordFormAnswer",
+            "site": "src/views/project/declaration/declarationRecord.vue#L1403",
+            "handler": "xhy-declare-service/src/main/java/com/declare/controller/AdminProjectDeclarationController.java#L282"
+          },
+          {
+            "id": "declaration.exportDeclareProcessRecords",
+            "site": "src/views/project/declaration/declarationRecord.vue#L1557",
+            "handler": "xhy-declare-service/src/main/java/com/declare/controller/AdminProjectDeclarationController.java#L331"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "declaration.exportRecordExpertAudit",
+    "method": "GET",
+    "path": "/admin/declaration/exportRecordExpertAudit",
+    "frontend": [
+      "src/api/project.js#L146"
+    ],
+    "previousLocations": [
+      "src/api/project.js#L137",
+      "src/api/project.js#L146"
+    ],
+    "apiExport": "src/api/project.js#exportRecordExpertAudit",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "current",
+        "reason": "申报记录页导出详情与专家评审记录会提交异步任务，按筛选范围或所选记录导出。",
+        "operations": [
+          {
+            "id": "declaration.expertCommentExport",
+            "site": "src/views/project/declaration/declarationRecord.vue#L1330",
+            "handler": "xhy-declare-service/src/main/java/com/declare/controller/AdminProjectDeclarationController.java#L298"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "declaration.getExpertsByRecordId",
+    "method": "GET",
+    "path": "/admin/declaration/getExpertsByRecordId",
+    "frontend": [
+      "src/api/project.js#L151"
+    ],
+    "previousLocations": [
+      "src/api/project.js#L142",
+      "src/api/project.js#L151"
+    ],
+    "apiExport": "src/api/project.js#getExpertsByRecordId",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "current",
+        "reason": "专家分配页 AssignExpertTab.vue 通过 declaration.expert.getRoundsByRecordId 按 recordId 拉取全部评审轮次，再按 nodeId 从匹配轮次的 groupUsers 回显已分配专家。",
+        "operations": [
+          {
+            "id": "declaration.expert.getRoundsByRecordId",
+            "site": "src/views/project/declaration/expertReviewComponents/AssignExpertTab.vue#L912",
+            "handler": "xhy-declare-service/src/main/java/com/declare/controller/AdminExpertGroupController.java#L202"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "declaration.removeExpertToRecord",
+    "method": "POST",
+    "path": "/admin/declaration/removeExpertToRecord",
+    "frontend": [
+      "src/api/project.js#L156"
+    ],
+    "previousLocations": [
+      "src/api/project.js#L147",
+      "src/api/project.js#L156"
+    ],
+    "apiExport": "src/api/project.js#removeExpertToRecord",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "declaration.reviewRecord",
+    "method": "GET",
+    "path": "/admin/declaration/reviewRecord",
+    "frontend": [
+      "src/api/project.js#L161"
+    ],
+    "previousLocations": [
+      "src/views/project/declaration/declarationRecordAudit.vue#L95-L100",
+      "src/api/project.js#L161"
+    ],
+    "apiExport": "src/api/project.js#getDeclarationReviewRecord",
+    "evidence": "callSite",
+    "usage": {
+      "status": "reachable",
+      "reason": "无 processId 时从操作记录进入。走流程的记录展示流程日志。",
+      "pages": [
+        {
+          "page": "/project/declarationRecordAudit",
+          "menu": [
+            "项目评审",
+            "项目申报审核记录"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L3425-L3432"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/project/declaration/declarationRecordAudit.vue#L95-L100",
+          "method": "getList"
+        }
+      ],
+      "trigger": "src/views/project/declaration/declarationRecordAudit.vue#L84"
+    }
+  },
+  {
+    "id": "declaration.expertGroup.finishExpertSign",
+    "method": "POST",
+    "path": "/admin/declaration/expertGroup/finishExpertSign",
+    "frontend": [
+      "src/api/project.js#L363"
+    ],
+    "previousLocations": [
+      "src/api/project.js#L354",
+      "src/api/project.js#L363"
+    ],
+    "apiExport": "src/api/project.js#finishExpertSign",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "declaration.importRecord",
+    "method": "POST",
+    "path": "/admin/declaration/importRecord",
+    "frontend": [
+      "src/api/project.js#L743"
+    ],
+    "previousLocations": [
+      "src/views/project/declaration/declarationRecord.vue#L1217"
+    ],
+    "apiExport": "src/api/project.js#importDeclarationRecord",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "保留上传处理函数，但未找到模板中的文件输入框和 change 绑定。",
+      "pages": [
+        {
+          "page": "/project/declarationRecord",
+          "menu": [
+            "项目评审",
+            "项目申报记录"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L3433-L3440"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/project/declaration/declarationRecord.vue#L1217",
+          "method": "onDeclareRecordImportFile"
+        }
+      ]
+    }
+  },
+  {
+    "id": "questionnaire.questionAndAnswerPercentage",
+    "method": "GET",
+    "path": "/admin/questionnaire/questionAndAnswerPercentage",
+    "frontend": [
+      "src/api/question.js#L94"
+    ],
+    "previousLocations": [
+      "src/api/question.js#L94"
+    ],
+    "apiExport": "src/api/question.js#answerPercent",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "current",
+        "reason": "答题统计页面传 formId 和 subjectType=7，不要把问卷 id 直接当作表单 id。",
+        "operations": [
+          {
+            "id": "form.answerStat",
+            "site": "src/views/activity/question/answerPercent.vue#L128-L132",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminFormController.java#L124"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "questionnaire.scoreConfig",
+    "method": "GET",
+    "path": "/admin/questionnaire/scoreConfig",
+    "frontend": [
+      "src/api/training.js#L77"
+    ],
+    "previousLocations": [
+      "src/views/onlineTraining/exam/examTopic.vue#L630-L632",
+      "src/views/onlineTraining/questionBank.vue#L156",
+      "src/api/question.js#L143",
+      "src/api/training.js#L77"
+    ],
+    "apiExport": "src/api/training.js#scoreConfig",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "题库的 scoreSet 按钮已注释，考试题目页也未找到 set 的触发入口。两个模块定义了同一路径。",
+      "pages": [
+        {
+          "page": "/training/examTopic",
+          "menu": [
+            "在线培训",
+            "考试题目"
+          ],
+          "hidden": true,
+          "at": "src/router/index.js#L3132-L3140"
+        },
+        {
+          "page": "/training/questionBank",
+          "menu": [
+            "在线培训",
+            "考试题库"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L3106-L3113"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/onlineTraining/questionBank.vue#L156",
+          "method": "scoreSet"
+        },
+        {
+          "at": "src/views/onlineTraining/exam/examTopic.vue#L631-L633",
+          "method": "set"
+        }
+      ],
+      "exports": [
+        "src/api/question.js#scoreConfig",
+        "src/api/training.js#scoreConfig"
+      ]
+    }
+  },
+  {
+    "id": "questionnaire.updateScoreConfig",
+    "method": "POST",
+    "path": "/admin/questionnaire/updateScoreConfig",
+    "frontend": [
+      "src/api/training.js#L81"
+    ],
+    "previousLocations": [
+      "src/views/onlineTraining/exam/examTopic.vue#L676",
+      "src/api/question.js#L148",
+      "src/api/training.js#L81"
+    ],
+    "apiExport": "src/api/training.js#updateScoreConfig",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "题库的 scoreSet 按钮已注释，考试题目页也未找到 set 的触发入口。两个模块定义了同一路径。",
+      "pages": [
+        {
+          "page": "/training/examTopic",
+          "menu": [
+            "在线培训",
+            "考试题目"
+          ],
+          "hidden": true,
+          "at": "src/router/index.js#L3132-L3140"
+        },
+        {
+          "page": "/training/questionBank",
+          "menu": [
+            "在线培训",
+            "考试题库"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L3106-L3113"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/onlineTraining/questionBank.vue#L190",
+          "method": "scoreSave"
+        },
+        {
+          "at": "src/views/onlineTraining/exam/examTopic.vue#L677",
+          "method": "updateScoreConfig"
+        }
+      ],
+      "exports": [
+        "src/api/question.js#updateScoreConfig",
+        "src/api/training.js#updateScoreConfig"
+      ]
+    }
+  },
+  {
+    "id": "activity.vote.add",
+    "method": "POST",
+    "path": "/admin/activity/vote/add",
+    "frontend": [
+      "src/api/resolve.js#L157"
+    ],
+    "previousLocations": [
+      "src/api/resolve.js#L157"
+    ],
+    "apiExport": "src/api/resolve.js#activityVoteAdd",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "related",
+        "reason": "当前表决项按分组管理，活动发起任务另用 activityVote.launch。不能把活动 id 当作分组或表决项 id。",
+        "operations": [
+          {
+            "id": "vote.add",
+            "site": "src/views/notice/msgSend/mixins/submitMixin.js#L302",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminVoteController.java#L133"
+          },
+          {
+            "id": "vote._id_.delete",
+            "site": "src/views/activity/resolve/voteMatters.vue#L310",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminVoteController.java#L191"
+          },
+          {
+            "id": "vote.move",
+            "site": "src/views/activity/resolve/voteMatters.vue#L222-L227",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminVoteController.java#L151"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "activity.exportActivityVoteResult",
+    "method": "GET",
+    "path": "/admin/activity/exportActivityVoteResult",
+    "frontend": [
+      "src/api/resolve.js#L161"
+    ],
+    "previousLocations": [
+      "src/components/activity/activityLive.vue#L318",
+      "src/api/resolve.js#L161"
+    ],
+    "apiExport": "src/api/resolve.js#exportActivityVoteResult",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "活动直播组件仍挂载，未找到导出或刷新方法的按钮或外部调用。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/activity/activityLive.vue#L318",
+          "method": "exportExcel"
+        }
+      ],
+      "alternative": {
+        "relation": "related",
+        "reason": "单项数据与分组汇总范围不同，先查明表决项和分组。",
+        "operations": [
+          {
+            "id": "vote.export",
+            "site": "src/views/activity/resolve/resolveResList.vue#L184",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminVoteController.java#L255"
+          },
+          {
+            "id": "vote.exportSummary",
+            "site": "src/views/activity/resolve/voteMatters.vue#L397-L401",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminVoteController.java#L104"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "activity.live.updateVoteStyle",
+    "method": "POST",
+    "path": "/admin/activity/live/updateVoteStyle",
+    "frontend": [
+      "src/api/resolve.js#L165"
+    ],
+    "previousLocations": [
+      "src/api/resolve.js#L165"
+    ],
+    "apiExport": "src/api/resolve.js#updateVoteStyle",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "activity.freshVoteCode",
+    "method": "POST",
+    "path": "/admin/activity/freshVoteCode",
+    "frontend": [
+      "src/api/resolve.js#L173"
+    ],
+    "previousLocations": [
+      "src/components/activity/activityLive.vue#L298-L301",
+      "src/api/resolve.js#L173"
+    ],
+    "apiExport": "src/api/resolve.js#freshVoteCode",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "活动直播组件仍挂载，未找到导出或刷新方法的按钮或外部调用。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/activity/activityLive.vue#L298-L301",
+          "method": "refreshVoteCode"
+        }
+      ],
+      "alternative": {
+        "relation": "related",
+        "reason": "现有表决码按 groupId 生成，旧页面传 activityId。",
+        "operations": [
+          {
+            "id": "vote.freshVoteCode",
+            "site": "src/components/tagComponents/Tag.vue#L288-L291",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminVoteController.java#L82"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "activity.vote.delete",
+    "method": "POST",
+    "path": "/admin/activity/vote/delete",
+    "frontend": [
+      "src/api/resolve.js#L186"
+    ],
+    "previousLocations": [
+      "src/api/resolve.js#L186"
+    ],
+    "apiExport": "src/api/resolve.js#activityVoteDelete",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "related",
+        "reason": "当前表决项按分组管理，活动发起任务另用 activityVote.launch。不能把活动 id 当作分组或表决项 id。",
+        "operations": [
+          {
+            "id": "vote.add",
+            "site": "src/views/notice/msgSend/mixins/submitMixin.js#L302",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminVoteController.java#L133"
+          },
+          {
+            "id": "vote._id_.delete",
+            "site": "src/views/activity/resolve/voteMatters.vue#L310",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminVoteController.java#L191"
+          },
+          {
+            "id": "vote.move",
+            "site": "src/views/activity/resolve/voteMatters.vue#L222-L227",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminVoteController.java#L151"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "activity.vote.move",
+    "method": "POST",
+    "path": "/admin/activity/vote/move",
+    "frontend": [
+      "src/api/resolve.js#L195"
+    ],
+    "previousLocations": [
+      "src/api/resolve.js#L195",
+      "src/api/sortOrder.js#L60"
+    ],
+    "apiExport": "src/api/resolve.js#activityVoteMove",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "exports": [
+        "src/api/resolve.js#activityVoteMove",
+        "src/api/sortOrder.js#updateVoteSort"
+      ],
+      "alternative": {
+        "relation": "related",
+        "reason": "当前表决项按分组管理，活动发起任务另用 activityVote.launch。不能把活动 id 当作分组或表决项 id。",
+        "operations": [
+          {
+            "id": "vote.add",
+            "site": "src/views/notice/msgSend/mixins/submitMixin.js#L302",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminVoteController.java#L133"
+          },
+          {
+            "id": "vote._id_.delete",
+            "site": "src/views/activity/resolve/voteMatters.vue#L310",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminVoteController.java#L191"
+          },
+          {
+            "id": "vote.move",
+            "site": "src/views/activity/resolve/voteMatters.vue#L222-L227",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminVoteController.java#L151"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "pay_notify.updateRolePayModel",
+    "method": "POST",
+    "path": "/admin/pay_notify/updateRolePayModel",
+    "frontend": [],
+    "previousLocations": [],
+    "apiExport": null,
+    "evidence": "catalogOnly"
+  },
+  {
+    "id": "signUp.createBillingRatio",
+    "method": "POST",
+    "path": "/admin/signUp/createBillingRatio",
+    "frontend": [
+      "src/api/signUp.js#L72"
+    ],
+    "previousLocations": [
+      "src/components/mallBook/subAccountTable.vue#L264",
+      "src/api/signUp.js#L72"
+    ],
+    "apiExport": "src/api/signUp.js#createBillingRatio",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "分账表格通过 showSubAccount 控制挂载。初始值为 false，置为 true 的代码和显示开关均已注释。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/mallBook/subAccountTable.vue#L264",
+          "method": "confirmSubAccount"
+        }
+      ]
+    }
+  },
+  {
+    "id": "signUp.deleteBillingRatio",
+    "method": "POST",
+    "path": "/admin/signUp/deleteBillingRatio",
+    "frontend": [
+      "src/api/signUp.js#L81"
+    ],
+    "previousLocations": [
+      "src/components/mallBook/subAccountTable.vue#L315",
+      "src/api/signUp.js#L81"
+    ],
+    "apiExport": "src/api/signUp.js#deleteBillingRatio",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "分账表格通过 showSubAccount 控制挂载。初始值为 false，置为 true 的代码和显示开关均已注释。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/mallBook/subAccountTable.vue#L315",
+          "method": "deleteSubAccount"
+        }
+      ]
+    }
+  },
+  {
+    "id": "signUp.updateBillingRatio",
+    "method": "POST",
+    "path": "/admin/signUp/updateBillingRatio",
+    "frontend": [
+      "src/api/signUp.js#L90"
+    ],
+    "previousLocations": [
+      "src/components/mallBook/subAccountTable.vue#L264",
+      "src/api/signUp.js#L90"
+    ],
+    "apiExport": "src/api/signUp.js#updateBillingRatio",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "分账表格通过 showSubAccount 控制挂载。初始值为 false，置为 true 的代码和显示开关均已注释。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/mallBook/subAccountTable.vue#L264",
+          "method": "confirmSubAccount"
+        }
+      ]
+    }
+  },
+  {
+    "id": "signUp.getBillingRatios",
+    "method": "GET",
+    "path": "/admin/signUp/getBillingRatios",
+    "frontend": [
+      "src/api/signUp.js#L99"
+    ],
+    "previousLocations": [
+      "src/components/mallBook/subAccountTable.vue#L167",
+      "src/api/signUp.js#L99"
+    ],
+    "apiExport": "src/api/signUp.js#getBillingRatios",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "分账表格通过 showSubAccount 控制挂载。初始值为 false，置为 true 的代码和显示开关均已注释。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/mallBook/subAccountTable.vue#L167",
+          "method": "getBillingRatioInfo"
+        }
+      ]
+    }
+  },
+  {
+    "id": "signUp.signUpExpertUpdateStatus",
+    "method": "POST",
+    "path": "/admin/signUp/signUpExpertUpdateStatus",
+    "frontend": [
+      "src/api/signUp.js#L528"
+    ],
+    "previousLocations": [
+      "src/api/signUp.js#L528"
+    ],
+    "apiExport": "src/api/signUp.js#signUpExpertUpdateStatus",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "activity_user.needNoticeAllUserList",
+    "method": "GET",
+    "path": "/admin/activity_user/needNoticeAllUserList",
+    "frontend": [
+      "src/api/sms.js#L10"
+    ],
+    "previousLocations": [
+      "src/api/sms.js#L10"
+    ],
+    "apiExport": "src/api/sms.js#activityUserList",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "sms.sendTmpMsg",
+    "method": "POST",
+    "path": "/admin/sms/sendTmpMsg",
+    "frontend": [
+      "src/api/sms.js#L70"
+    ],
+    "previousLocations": [
+      "src/components/tmpMsg/tmpMsg.vue#L347",
+      "src/api/sms.js#L70"
+    ],
+    "apiExport": "src/api/sms.js#sendTmpMsg",
+    "evidence": "callSite",
+    "usage": {
+      "status": "conditional",
+      "reason": "粉丝页打开群发弹窗后确认发送。组件已挂载，授权页的跳转方法未找到按钮绑定。",
+      "pages": [
+        {
+          "page": "/set/mpFans",
+          "menu": [
+            "设置管理",
+            "公众号粉丝列表"
+          ],
+          "hidden": true,
+          "at": "src/router/index.js#L3774-L3782"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/components/tmpMsg/tmpMsg.vue#L347",
+          "method": "sendAll"
+        }
+      ],
+      "trigger": "src/views/set/gzhSet/mpFans.vue#L9"
+    }
+  },
+  {
+    "id": "activity.vote.move_2",
+    "method": "POST",
+    "path": "/admin/activity/vote/move",
+    "frontend": [
+      "src/api/sortOrder.js#L60"
+    ],
+    "previousLocations": [
+      "src/api/sortOrder.js#L60",
+      "src/api/resolve.js#L195"
+    ],
+    "apiExport": "src/api/sortOrder.js#updateVoteSort",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "exports": [
+        "src/api/resolve.js#activityVoteMove",
+        "src/api/sortOrder.js#updateVoteSort"
+      ],
+      "alternative": {
+        "relation": "related",
+        "reason": "当前表决项按分组管理，活动发起任务另用 activityVote.launch。不能把活动 id 当作分组或表决项 id。",
+        "operations": [
+          {
+            "id": "vote.add",
+            "site": "src/views/notice/msgSend/mixins/submitMixin.js#L302",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminVoteController.java#L133"
+          },
+          {
+            "id": "vote._id_.delete",
+            "site": "src/views/activity/resolve/voteMatters.vue#L310",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminVoteController.java#L191"
+          },
+          {
+            "id": "vote.move",
+            "site": "src/views/activity/resolve/voteMatters.vue#L222-L227",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminVoteController.java#L151"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "specialFile.onTop",
+    "method": "POST",
+    "path": "/admin/specialFile/onTop",
+    "frontend": [
+      "src/api/specialFile.js#L19"
+    ],
+    "previousLocations": [
+      "src/views/publish/specialFile/specialFileList.vue#L969",
+      "src/api/specialFile.js#L19"
+    ],
+    "apiExport": "src/api/specialFile.js#onTopSpecialFile",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "专项文件置顶按钮已注释。新闻列表的同名按钮操作其他对象。",
+      "pages": [
+        {
+          "page": "/new/specialFile",
+          "menu": [
+            "信息发布",
+            "文件库"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L716-L723"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/publish/specialFile/specialFileList.vue#L969",
+          "method": "popupDialog_onTop"
+        }
+      ]
+    }
+  },
+  {
+    "id": "questionnaire.scoreConfig_2",
+    "method": "GET",
+    "path": "/admin/questionnaire/scoreConfig",
+    "frontend": [
+      "src/api/training.js#L77"
+    ],
+    "previousLocations": [
+      "src/views/onlineTraining/exam/examTopic.vue#L630-L632",
+      "src/views/onlineTraining/questionBank.vue#L156",
+      "src/api/question.js#L143",
+      "src/api/training.js#L77"
+    ],
+    "apiExport": "src/api/training.js#scoreConfig",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "题库的 scoreSet 按钮已注释，考试题目页也未找到 set 的触发入口。两个模块定义了同一路径。",
+      "pages": [
+        {
+          "page": "/training/examTopic",
+          "menu": [
+            "在线培训",
+            "考试题目"
+          ],
+          "hidden": true,
+          "at": "src/router/index.js#L3132-L3140"
+        },
+        {
+          "page": "/training/questionBank",
+          "menu": [
+            "在线培训",
+            "考试题库"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L3106-L3113"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/onlineTraining/questionBank.vue#L156",
+          "method": "scoreSet"
+        },
+        {
+          "at": "src/views/onlineTraining/exam/examTopic.vue#L631-L633",
+          "method": "set"
+        }
+      ],
+      "exports": [
+        "src/api/question.js#scoreConfig",
+        "src/api/training.js#scoreConfig"
+      ]
+    }
+  },
+  {
+    "id": "questionnaire.updateScoreConfig_2",
+    "method": "POST",
+    "path": "/admin/questionnaire/updateScoreConfig",
+    "frontend": [
+      "src/api/training.js#L81"
+    ],
+    "previousLocations": [
+      "src/views/onlineTraining/exam/examTopic.vue#L676",
+      "src/api/question.js#L148",
+      "src/api/training.js#L81"
+    ],
+    "apiExport": "src/api/training.js#updateScoreConfig",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "题库的 scoreSet 按钮已注释，考试题目页也未找到 set 的触发入口。两个模块定义了同一路径。",
+      "pages": [
+        {
+          "page": "/training/examTopic",
+          "menu": [
+            "在线培训",
+            "考试题目"
+          ],
+          "hidden": true,
+          "at": "src/router/index.js#L3132-L3140"
+        },
+        {
+          "page": "/training/questionBank",
+          "menu": [
+            "在线培训",
+            "考试题库"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L3106-L3113"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/onlineTraining/questionBank.vue#L190",
+          "method": "scoreSave"
+        },
+        {
+          "at": "src/views/onlineTraining/exam/examTopic.vue#L677",
+          "method": "updateScoreConfig"
+        }
+      ],
+      "exports": [
+        "src/api/question.js#updateScoreConfig",
+        "src/api/training.js#updateScoreConfig"
+      ]
+    }
+  },
+  {
+    "id": "training.getImportExcel",
+    "method": "GET",
+    "path": "/admin/training/getImportExcel",
+    "frontend": [
+      "src/api/training.js#L95"
+    ],
+    "previousLocations": [
+      "src/components/memberImport/memberImport.vue#L1205-L1208",
+      "src/api/training.js#L95"
+    ],
+    "apiExport": "src/api/training.js#getTrainImportExcel",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "导入组件保留 traninSign 分支。未找到页面传入该类型。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/memberImport/memberImport.vue#L1205-L1208",
+          "method": "getTrainingSignExcelInfo"
+        },
+        {
+          "at": "src/components/memberImport/memberImport.vue#L718",
+          "method": "traninSign"
+        }
+      ]
+    }
+  },
+  {
+    "id": "examination.getImportExcel",
+    "method": "GET",
+    "path": "/admin/examination/getImportExcel",
+    "frontend": [
+      "src/api/training.js#L109"
+    ],
+    "previousLocations": [
+      "src/components/memberImport/memberImport.vue#L1191-L1194",
+      "src/api/training.js#L109"
+    ],
+    "apiExport": "src/api/training.js#getExamImportExcel",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "导入组件保留 examSign 分支。展会页面注册了该类型，但打开导入的按钮已注释。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/memberImport/memberImport.vue#L1191-L1194",
+          "method": "getExamSignExcelInfo"
+        },
+        {
+          "at": "src/components/memberImport/memberImport.vue#L719",
+          "method": "examSign"
+        }
+      ]
+    }
+  },
+  {
+    "id": "examination.updateExaminationSetting",
+    "method": "POST",
+    "path": "/admin/examination/updateExaminationSetting",
+    "frontend": [
+      "src/api/training.js#L165"
+    ],
+    "previousLocations": [
+      "src/views/onlineTraining/exam/exam.vue#L428"
+    ],
+    "apiExport": "src/api/training.js#updateExaminationSetting",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "保存按钮位于配置弹窗内，未找到调用 questionSet 打开弹窗的入口。",
+      "pages": [
+        {
+          "page": "/training/exam",
+          "menu": [
+            "在线培训",
+            "在线考试"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L3047-L3054"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/onlineTraining/exam/exam.vue#L428",
+          "method": "examSave"
+        }
+      ]
+    }
+  },
+  {
+    "id": "training.importUser",
+    "method": "POST",
+    "path": "/admin/training/importUser",
+    "frontend": [
+      "src/api/training.js#L195"
+    ],
+    "previousLocations": [
+      "src/api/training.js#L195"
+    ],
+    "apiExport": "src/api/training.js#importTrainSign",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "untriggered",
+      "reason": "导入组件保留 traninSign 分支。未找到页面传入该类型。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/memberImport/memberImport.vue#L897",
+          "method": "traninSign"
+        }
+      ]
+    }
+  },
+  {
+    "id": "examination.importUser",
+    "method": "POST",
+    "path": "/admin/examination/importUser",
+    "frontend": [
+      "src/api/training.js#L200"
+    ],
+    "previousLocations": [
+      "src/api/training.js#L200"
+    ],
+    "apiExport": "src/api/training.js#importExamination",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "untriggered",
+      "reason": "导入组件保留 examSign 分支。展会页面注册了该类型，但打开导入的按钮已注释。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/memberImport/memberImport.vue#L898",
+          "method": "examSign"
+        }
+      ]
+    }
+  },
+  {
+    "id": "user.memberUsers",
+    "method": "GET",
+    "path": "/admin/user/memberUsers",
+    "frontend": [
+      "src/api/user.js#L5"
+    ],
+    "previousLocations": [
+      "src/components/aboutMember/contactsList.vue#L279-L282",
+      "src/api/user.js#L5"
+    ],
+    "apiExport": "src/api/user.js#memberUsers",
+    "evidence": "callSite",
+    "usage": {
+      "status": "detached",
+      "reason": "入驻企业列表仍注册 contactsList，但模板未挂载组件。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/aboutMember/contactsList.vue#L279-L282",
+          "method": "getList"
+        }
+      ],
+      "alternative": {
+        "relation": "related",
+        "reason": "只查代表人和联络人，不能当成单位全部员工名单。",
+        "operations": [
+          {
+            "id": "user.getMemberUsers",
+            "site": "src/components/util/paymentRecordForm.vue#L286-L289",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminMemberController.java#L227"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "user.createMemberUser",
+    "method": "POST",
+    "path": "/admin/user/createMemberUser",
+    "frontend": [
+      "src/api/user.js#L9"
+    ],
+    "previousLocations": [
+      "src/components/aboutMember/contactsList.vue#L533",
+      "src/api/user.js#L9"
+    ],
+    "apiExport": "src/api/user.js#createMemberUser",
+    "evidence": "callSite",
+    "usage": {
+      "status": "detached",
+      "reason": "入驻企业列表仍注册 contactsList，但模板未挂载组件。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/aboutMember/contactsList.vue#L533",
+          "method": "submit"
+        }
+      ]
+    }
+  },
+  {
+    "id": "user.deleteMemberUser",
+    "method": "POST",
+    "path": "/admin/user/deleteMemberUser",
+    "frontend": [
+      "src/api/user.js#L13"
+    ],
+    "previousLocations": [
+      "src/components/aboutMember/contactsList.vue#L363",
+      "src/api/user.js#L13"
+    ],
+    "apiExport": "src/api/user.js#deleteMemberUser",
+    "evidence": "callSite",
+    "usage": {
+      "status": "detached",
+      "reason": "入驻企业列表仍注册 contactsList，但模板未挂载组件。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/aboutMember/contactsList.vue#L363",
+          "method": "delUser"
+        }
+      ]
+    }
+  },
+  {
+    "id": "user.updateMemberUser",
+    "method": "POST",
+    "path": "/admin/user/updateMemberUser",
+    "frontend": [
+      "src/api/user.js#L17"
+    ],
+    "previousLocations": [
+      "src/components/aboutMember/contactsList.vue#L533",
+      "src/api/user.js#L17"
+    ],
+    "apiExport": "src/api/user.js#updateMemberUser",
+    "evidence": "callSite",
+    "usage": {
+      "status": "detached",
+      "reason": "入驻企业列表仍注册 contactsList，但模板未挂载组件。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/aboutMember/contactsList.vue#L533",
+          "method": "submit"
+        }
+      ]
+    }
+  },
+  {
+    "id": "import_exl.preview.employee",
+    "method": "POST",
+    "path": "/admin/import_exl/preview/employee",
+    "frontend": [
+      "src/api/user.js#L30"
+    ],
+    "previousLocations": [
+      "src/api/user.js#L30"
+    ],
+    "apiExport": "src/api/user.js#importEmployeePreview",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "untriggered",
+      "reason": "导入组件保留 employee 分支。未找到页面传入该类型。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/memberImport/memberImport.vue#L886",
+          "method": "employee"
+        }
+      ]
+    }
+  },
+  {
+    "id": "import_exl.import.employee",
+    "method": "POST",
+    "path": "/admin/import_exl/import/employee",
+    "frontend": [
+      "src/api/user.js#L34"
+    ],
+    "previousLocations": [
+      "src/api/user.js#L34"
+    ],
+    "apiExport": "src/api/user.js#importEmployee",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "untriggered",
+      "reason": "导入组件保留 employee 分支。未找到页面传入该类型。",
+      "pages": [],
+      "calls": [
+        {
+          "at": "src/components/memberImport/memberImport.vue#L886",
+          "method": "employee"
+        },
+        {
+          "at": "src/components/memberImport/memberImport.vue#L1086",
+          "method": "employee"
+        }
+      ]
+    }
+  },
+  {
+    "id": "examination.updateUserInfo",
+    "method": "POST",
+    "path": "/admin/examination/updateUserInfo",
+    "frontend": [
+      "src/api/user.js#L62"
+    ],
+    "previousLocations": [
+      "src/api/user.js#L62"
+    ],
+    "apiExport": "src/api/user.js#updateUserInfo",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "user.updateMember",
+    "method": "POST",
+    "path": "/admin/user/updateMember",
+    "frontend": [
+      "src/api/user.js#L17",
+      "src/api/user.js#L246"
+    ],
+    "previousLocations": [
+      "src/api/user.js#L246"
+    ],
+    "apiExport": "src/api/user.js#updateMember",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": [],
+      "alternative": {
+        "relation": "related",
+        "reason": "个人档案保存与新增会员是两件事，不使用新增会员接口更新档案。",
+        "operations": [
+          {
+            "id": "user.manage.updatePersonInfo",
+            "site": "src/views/guest/userUpdate.vue#L114",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminUserManageController.java#L114"
+          },
+          {
+            "id": "user.createMember",
+            "site": "src/views/member/memberList/memberAdd.vue#L488",
+            "handler": "xhy-api/src/main/java/com/shy/admin/controller/AdminMemberController.java#L295"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "wechatWork.syncExternalUsers",
+    "method": "GET",
+    "path": "/admin/wechatWork/syncExternalUsers",
+    "frontend": [
+      "src/api/wechatWork.js#L9"
+    ],
+    "previousLocations": [
+      "src/views/set/auth.vue#L186",
+      "src/api/wechatWork.js#L9"
+    ],
+    "apiExport": "src/api/wechatWork.js#_syncExternalUsers",
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "授权页保留同步方法，无按钮、生命周期或外部触发证据。",
+      "pages": [
+        {
+          "page": "/set/Auth",
+          "menu": [
+            "设置管理",
+            "一键授权"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L3748-L3755"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/set/auth.vue#L186",
+          "method": "syncExternalUsers"
+        }
+      ]
+    }
+  },
+  {
+    "id": "form.saveSearchHiddenFields",
+    "method": "POST",
+    "path": "/admin/form/saveSearchHiddenFields",
+    "frontend": [
+      "src/api/xhyForm.js#L307"
+    ],
+    "previousLocations": [
+      "src/api/xhyForm.js#L307"
+    ],
+    "apiExport": "src/api/xhyForm.js#saveSearchHiddenFields",
+    "evidence": "apiDefinition",
+    "usage": {
+      "status": "definition-only",
+      "reason": "未找到页面、组件或业务脚本导入和调用。",
+      "pages": [],
+      "calls": []
+    }
+  },
+  {
+    "id": "activity_reply.update",
+    "method": "POST",
+    "path": "/admin/activity_reply/update",
+    "frontend": [
+      "src/views/dashboard/reply/reply.vue#L198"
+    ],
+    "previousLocations": [
+      "src/views/dashboard/reply/reply.vue#L198-L203"
+    ],
+    "apiExport": null,
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "评论编辑按钮已注释。现有显示或隐藏按钮只更新可见性。",
+      "pages": [
+        {
+          "page": "/dashboard/reply",
+          "menu": [
+            "首页",
+            "评论列表"
+          ],
+          "hidden": true,
+          "at": "src/router/index.js#L112-L120"
+        },
+        {
+          "page": "/new/albumCommentsList",
+          "menu": [
+            "信息发布",
+            "相册评论"
+          ],
+          "hidden": true,
+          "at": "src/router/index.js#L494-L502"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/dashboard/reply/reply.vue#L198-L203",
+          "method": "confirmUpdateReply"
+        },
+        {
+          "at": "src/views/publish/album/albumCommentsList.vue#L212-L217",
+          "method": "confirmUpdateReply"
+        }
+      ]
+    }
+  },
+  {
+    "id": "activity_reply.update_2",
+    "method": "POST",
+    "path": "/admin/activity_reply/update",
+    "frontend": [
+      "src/views/publish/album/albumCommentsList.vue#L212"
+    ],
+    "previousLocations": [
+      "src/views/publish/album/albumCommentsList.vue#L212-L217"
+    ],
+    "apiExport": null,
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "评论编辑按钮已注释。现有显示或隐藏按钮只更新可见性。",
+      "pages": [
+        {
+          "page": "/dashboard/reply",
+          "menu": [
+            "首页",
+            "评论列表"
+          ],
+          "hidden": true,
+          "at": "src/router/index.js#L112-L120"
+        },
+        {
+          "page": "/new/albumCommentsList",
+          "menu": [
+            "信息发布",
+            "相册评论"
+          ],
+          "hidden": true,
+          "at": "src/router/index.js#L494-L502"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/dashboard/reply/reply.vue#L198-L203",
+          "method": "confirmUpdateReply"
+        },
+        {
+          "at": "src/views/publish/album/albumCommentsList.vue#L212-L217",
+          "method": "confirmUpdateReply"
+        }
+      ]
+    }
+  },
+  {
+    "id": "infoApp.article.referenceArticles",
+    "method": "GET",
+    "path": "/admin/infoApp/article/referenceArticles",
+    "frontend": [
+      "src/views/publish/news/newsEvents.vue#L1769"
+    ],
+    "previousLocations": [
+      "src/views/publish/news/newsEvents.vue#L1767"
+    ],
+    "apiExport": null,
+    "evidence": "callSite",
+    "usage": {
+      "status": "untriggered",
+      "reason": "保留引用分页及筛选方法，未找到模板事件或打开引用列表的调用。",
+      "pages": [
+        {
+          "page": "/new/NewsEvents",
+          "menu": [
+            "信息发布",
+            "新闻动态"
+          ],
+          "hidden": false,
+          "at": "src/router/index.js#L401-L409"
+        }
+      ],
+      "calls": [
+        {
+          "at": "src/views/publish/news/newsEvents.vue#L1769",
+          "method": "queryReferNews"
+        }
+      ]
+    }
+  }
+]
