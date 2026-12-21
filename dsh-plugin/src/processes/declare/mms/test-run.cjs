@@ -221,7 +221,7 @@ async function write(ctx) {
       state.error = e.message;
       checkpoint();
     }
-    throw Error(e.message + '；保留执行目录并先只读核验，不自动重试。');
+    throw Object.assign(Error(e.message + '；保留执行目录并先只读核验，不自动重试。'), e?.code ? { code: e.code } : {});
   } finally {
     fs.unlinkSync(lock);
   }

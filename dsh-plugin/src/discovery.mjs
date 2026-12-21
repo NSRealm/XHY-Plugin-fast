@@ -87,9 +87,14 @@ export function taskRoute(query, readIntent) {
     if (!effectiveRead && /申报|mms|申请人|虚构/i.test(pos) && /测试答卷|虚构.*答卷|测试填报/.test(pos) && !/考试|问卷/.test(pos)) {
       return { ids: ['workflow.declaration.test'], readOnly: false, note: '申请人虚构测试先用 stage=scaffold，测试草稿和正式提交分别核对。' };
     }
-    if (/^(?:请|帮我|麻烦|帮忙|给我)*(?:生成|导出|下载)(?!过)(?!.*(?:的那|是否|了没|过的|吗|没有|[?？]))[^，。]*申报(?:表|书)/.test(pos)
-        && /word|docx|验收|核验|答卷/i.test(pos) && !/模板列表|专家|评审|历史|任务/.test(pos)
-        && (!effectiveRead || /(?:并|再|然后)核验(?:文字)?$/.test(pos))) {
+    if (
+      (/^(?:请|帮我|麻烦|帮忙|给我)*(?:生成|导出|下载)(?!过)[^，。]*申报(?:表|书|答卷)/.test(pos) ||
+        /^(?:请|帮我|麻烦|帮忙|给我)*(?:把|将|为|对)[^，。]*申报(?:表|书|答卷)[^，。]*(?:生成|导出|下载)(?!过)/.test(pos)) &&
+      !/(?:的那|是否|了没|过的|吗|没有|[?？]|谁导出|导出的|导出过)/.test(pos) &&
+      /word|docx|验收|核验|答卷/i.test(pos) &&
+      !/模板列表|专家|评审|历史|任务/.test(pos) &&
+      (!effectiveRead || /(?:并|再|然后)(?:核验|验收)(?:文字)?$/.test(pos))
+    ) {
       return { ids: ['workflow.declaration.export'], readOnly: false, note: '根据原答卷生成 Word，须指定项目、答卷、模板和 expectedText。' };
     }
   }
@@ -100,7 +105,7 @@ export function taskRoute(query, readIntent) {
     if (impact || effectiveRead) return { ...read(reads, note), inspect: 'process.saveGroupUser' };
     return { ids: ['process.saveGroupUser', 'process.groupDetail'], readOnly: false, note };
   }
-  if (!removing && /专家/.test(pos) && /修改|编辑|更新|改/.test(pos) && /手机号|电话|邮箱|职称|地址|单个字段|字段答案/.test(pos) && !/申请|导入|导出|表单字段|字段池/.test(q)) {
+  if (!removing && /专家/.test(pos) && /修改|编辑|更新|改/.test(pos) && /手机号|电话|邮箱|职称|地址|证件照|照片|寸照|头像|单个字段|字段答案/.test(pos) && !/申请|导入|导出|表单字段|字段池|证书/.test(q)) {
     const note = '修改专家单个字段答案使用 expert.updateSingleFieldAns；修改整页资料使用 expert.save（须组装 formPages）。';
     if (impact || effectiveRead) return { ...read(['expert.list', 'expert.formPages'], note), inspect: 'expert.updateSingleFieldAns' };
     return { ids: ['expert.updateSingleFieldAns', 'expert.save', 'expert.list'], readOnly: false, note };

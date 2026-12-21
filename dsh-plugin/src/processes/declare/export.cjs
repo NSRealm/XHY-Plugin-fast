@@ -35,7 +35,7 @@ async function execute(
     throw Error('spec需要非空expectedText字符串数组');
   const spawn = deps.spawn || spawnSync;
   if (
-    spawn(python, ['-c', 'import sys; assert sys.version_info.major == 3'], {
+    spawn(python, ['-B', '-X', 'utf8', '-c', 'import sys; assert sys.version_info.major == 3'], {
       encoding: 'utf8',
       windowsHide: true,
       timeout: 10000,
@@ -143,9 +143,10 @@ async function execute(
     if (!fs.existsSync(specPath)) C.save(specPath, spec);
     const output = path.join(dir, 'word-verification-' + Date.now() + '.json');
     deps.progress?.({ stage: 'verify-word-text' });
+    // C1: force UTF-8 stdout and skip bytecode writes in packaged plugin directory.
     const result = spawn(
       python,
-      [path.join(__dirname, 'docx_slots.py'), 'verify-export', docx, '--spec', specPath, '--output', output],
+      ['-B', '-X', 'utf8', path.join(__dirname, 'docx_slots.py'), 'verify-export', docx, '--spec', specPath, '--output', output],
       { encoding: 'utf8', windowsHide: true, timeout: 60000 },
     );
     const verified = fs.existsSync(output) ? read(output) : null;

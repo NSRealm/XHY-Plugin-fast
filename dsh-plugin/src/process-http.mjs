@@ -115,7 +115,7 @@ export async function processHttp(
         ownerToken = randomUUID();
       if (!ledger.reserveWriteReceipt({ scopeKey, ownerToken }).ok) throw Error('相同的请求正在处理。');
       try {
-        ledger.beginWrite({ key, summary, target, opId: name, routePath });
+        ledger.beginWrite({ key, summary, target, opId: name, routePath, allowRetryFailed: true });
         const epochs = ['admin:' + identity.shId + ':form'];
         try {
           const snapshot = ledger.saveSnapshot({
@@ -135,7 +135,8 @@ export async function processHttp(
           ledger.finishWrite(key, { status: 'completed', snapshotId: snapshot.snapshotId });
           return response;
         } catch (error) {
-          ledger.finishWrite(key, { status: error.code === 'API_ERROR' ? 'failed' : 'unknown' });
+          const definiteReject = ['API_ERROR', 'SESSION_EXPIRED', 'VERSION_REQUIRED'].includes(error.code);
+          ledger.finishWrite(key, { status: definiteReject ? 'failed' : 'unknown' });
           throw error;
         } finally {
           ledger.bumpMutationEpoch(epochs);

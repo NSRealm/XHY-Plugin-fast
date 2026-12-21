@@ -16,10 +16,13 @@ function atomic(file, value) {
   fs.writeFileSync(tmp, JSON.stringify(value, null, 2));
   fs.renameSync(tmp, file);
 }
+// C6: pass string secret array to dpapi.redact instead of a raw session object.
+const secrets = (s) => [s?.token, s?.zToken, ...(s?.cookies || []).map((c) => c?.value)].filter(Boolean);
 function safeState(state, session) {
-  const clean = redact({ ...state, steps: null, results: null }, session);
+  const list = secrets(session);
+  const clean = redact({ ...state, steps: null, results: null }, list);
   for (const map of ['steps', 'results'])
-    clean[map] = Object.fromEntries(Object.entries(state[map]).map(([key, value]) => [key, redact(value, session)]));
+    clean[map] = Object.fromEntries(Object.entries(state[map]).map(([key, value]) => [key, redact(value, list)]));
   return clean;
 }
 function select(value, at = '') {
@@ -173,7 +176,7 @@ async function execute({
   if (mode !== 'verify' && plan.steps.some((s) => s.action === 'template')) {
     const check = (deps.spawn || spawnSync)(
       python,
-      ['-c', 'import sys,zipfile,json,hashlib,xml.etree.ElementTree; assert sys.version_info.major == 3'],
+      ['-B', '-X', 'utf8', '-c', 'import sys,zipfile,json,hashlib,xml.etree.ElementTree; assert sys.version_info.major == 3'],
       { encoding: 'utf8', windowsHide: true, timeout: 10000 },
     );
     if (check.status !== 0) throw Error('Python环境不可用，请安装 Python 3；尚未执行任何业务请求');
@@ -440,7 +443,11 @@ async function execute({
         atomic(spec, { ...step.spec, sourceSha256: step.sha256 });
         state.steps[step.key] = { phase: 'attempting', file, report };
         save();
+        // C1: force UTF-8 stdout and skip bytecode writes in packaged plugin directory.
         const args = [
+          '-B',
+          '-X',
+          'utf8',
           path.join(__dirname, 'docx_slots.py'),
           'bind',
           path.resolve(base, step.file),
@@ -488,7 +495,7 @@ async function execute({
   } catch (e) {
     if (state) {
       state.status = 'needs-attention';
-      state.error = String(redact(e.message, session));
+      state.error = String(redact(e.message, secrets(session)));
       atomic(stateFile, safeState(state, session));
       if (mode === 'verify')
         atomic(inside(runDir, 'verification.json'), {

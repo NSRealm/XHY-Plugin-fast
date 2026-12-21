@@ -32,7 +32,7 @@ function normalize(input) {
   assert(['replace', 'append'].includes(input.imageMode || 'replace'));
   if (input.mode !== 'cert-image') assert((input.imageMode || 'replace') === 'replace', '证件照只支持替换单图');
   assert(Array.isArray(input.rows) && input.rows.length, '没有输入记录');
-  const columns = input.columns || { certNo: '证书编号', imageUrl: '图片地址' };
+  const columns = { certNo: '证书编号', imageUrl: '图片地址', ...(input.columns || {}) };
   const rows = input.rows.map((r, i) => {
     const no = r.values ? r.values[columns.certNo] : r.certNo;
     assert(typeof no === 'string' && no.trim(), `第${r.row || i + 1}行证书编号必须是文本`);

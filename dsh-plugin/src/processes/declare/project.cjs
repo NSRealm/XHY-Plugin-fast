@@ -334,7 +334,7 @@ function templateSpec(t, n, runtime) {
 }
 function preflightTemplates(n, runDir, python, spawn = spawnSync) {
   if (!n.templates.length) return;
-  const check = spawn(python, ['-c', 'import sys; assert sys.version_info.major == 3'], {
+  const check = spawn(python, ['-B', '-X', 'utf8', '-c', 'import sys; assert sys.version_info.major == 3'], {
     encoding: 'utf8',
     windowsHide: true,
     timeout: 10000,
@@ -363,9 +363,10 @@ function preflightTemplates(n, runDir, python, spawn = spawnSync) {
     const spec = path.join(dir, t.key + '-spec.json'),
       out = path.join(dir, t.key + '-report.json');
     atomic(spec, { ...templateSpec(t, n, runtime), sourceSha256: t.sha256 });
+    // C1: force UTF-8 stdout and skip bytecode writes in packaged plugin directory.
     const result = spawn(
       python,
-      [path.join(__dirname, 'docx_slots.py'), 'check-bind', t.file, '--spec', spec, '--output', out],
+      ['-B', '-X', 'utf8', path.join(__dirname, 'docx_slots.py'), 'check-bind', t.file, '--spec', spec, '--output', out],
       { encoding: 'utf8', windowsHide: true },
     );
     if (result.status !== 0)

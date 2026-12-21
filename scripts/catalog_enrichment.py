@@ -509,6 +509,16 @@ DISTINGUISH_SPECS = {
         "conflictsWith": ["cert.deleteCert", "cert.deleteMemberCert"],
         "alternatives": [{"op": "cert.deleteMemberCert", "when": "删除持证记录"}],
     },
+    "workflow.cert.update_images": {
+        "summary": "仅用于按证书编号批量更新证书图片、证书内证件照或证书关联个人免冠寸照；修改单个专家资料字段请用 expert.updateSingleFieldAns，清除证书图片请用 cert.batchDeleteMemberCertImg。",
+        "preferWhen": [r"证书.{0,8}(?:图片|照片|证件照|寸照)", r"证书编号.{0,12}(?:更新|替换|换)", r"(?:批量|按证书编号).{0,8}(?:证书图片|证件照|免冠寸照)"],
+        "excludeWhen": [r"(?:单个|这个|该|某位|这位)?专家(?:的)?(?:证件照|照片|头像|寸照)(?!.*证书)"],
+        "conflictsWith": ["expert.updateSingleFieldAns", "cert.batchDeleteMemberCertImg"],
+        "alternatives": [
+            {"op": "expert.updateSingleFieldAns", "when": "修改单个专家资料字段（含证件照）"},
+            {"op": "cert.batchDeleteMemberCertImg", "when": "批量清除证书图片"},
+        ],
+    },
     "cert.issueMemberCert": {
         "summary": "单条颁发待颁发（state=0）会员证书；批量颁发请用 cert.batchIssueMemberCert。",
         "preferWhen": [r"(?:颁发|签发|发证)(?!.*批量)"],

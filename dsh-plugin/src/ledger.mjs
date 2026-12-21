@@ -329,12 +329,13 @@ export function createWriteLedger({ stateDir = path.join(localCredRoot(), 'dsh-s
   }
 
   // C5: reject duplicates and prune ONLY expired terminal auto-key entries; never evict pending, unknown, or explicit idempotency keys.
-  function beginWrite({ key, isExplicitKey, summary, target, opId, routePath }) {
+  function beginWrite({ key, isExplicitKey, summary, target, opId, routePath, allowRetryFailed = false }) {
     const ledger = readLedger();
     const existing = ledger.entries[key];
     if (existing) {
       const ageMs = Date.now() - Date.parse(existing.createdAt || 0);
-      const activeDup = isExplicitKey || existing.status === 'pending' || existing.status === 'unknown' || ageMs < 10 * 60 * 1000;
+      const retryableFailed = allowRetryFailed && !isExplicitKey && existing.status === 'failed';
+      const activeDup = !retryableFailed && (isExplicitKey || existing.status === 'pending' || existing.status === 'unknown' || ageMs < 10 * 60 * 1000);
       if (activeDup) {
         const err = new Error(`检测到重复写入（状态=${existing.status}，写入ID=${existing.writeId}），已拦截以防止脏数据。如需确认结果请先只读查询；确认需重新发起请传新的 idempotencyKey。`);
         err.code = 'DUPLICATE_WRITE_BLOCKED';

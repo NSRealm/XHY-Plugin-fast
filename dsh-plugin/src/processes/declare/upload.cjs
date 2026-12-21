@@ -108,6 +108,10 @@ async function upload({
     progress.diagnostic = diagnostic(e, progress.stage);
     progress.error = '此阶段失败或结果未知；检查stage/key/url，禁止自动重放';
     checkpoint();
+    // C2: surface session expiry or console version rejection instead of masking it as unknown upload failure.
+    if (e?.code === 'SESSION_EXPIRED' || e?.code === 'VERSION_REQUIRED') {
+      throw Object.assign(Error(e.message + ' ' + progress.error + '，报告：' + out), { code: e.code });
+    }
     throw Error(progress.error + '，报告：' + out);
   }
 }

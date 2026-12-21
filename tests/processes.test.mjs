@@ -6,11 +6,17 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createCatalogIndex } from '../dsh-plugin/src/catalog.mjs';
+import { createCredentialStore } from '../dsh-plugin/src/credentials.mjs';
+import { createHttpExecutor } from '../dsh-plugin/src/client-http.mjs';
 import { createWorkflowService } from '../dsh-plugin/src/workflows.mjs';
 import { createWriteLedger } from '../dsh-plugin/src/ledger.mjs';
 import { processHttp } from '../dsh-plugin/src/process-http.mjs';
 import E from '../dsh-plugin/src/processes/offer/engine.cjs';
 import e from '../dsh-plugin/src/processes/cert/engine.cjs';
+import core from '../dsh-plugin/src/processes/declare/core.cjs';
+import declareWorkflow from '../dsh-plugin/src/processes/declare/workflow.cjs';
+import adminUpload from '../dsh-plugin/src/processes/declare/upload.cjs';
+import mmsUpload from '../dsh-plugin/src/processes/declare/mms/mms-upload.cjs';
 
 const clone = (x) => JSON.parse(JSON.stringify(x)),
   image = 'https://images.example/new.png';
@@ -574,7 +580,8 @@ function makeFixture() {
     if (e === '/declaration/projectType/projectTypes') return { errno: 0, data: cloned(data.types) };
     if (e === '/declaration/docTemplate/list') return { errno: 0, data: cloned(data.templates) };
     if (e === '/declaration/process/getNodesByTemplateId') return { errno: 0, data: cloned(data.nodes) };
-    if (data.rejectBefore?.(e, p)) throw Error('接口失败：HTTP 200，errno=534，合成字段提示保存错误');
+    if (data.rejectBefore?.(e, p))
+      throw Object.assign(Error('接口失败（HTTP 200，errno=534）：合成字段提示保存错误'), { code: 'API_ERROR', errno: 534 });
     data.writes.push({ e, p: cloned(p) });
     if (e === '/declaration/create') {
       data.project = { ...p, id: id(), formId: id(), shId: 42, processTemplateId: 9 };
@@ -952,4 +959,570 @@ test('C4 C5 C13 Word generation GET checks the record and template and only runs
   assert.equal(done.layoutVerified, false);
   await run(name, { stage: 'resume', runId: p.runId, submit: true });
   assert.equal(calls, 1);
+});
+
+// C2, C4: MMS session without chamberName still passes verify/reconcile/resume after preview by chamber name.
+test('C2 C4 MMS verify/reconcile/resume succeed when saved MMS session omits chamberName', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-mms-verify-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const protectFn = (action, input) => (action === 'acl' ? '' : input);
+  const credStore = createCredentialStore({ credRoot: path.join(tmp, 'cred'), protectFn });
+  credStore.saveAdminSession({
+    shId: '100',
+    branchId: '0',
+    adminId: '900',
+    chamberName: '浙江省测试科技协会',
+    adminName: '管理员',
+    token: 'tok-admin-secret-100',
+    version: '5.11.0.1202.2331',
+  });
+  credStore.saveMmsSession({
+    shId: '100',
+    userId: '58',
+    memberId: '71',
+    offerId: '0',
+    companyId: '0',
+    level: '0',
+    chamberName: '',
+    username: '申请人',
+    token: 'tok-mms-secret-100',
+    zToken: 'ztok-mms-secret-100',
+  });
+  const ledger = createWriteLedger({ stateDir: path.join(tmp, 'state') });
+  const catalog = createCatalogIndex();
+  const page = {
+    id: '1',
+    formId: '2',
+    shId: '100',
+    pageName: '介绍',
+    pageFieldAnswers: [{ fields: [{ id: '3', formId: '2', pageId: '1', fieldName: '简介', paramType: 'input' }] }],
+  };
+  let saved;
+  const fetcher = async (url, init) => {
+    const u = new URL(url);
+    const ok = (data) =>
+      new Response(JSON.stringify({ errno: 0, data }), { headers: { 'content-type': 'application/json' } });
+    if (u.pathname === '/mms/my/userInfo')
+      return ok({ memberUser: { id: '58', shId: '100' }, member: { id: '71', shId: '100' } });
+    if (u.pathname === '/mms/declaration/detail')
+      return ok({ declaration: { shId: '100', id: '80', formId: '2', declarationSubject: 3 } });
+    if (u.pathname === '/mms/declaration/projectType/projectTypes')
+      return ok([{ id: '4', name: '项目', shId: '100', declarationId: '80' }]);
+    if (u.pathname === '/mms/declaration/form/pageWithAnswer') {
+      const body = new URLSearchParams(init.body);
+      return ok(body.get('recordId') ? saved : [page]);
+    }
+    if (u.pathname === '/mms/declaration/commit') {
+      saved = JSON.parse(init.body).formPages;
+      return ok({ subjectId: '1001' });
+    }
+    if (u.pathname === '/mms/declaration/recordDetail')
+      return ok({
+        record: {
+          shId: '100',
+          userId: '58',
+          id: '1001',
+          declarationId: '80',
+          projectTypeId: '4',
+          processId: '44',
+          processUserBo: { nodeType: 'end' },
+        },
+      });
+    throw Error('unmocked ' + u.pathname);
+  };
+  const http = createHttpExecutor({ credStore, catalog, ledger, fetcher });
+  const wf = createWorkflowService({ http, ledger, catalog, credRoot: credStore.credRoot, fetcher });
+  const prev = await wf.run({
+    name: 'workflow.declaration.test',
+    params: {
+      chamber: '浙江省测试科技协会',
+      plan: { target: { declarationId: '80' }, testOnly: true, mode: 'submit', rowsByPage: { 1: [{ 简介: '测试' }] } },
+    },
+    requestApproval: async () => 'allowed-once',
+  });
+  const applied = await wf.run({
+    name: 'workflow.declaration.test',
+    params: { stage: 'apply', runId: prev.runId, submit: true },
+    requestApproval: async () => 'allowed-once',
+  });
+  assert.equal(applied.verified, true);
+  const verified = await wf.run({
+    name: 'workflow.declaration.test',
+    params: { stage: 'verify', runId: prev.runId },
+    requestApproval: async () => 'allowed-once',
+  });
+  assert.equal(verified.verified, true);
+  const reconciled = await wf.run({
+    name: 'workflow.declaration.test',
+    params: { stage: 'reconcile', runId: prev.runId },
+    requestApproval: async () => 'allowed-once',
+  });
+  assert.equal(reconciled.verified, true);
+  const resumed = await wf.run({
+    name: 'workflow.declaration.test',
+    params: { stage: 'resume', runId: prev.runId, submit: true },
+    requestApproval: async () => 'allowed-once',
+  });
+  assert.equal(resumed.verified, true);
+});
+
+// C4: chamber conflicts are blocked before preview/preflight and partial chamber names canonicalize cleanly for apply.
+test('C4 offline-eligible declaration workflows confirm conflicting chamber+shId at preview and canonicalize partial names', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-chamber-check-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const protectFn = (action, input) => (action === 'acl' ? '' : input);
+  const credStore = createCredentialStore({ credRoot: path.join(tmp, 'cred'), protectFn });
+  credStore.saveAdminSession({
+    shId: '100',
+    branchId: '0',
+    adminId: '900',
+    chamberName: '浙江省测试科技协会',
+    adminName: '管理员甲',
+    token: 'tok-admin-100',
+    version: '5.11.0.1202.2331',
+  });
+  credStore.saveAdminSession({
+    shId: '200',
+    branchId: '0',
+    adminId: '901',
+    chamberName: '广东省另一协会',
+    adminName: '管理员乙',
+    token: 'tok-admin-200',
+    version: '5.11.0.1202.2331',
+  });
+  const doc = path.join(tmp, '中文导出.docx');
+  assert.equal(
+    spawnSync(
+      python,
+      [
+        '-B',
+        '-X',
+        'utf8',
+        '-c',
+        "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('word/document.xml','<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:p><w:r><w:t>中文验收示例</w:t></w:r></w:p></w:document>');z.close()",
+        doc,
+      ],
+      { windowsHide: true },
+    ).status,
+    0,
+  );
+  const ledger = createWriteLedger({ stateDir: path.join(tmp, 'state') });
+  const catalog = createCatalogIndex();
+  const fetcher = async (url) => {
+    const u = new URL(url);
+    if (u.hostname === 'console.shanghuiyidisk.com') return new Response(fs.readFileSync(doc));
+    const ok = (data) =>
+      new Response(JSON.stringify({ errno: 0, data }), { headers: { 'content-type': 'application/json' } });
+    if (u.pathname === '/admin/chamber_admin/getAdminByUserId')
+      return ok({ userId: '900', shId: '100', identityList: [{ branchId: '0' }] });
+    if (u.pathname === '/admin/declaration/detail') return ok({ id: '1', shId: '100' });
+    if (u.pathname === '/admin/declaration/recordDetail') return ok({ id: '2', declarationId: '1', shId: '100' });
+    if (u.pathname === '/admin/declaration/docTemplate/list') return ok([{ id: '3' }]);
+    if (u.pathname === '/admin/declaration/getApplyDocByDeclarationRecordId')
+      return ok('https://console.shanghuiyidisk.com/shy/100/out.docx');
+    throw Error('unmocked ' + u.pathname);
+  };
+  const http = createHttpExecutor({ credStore, catalog, ledger, fetcher });
+  const wf = createWorkflowService({ http, ledger, catalog, credRoot: credStore.credRoot, fetcher });
+  const exportPlan = { declarationId: '1', recordId: '2', templateId: '3', expectedText: ['中文验收示例'] };
+
+  await assert.rejects(
+    wf.run({
+      name: 'workflow.declaration.export',
+      params: { shId: '100', chamber: '广东省另一协会', plan: exportPlan },
+    }),
+    (err) => err.code === 'ASSOCIATION_CONFIRMATION_REQUIRED',
+  );
+
+  const prev = await wf.run({
+    name: 'workflow.declaration.export',
+    params: { shId: '100', chamber: '测试科技', plan: exportPlan },
+  });
+  assert.equal(prev.identity.chamberName, '浙江省测试科技协会');
+  const done = await wf.run({
+    name: 'workflow.declaration.export',
+    params: { stage: 'apply', runId: prev.runId, submit: true },
+    requestApproval: async () => 'allowed-once',
+  });
+  assert.equal(done.wordTextVerified, true);
+});
+
+// C1, C5: normalize-package returns normalized file hash, verify-export exposes failure diagnostics, and Chinese paths work under non-UTF8 locale.
+test('C1 C5 normalize-package hash, structured verify-export failures, and UTF-8 Python subprocesses', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-docx-stages-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const fontDoc = path.join(tmp, '科技申报书.docx');
+  const badExport = path.join(tmp, '缺失导出.docx');
+  assert.equal(
+    spawnSync(
+      python,
+      [
+        '-B',
+        '-X',
+        'utf8',
+        '-c',
+        "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w',compression=zipfile.ZIP_DEFLATED); z.writestr('word/document.xml','<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>项目名称</w:t></w:r></w:p></w:body></w:document>'); z.writestr('word/fonts/font1.odttf', b'A'*5000); z.close()",
+        fontDoc,
+      ],
+      { windowsHide: true },
+    ).status,
+    0,
+  );
+  assert.equal(
+    spawnSync(
+      python,
+      [
+        '-B',
+        '-X',
+        'utf8',
+        '-c',
+        "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('word/document.xml','<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>{{90000000000000001}}</w:t></w:r></w:p></w:body></w:document>'); z.close()",
+        badExport,
+      ],
+      { windowsHide: true },
+    ).status,
+    0,
+  );
+  const run = harness(t, session, async () => {
+    throw Error('no network');
+  });
+  const inspected = await run('declaration.project', { stage: 'inspect', inputFile: fontDoc });
+  assert.equal(inspected.ok, true);
+  assert.equal(inspected.parts[0].part, 'word/document.xml');
+  assert.equal(inspected.packageCheck.fontsStored, false);
+
+  const norm = await run('declaration.project', { stage: 'normalize-package', inputFile: fontDoc });
+  assert.equal(norm.ok, true);
+  assert.equal(norm.sha256, W.digest(fs.readFileSync(norm.out)));
+  assert.equal(norm.sourceSha256, W.digest(fs.readFileSync(fontDoc)));
+  assert.notEqual(norm.sha256, norm.sourceSha256);
+
+  const failed = await run('declaration.project', {
+    stage: 'verify-export',
+    inputFile: badExport,
+    spec: { expectedText: ['必须存在的中文'] },
+  });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.passed, false);
+  assert.equal(failed.wordTextVerified, false);
+  assert.ok(fs.existsSync(failed.out));
+  assert.deepEqual(failed.missingExpectedText, ['必须存在的中文']);
+  assert.ok(failed.unresolvedMarkers.includes('{{90000000000000001}}'));
+
+  // C1: project/export subprocesses still pass with cp1252 inherited environment.
+  const prevIo = process.env.PYTHONIOENCODING;
+  const prevUtf8 = process.env.PYTHONUTF8;
+  process.env.PYTHONIOENCODING = 'cp1252';
+  process.env.PYTHONUTF8 = '0';
+  try {
+    const introFile = path.join(tmp, '介绍.txt');
+    fs.writeFileSync(introFile, '中文介绍');
+    const pre = await run('declaration.project', {
+      stage: 'preflight',
+      shId: session.shId,
+      plan: {
+        version: 1,
+        project: {
+          title: '中文环境测试',
+          subject: 3,
+          publishTime: '2026-10-04 00:00:00',
+          endTime: '2026-11-04 23:59:59',
+          introduction: { file: introFile },
+        },
+        pages: [{ key: 'basic', name: '基本信息', role: 'project', fields: [{ key: 'title', name: '项目名称', type: 'input' }] }],
+        templates: [
+          {
+            key: 'main',
+            kind: 'main',
+            name: '主模板',
+            file: norm.out,
+            sha256: norm.sha256,
+            slots: [{ part: 'word/document.xml', paragraph: 0, expectedText: '项目名称', text: '项目名称{{field:title}}' }],
+          },
+        ],
+      },
+    });
+    assert.equal(pre.templateSlotsVerified, true);
+  } finally {
+    if (prevIo === undefined) delete process.env.PYTHONIOENCODING;
+    else process.env.PYTHONIOENCODING = prevIo;
+    if (prevUtf8 === undefined) delete process.env.PYTHONUTF8;
+    else process.env.PYTHONUTF8 = prevUtf8;
+  }
+});
+
+// C5: definite API_ERROR rejection allows clean retry while unknown transport failure stays blocked in ledger.
+test('C5 process write ledger allows retry after API_ERROR but blocks replay after TRANSPORT_UNKNOWN', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-ledger-retry-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const protectFn = (action, input) => (action === 'acl' ? '' : input);
+  const credStore = createCredentialStore({ credRoot: path.join(tmp, 'cred'), protectFn });
+  credStore.saveMmsSession({
+    shId: '100',
+    userId: '58',
+    memberId: '71',
+    offerId: '0',
+    companyId: '0',
+    level: '0',
+    chamberName: '测试协会',
+    username: '申请人',
+    token: 'tok-mms-retry-100',
+    zToken: 'ztok-mms-retry-100',
+  });
+  const ledger = createWriteLedger({ stateDir: path.join(tmp, 'state') });
+  const catalog = createCatalogIndex();
+  const page = {
+    id: '1',
+    formId: '2',
+    shId: '100',
+    pageName: '介绍',
+    pageFieldAnswers: [{ fields: [{ id: '3', formId: '2', pageId: '1', fieldName: '简介', paramType: 'input' }] }],
+  };
+  let mode = 'api-error',
+    saved;
+  const fetcher = async (url, init) => {
+    const u = new URL(url);
+    const json = (body) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    if (u.pathname === '/mms/my/userInfo')
+      return json({ errno: 0, data: { memberUser: { id: '58', shId: '100' }, member: { id: '71', shId: '100' } } });
+    if (u.pathname === '/mms/declaration/detail')
+      return json({ errno: 0, data: { declaration: { shId: '100', id: '81', formId: '2', declarationSubject: 3 } } });
+    if (u.pathname === '/mms/declaration/projectType/projectTypes')
+      return json({ errno: 0, data: [{ id: '4', name: '项目', shId: '100', declarationId: '81' }] });
+    if (u.pathname === '/mms/declaration/form/pageWithAnswer') {
+      const body = new URLSearchParams(init.body);
+      return json({ errno: 0, data: body.get('recordId') ? saved : [page] });
+    }
+    if (u.pathname === '/mms/declaration/commitDraft') {
+      if (mode === 'api-error') return json({ errno: 500, errmsg: '申报未发布' });
+      if (mode === 'transport-unknown') throw Error('socket hang up');
+      saved = JSON.parse(init.body).formPages;
+      return json({ errno: 0, data: '2001' });
+    }
+    if (u.pathname === '/mms/declaration/recordDetail')
+      return json({
+        errno: 0,
+        data: {
+          record: {
+            shId: '100',
+            userId: '58',
+            id: '2001',
+            declarationId: '81',
+            projectTypeId: '4',
+            recordStatusShow: '草稿',
+          },
+        },
+      });
+    throw Error('unmocked ' + u.pathname);
+  };
+  const http = createHttpExecutor({ credStore, catalog, ledger, fetcher });
+  const wf = createWorkflowService({ http, ledger, catalog, credRoot: credStore.credRoot, fetcher });
+  const plan = {
+    target: { shId: '100', declarationId: '81' },
+    testOnly: true,
+    mode: 'draft',
+    rowsByPage: { 1: [{ 简介: '草稿内容' }] },
+  };
+  const p1 = await wf.run({ name: 'workflow.declaration.test', params: { shId: '100', plan } });
+  await assert.rejects(
+    wf.run({
+      name: 'workflow.declaration.test',
+      params: { stage: 'apply', runId: p1.runId, submit: true },
+      requestApproval: async () => 'allowed-once',
+    }),
+    /申报未发布/,
+  );
+
+  // Definite API_ERROR rejection may be retried cleanly in a new run once fixed.
+  mode = 'ok';
+  const p2 = await wf.run({ name: 'workflow.declaration.test', params: { shId: '100', plan } });
+  const okRes = await wf.run({
+    name: 'workflow.declaration.test',
+    params: { stage: 'apply', runId: p2.runId, submit: true },
+    requestApproval: async () => 'allowed-once',
+  });
+  assert.equal(okRes.verified, true);
+
+  // TRANSPORT_UNKNOWN stays unknown and blocks duplicate dispatch.
+  mode = 'transport-unknown';
+  const plan2 = { ...plan, rowsByPage: { 1: [{ 简介: '网络中断草稿' }] } };
+  const p3 = await wf.run({ name: 'workflow.declaration.test', params: { shId: '100', plan: plan2 } });
+  await assert.rejects(
+    wf.run({
+      name: 'workflow.declaration.test',
+      params: { stage: 'apply', runId: p3.runId, submit: true },
+      requestApproval: async () => 'allowed-once',
+    }),
+    /网络异常/,
+  );
+  const p4 = await wf.run({ name: 'workflow.declaration.test', params: { shId: '100', plan: plan2 } });
+  await assert.rejects(
+    wf.run({
+      name: 'workflow.declaration.test',
+      params: { stage: 'apply', runId: p4.runId, submit: true },
+      requestApproval: async () => 'allowed-once',
+    }),
+    /检测到重复写入（状态=unknown/,
+  );
+});
+
+// C2, C6: core/workflow redact token+zToken+cookies, and COS upload preserves SESSION_EXPIRED + authorization-rejected diagnostics.
+test('C2 C6 declare core/workflow redact session secrets and uploads surface SESSION_EXPIRED diagnostics', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-redact-upload-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const secretSession = {
+    shId: '42',
+    branchId: '0',
+    adminId: '81',
+    token: 'TOK_SECRET_VALUE_999',
+    zToken: 'ZTOK_SECRET_VALUE_888',
+    cookies: [{ name: 'sid', value: 'COOKIE_SECRET_VALUE_777' }],
+  };
+  const coreOut = path.join(tmp, 'core-err.json');
+  await assert.rejects(
+    core.run({
+      session: secretSession,
+      endpoint: '/declaration/list',
+      method: 'get',
+      params: { page: 1, size: 1 },
+      out: coreOut,
+      call: async () => {
+        throw Error('fail TOK_SECRET_VALUE_999 ZTOK_SECRET_VALUE_888 COOKIE_SECRET_VALUE_777');
+      },
+    }),
+  );
+  const coreSaved = fs.readFileSync(coreOut, 'utf8');
+  assert.doesNotMatch(coreSaved, /TOK_SECRET_VALUE_999|ZTOK_SECRET_VALUE_888|COOKIE_SECRET_VALUE_777/);
+
+  const wfPlan = path.join(tmp, 'wf.json');
+  fs.writeFileSync(
+    wfPlan,
+    JSON.stringify({
+      version: 1,
+      target: { shId: '42', branchId: '0', adminId: '81' },
+      steps: [{ key: 'list', action: 'request', method: 'get', path: '/declaration/list', params: { page: 1, size: 1 } }],
+    }),
+  );
+  const wfDir = path.join(tmp, 'wf-run');
+  await assert.rejects(
+    declareWorkflow.execute({
+      planFile: wfPlan,
+      runDir: wfDir,
+      mode: 'run',
+      submit: true,
+      session: secretSession,
+      deps: {
+        run: async () => {
+          throw Error('boom TOK_SECRET_VALUE_999 COOKIE_SECRET_VALUE_777');
+        },
+      },
+    }),
+  );
+  const wfState = fs.readFileSync(path.join(wfDir, 'state.json'), 'utf8');
+  assert.doesNotMatch(wfState, /TOK_SECRET_VALUE_999|ZTOK_SECRET_VALUE_888|COOKIE_SECRET_VALUE_777/);
+
+  // Upload authorization SESSION_EXPIRED classification & code propagation
+  const intro = path.join(tmp, 'intro.txt');
+  fs.writeFileSync(intro, 'hello');
+  const adminOut = path.join(tmp, 'admin-upload.json');
+  await assert.rejects(
+    adminUpload.upload({
+      session: { shId: '42' },
+      file: intro,
+      typeName: 'fullInput',
+      out: adminOut,
+      submit: true,
+      readBytes: (p) => fs.readFileSync(p),
+      authorize: async () => {
+        throw Object.assign(Error('会话凭证已过期，请调用 xhy_auth 重新登录。'), { code: 'SESSION_EXPIRED' });
+      },
+    }),
+    (err) => err.code === 'SESSION_EXPIRED' && /会话凭证已过期/.test(err.message),
+  );
+  const adminDiag = JSON.parse(fs.readFileSync(adminOut, 'utf8')).diagnostic;
+  assert.equal(adminDiag.category, 'authorization-rejected');
+  assert.equal(adminDiag.code, 'SESSION_EXPIRED');
+
+  const mmsOut = path.join(tmp, 'mms-upload.json');
+  await assert.rejects(
+    mmsUpload.upload({
+      session: { shId: '42' },
+      file: intro,
+      typeName: 'fullInput',
+      out: mmsOut,
+      submit: true,
+      readBytes: (p) => fs.readFileSync(p),
+      authorize: async () => {
+        throw Object.assign(Error('服务端要求更新前端版本号'), { code: 'VERSION_REQUIRED' });
+      },
+    }),
+    (err) => err.code === 'VERSION_REQUIRED' && /版本号/.test(err.message),
+  );
+  const mmsDiag = JSON.parse(fs.readFileSync(mmsOut, 'utf8')).diagnostic;
+  assert.equal(mmsDiag.category, 'authorization-rejected');
+  assert.equal(mmsDiag.code, 'VERSION_REQUIRED');
+});
+
+// C4, C5: declaration.project repair-tips + resume recovers errno=534 without duplicate fields, and cert.engine merges partial columns.
+test('C4 C5 declaration.project repair-tips recovers 534 and cert engine merges partial columns', async (t) => {
+  const normCert = e.normalize({
+    mode: 'cert-image',
+    target: { shId: '10', certId: '20' },
+    columns: { certNo: '编号' },
+    rows: [{ row: 2, values: { 编号: '0001', 图片地址: image } }],
+  });
+  assert.equal(normCert.rows[0].certNo, '0001');
+  assert.deepEqual(normCert.rows[0].imageUrls, [image]);
+
+  const f = makeFixture();
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  f.plan.pages[2].fields[1].tip = '一段过长的原字段提示说明';
+  fs.writeFileSync(f.planFile, JSON.stringify(f.plan));
+  f.data.rejectBefore = (ep, p) => ep === '/form/save' && p.fieldName === '贡献' && p.tipMsg === '一段过长的原字段提示说明';
+  const resources = new Map();
+  class COS {
+    async putObject({ Key, Body }, cb) {
+      const data = [];
+      for await (const part of Body) data.push(part);
+      const bytes = Buffer.concat(data);
+      resources.set(Key, bytes);
+      cb(null, { statusCode: 200, ETag: createHash('md5').update(bytes).digest('hex') });
+    }
+  }
+  const run = harness(
+    t,
+    f.plan.target,
+    async (m, ep, p) => {
+      if (ep === '/cos/authV2')
+        return {
+          data: {
+            key: 'shy/42/' + resources.size,
+            credentials: { tmpSecretId: 'id', tmpSecretKey: 'key', sessionToken: 'tmp' },
+          },
+        };
+      if (ep === '/CosInfo/insertCosInfo') return { data: true };
+      return f.call(null, m, ep, p);
+    },
+    { COS, fetcher: async (url) => new Response(resources.get(new URL(url).pathname.slice(1))) },
+  );
+  const pre = await run('declaration.project', { stage: 'preflight', inputFile: f.planFile });
+  await assert.rejects(run('declaration.project', { stage: 'apply', runId: pre.runId, submit: true }), /errno=534/);
+  const repaired = await run('declaration.project', {
+    stage: 'repair-tips',
+    runId: pre.runId,
+    repair: { key: 'person-role', tip: '简短提示', fullTips: '完整说明：一段过长的原字段提示说明' },
+  });
+  assert.equal(repaired.registered, true);
+  const done = await run('declaration.project', { stage: 'resume', runId: pre.runId, submit: true });
+  assert.equal(done.verified, true);
+});
+
+// C4, C13: disposal-order declaration export and single-expert photo vs cert batch update disambiguation.
+test('C4 C13 discovery handles disposal-order declaration export and distinguishes expert photo from cert image workflow', () => {
+  const c = createCatalogIndex();
+  assert.equal(c.find({ query: '把已提交的申报答卷导出成Word并核验文字' }).items[0]?.id, 'workflow.declaration.export');
+  assert.ok(c.find({ query: '不要把已提交的申报答卷导出成Word' }).items.every((x) => x.effect === 'read'));
+  assert.ok(c.find({ query: '之前有没有导出过申报表Word' }).items.every((x) => x.effect === 'read'));
+  assert.equal(c.find({ query: '更新单个专家的证件照' }).items[0]?.id, 'expert.updateSingleFieldAns');
+  assert.equal(c.find({ query: '按证书编号更新专家证书的证件照' }).items[0]?.id, 'workflow.cert.update_images');
 });

@@ -86,16 +86,23 @@ const python = process.platform === 'win32' ? 'python' : 'python3';
 const digest = (data) => createHash('sha256').update(data).digest('hex');
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
 const save = (file, data) => fs.writeFileSync(file, JSON.stringify(data, null, 2), { flag: 'wx', mode: 0o600 });
-function localScript(script, args) {
+// C6: extract all token and cookie secrets from an active session for redaction.
+const sessionSecrets = (session) =>
+  [session?.token, session?.zToken, ...(session?.cookies || []).map((c) => c?.value)].filter(Boolean);
+function localScript(script, args, { allowExit1 = false } = {}) {
   const result = spawnSync(python, ['-B', '-X', 'utf8', path.join(scriptDir, script), ...args], {
     windowsHide: true,
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
   });
   if (result.error) throw Error('读取表格和 Word 需要 Python 3。' + result.error.code);
-  if (result.status !== 0) throw Error(result.stderr.trim().split('\n').at(-1) || '文档未通过核验。');
+  if (result.status !== 0 && !(allowExit1 && result.status === 1))
+    throw Error(result.stderr.trim().split('\n').at(-1) || '文档未通过核验。');
+  return result;
 }
 function extract(params, dir) {
+  if (typeof params.rosterPath !== 'string' || !params.rosterPath.trim())
+    throw Error('需要 rosterPath（XLSX 或 CSV 文件路径）。');
   const out = path.join(dir, 'roster.json');
   const args = ['--file', path.resolve(params.rosterPath), '--out', out];
   if (params.sheet) args.push('--sheet', String(params.sheet));
@@ -103,21 +110,54 @@ function extract(params, dir) {
   localScript('read_roster.py', args);
   return { out, ...read(out) };
 }
+// C1, C5: preserve normalized output hash and structured verify-export diagnostics.
 function documentStage(stage, p, dir) {
+  if (typeof p.inputFile !== 'string' || !p.inputFile.trim()) throw Error('需要 inputFile（DOCX 文件路径）。');
   const out = path.join(dir, stage === 'normalize-package' ? 'normalized.docx' : 'inspection.json');
   const file = path.resolve(p.inputFile);
+  const sourceSha256 = digest(fs.readFileSync(file));
   const args = [stage, file, '--output', out];
   if (stage !== 'inspect') {
     const spec = path.join(dir, 'spec.json');
-    save(spec, { ...p.spec, sourceSha256: digest(fs.readFileSync(file)) });
+    save(spec, { ...(p.spec || {}), sourceSha256 });
     args.push('--spec', spec);
   }
-  localScript('declare/docx_slots.py', args);
+  const proc = localScript('declare/docx_slots.py', args, { allowExit1: stage === 'verify-export' });
+  if (stage === 'normalize-package') {
+    return {
+      out,
+      sha256: digest(fs.readFileSync(out)),
+      sourceSha256,
+      layoutVerified: false,
+    };
+  }
+  if (stage === 'verify-export') {
+    if (!fs.existsSync(out)) throw Error(proc.stderr.trim().split('\n').at(-1) || '文档未通过核验。');
+    const report = read(out);
+    return {
+      out,
+      sha256: sourceSha256,
+      passed: report.passed === true,
+      wordTextVerified: report.passed === true,
+      unresolvedMarkers: report.unresolvedMarkers || [],
+      missingExpectedText: report.missingExpectedText || [],
+      checkedExpectedText: report.checkedExpectedText || 0,
+      embeddedDocxChecked: report.embeddedDocxChecked || 0,
+      unsupportedAltChunks: report.unsupportedAltChunks || [],
+      layoutVerified: false,
+    };
+  }
+  const inspected = read(out);
   return {
     out,
-    sha256: digest(fs.readFileSync(file)),
+    sha256: sourceSha256,
+    parts: (inspected.parts || []).map((part) => ({
+      part: part.part,
+      paragraphs: part.paragraphs.length,
+      complexParagraphs: part.complexParagraphs,
+    })),
+    packageCheck: inspected.packageCheck,
     layoutVerified: false,
-    ...(stage === 'verify-export' ? { wordTextVerified: true } : {}),
   };
 }
 
@@ -145,8 +185,13 @@ function loadPlan(p, kind) {
   const plan = p.inputFile ? read(p.inputFile) : structuredClone(p.plan || {});
   if (JSON.stringify(plan) !== JSON.stringify(redact(plan))) throw Error('业务计划不得包含凭证，请用插件保存的身份。');
   const base = p.inputFile ? path.dirname(path.resolve(p.inputFile)) : process.cwd();
+  if (plan.templates !== undefined && !Array.isArray(plan.templates)) throw Error('templates 必须是数组。');
+  if (plan.uploads !== undefined && (!plan.uploads || typeof plan.uploads !== 'object' || Array.isArray(plan.uploads)))
+    throw Error('uploads 必须是对象。');
   for (const item of [plan.project?.introduction, ...(plan.templates || []), ...Object.values(plan.uploads || {})]) {
     if (!item) continue;
+    if (typeof item !== 'object' || typeof item.file !== 'string' || !item.file.trim())
+      throw Error('计划中的文件项必须包含字符串 file 路径。');
     item.file = path.resolve(base, item.file);
     if (kind === 'declaration.project') item.sha256 ??= digest(fs.readFileSync(item.file));
   }
@@ -299,6 +344,7 @@ export function createProcessWorkflows(services) {
       meta = path.join(dir, 'preview.json'),
       report = path.join(runDir, 'report.json');
     if (!existing) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    let activeCtx = null;
     const result = (value) =>
       redact(
         JSON.parse(
@@ -313,6 +359,7 @@ export function createProcessWorkflows(services) {
             ...value,
           }),
         ),
+        sessionSecrets(activeCtx?.session),
       );
     if (stage === 'extract') {
       const { out, rows, source } = extract(p, dir);
@@ -355,10 +402,12 @@ export function createProcessWorkflows(services) {
       const r = read(state);
       return result({ status: r.status, id: r.runtime.project?.id, stages: r.stages, error: r.error });
     }
-    const offline = !existing && ['declaration.project', 'declaration.export'].includes(kind) && target.shId;
+    // C2, C4: resolve association locally whenever chamber is provided so conflicts are confirmed and names are canonicalized before preview.
+    const offline = !existing && ['declaration.project', 'declaration.export'].includes(kind) && Boolean(target.shId) && !target.chamber;
     const ctx = offline
       ? null
       : await services.http.resolveConfirmedContext(target, host.chooseAssociation, host.defaultAssociation);
+    activeCtx = ctx;
     const selected = ctx?.target || target;
     const pinned = Object.fromEntries(
       Object.entries(selected).filter(([k]) =>
@@ -370,11 +419,14 @@ export function createProcessWorkflows(services) {
     if (target.shId && target.shId !== String(selected.shId))
       throw Error('确认的协会与计划编号不一致，请按确认结果重新预览。');
     if (existing) {
-      for (const k of Object.keys(pinned))
-        if (plan.target[k] != null && String(pinned[k]) !== String(plan.target[k])) throw Error('预览身份不一致 ' + k);
+      for (const k of Object.keys(pinned)) {
+        if (plan.target[k] == null) continue;
+        // C2, C4: MMS session files may omit chamberName; identity keys remain strictly verified.
+        if (k === 'chamberName' && service === 'mms' && (!pinned.chamberName || !plan.target.chamberName)) continue;
+        if (String(pinned[k]) !== String(plan.target[k])) throw Error('预览身份不一致 ' + k);
+      }
     } else {
       plan.target = { ...plan.target, ...pinned };
-      if (target.chamber && !plan.target.chamberName) plan.target.chamberName = target.chamber;
     }
     if (kind === 'declaration.project' && stage === 'apply' && fs.existsSync(path.join(runDir, 'project-state.json')))
       throw Error('申报已开始，先核对 status，再使用原 runId 继续。');
@@ -499,7 +551,7 @@ export function createProcessWorkflows(services) {
         ),
       );
     } catch (error) {
-      error.message = redact(error.message, [ctx?.session?.token, ctx?.session?.zToken]);
+      error.message = redact(error.message, sessionSecrets(ctx?.session));
       if (existing) error.message += '（保留原 runId ' + runId + '，先查 status，不要重发。）';
       throw error;
     }

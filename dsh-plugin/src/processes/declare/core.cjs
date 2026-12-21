@@ -4,6 +4,8 @@ const fs = require('node:fs'),
 const { scopeAdminParams: scopeParams } = require('../../sign.mjs'),
   { redact } = require('../../dpapi.mjs'),
   { id } = require('../identity.cjs');
+// C6: extract string secret values for dpapi.redact(value, secrets[]).
+const secrets = (s) => [s?.token, s?.zToken, ...(s?.cookies || []).map((c) => c?.value)].filter(Boolean);
 const catalog = {};
 for (const [method, mode, paths] of [
   [
@@ -272,10 +274,10 @@ async function run({ session, endpoint, method, params, target, submit = false, 
       throw Error('定义查询返回了其他协会或表单');
     if (endpoint === '/declaration/list' && r.data?.list?.some((x) => String(x.shId) !== String(session.shId)))
       throw Error('列表返回了其他协会项目');
-    save(out, { phase: 'response', verified: false, ...redact(r, session) });
+    save(out, { phase: 'response', verified: false, ...redact(r, secrets(session)) });
     return { out, errno: r.errno, verified: false };
   } catch (error) {
-    save(out, { phase: 'error-or-unknown', message: String(redact(error.message, session)), automaticRetry: false });
+    save(out, { phase: 'error-or-unknown', message: String(redact(error.message, secrets(session))), automaticRetry: false });
     throw error;
   }
 }
