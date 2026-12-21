@@ -103,7 +103,7 @@ export function scopeMmsParams(input, session) {
 // C6: prevent multipart upload from reading credential directories, DPAPI blobs, or private key files.
 const FORBIDDEN_UPLOAD_EXT_RE = /\.(?:dpapi|key|pem|pfx|p12|jks|env)$/i;
 
-function readSafeUploadFile(filePath) {
+export function readSafeUploadFile(filePath) {
   if (typeof filePath !== 'string' || !filePath.trim()) throw new Error('上传文件路径无效。');
   const resolved = path.resolve(filePath);
   const credDir = path.resolve(localCredRoot()).toLowerCase();

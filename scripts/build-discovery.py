@@ -3,13 +3,16 @@ import io
 import json
 import re
 import sys
+import subprocess
+import tempfile
 import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 import os
-from catalog_enrichment import enrich_catalog
+from catalog_enrichment import PROCESS_WORKFLOWS, enrich_catalog
 from frontend_usage import review_usage
 from source_review import READ_HANDLERS, SIDE_EFFECTS, SourceReview, executable, request_contract, signature
+from workflow_review import check_workflows, source_dirs
 
 # C13: replace legacy summaries that contradicted executable backend behavior or hid write side effects.
 SUMMARY_CORRECTIONS = {
@@ -146,12 +149,18 @@ SAFE_WORKFLOWS = [
 ]
 
 root = Path(__file__).resolve().parents[1]
-source = Path(next((s for s in sys.argv[1:] if not s.startswith("--")), os.environ.get("XHY_SOURCE", root.parent / "CodeToSummary-v2")))
+default_source = root.parent / "CodeToSummary-v2"
+if not default_source.exists():
+    default_source = root.parent / "CodeToSummary-dot"
+source = Path(next((s for s in sys.argv[1:] if not s.startswith("--")), os.environ.get("XHY_SOURCE", default_source)))
 review = source / "artifacts/review-fix-20261214"
 base = source / "narratives/v2.0.0-rc.1"
 patch = review / "v2-backend"
-console = source / "console-main (1)/console"
-java = source / "xhy-main (1)/xhy"
+# C1, C14: use the same logical source names for separate checkouts and bundled review inputs.
+console_key = Path("console-main (1)/console")
+java_key = Path("xhy-main (1)/xhy")
+java, console = source_dirs(source)
+check_workflows(java, console)
 catalog_file = root / "data/catalog.json"
 
 
@@ -338,6 +347,32 @@ index_bytes = archive.read("frontend/out/api-index/endpoint-search.json")
 index = json.loads(index_bytes)
 if index["sourceSnapshot"]["backendSnapshot"] != snapshot["snapshot"]:
     raise ValueError("前后端修订不匹配")
+
+# C13, C14: 目录的行号与源码摘要属于审查包指定的提交。仅从本地历史读取，不切换工作区。
+profile_file = source / "frontend-analyzer/profiles/20261211.json"
+if profile_file.is_file() and ((java / ".git").exists() or (console / ".git").exists()):
+    profile = load(profile_file)
+    if profile["source"]["sourceHash"] != index["sourceSnapshot"]["frontendCommitOrHash"]:
+        raise ValueError("C13: 目录审查包的前端版本与源码清单不一致")
+    if profile["backend"]["revision"] != load(source / "contract-analyzer/config/release-v2.json")["source"]["revision"]:
+        raise ValueError("C13: 目录审查包的后端版本与源码清单不一致")
+    checkout = tempfile.TemporaryDirectory(prefix="xhy-catalog-")
+
+    def reviewed_files(repo, section, pattern):
+        if not (repo / ".git").exists():
+            return repo
+        revision = profile[section]["revision"]
+        if not re.fullmatch("[a-f0-9]{40}", revision):
+            raise ValueError("C13: 目录审查版本号无效")
+        print(f"C13 复核历史接口目录 {repo} @ {revision[:10]}")
+        files = subprocess.check_output(["git", "-C", str(repo), "archive", "--format=zip", revision, "--", pattern])
+        dest = Path(checkout.name) / section
+        with zipfile.ZipFile(io.BytesIO(files)) as contents:
+            contents.extractall(dest)
+        return dest
+
+    java = reviewed_files(java, "backend", "*/src/main/java/*.java")
+    console = reviewed_files(console, "source", "src")
 responses = json.loads(archive.read("frontend/out/consumer-fields/consumer-response-fields.json"))["byBackendRouteId"]
 router_data = json.loads(archive.read("frontend/out/ir/router.json"))
 component_menus = defaultdict(list)
@@ -361,7 +396,8 @@ def lines(path):
     if path not in cache:
         cache[path] = path.read_text("utf-8-sig").splitlines() if path.is_file() else []
         if cache[path]:
-            checked_files[path.relative_to(source).as_posix()] = digest("\n".join(cache[path]).encode())
+            logical = java_key / path.relative_to(java) if path.is_relative_to(java) else console_key / path.relative_to(console)
+            checked_files[logical.as_posix()] = digest("\n".join(cache[path]).encode())
     return cache[path]
 
 
@@ -466,7 +502,7 @@ for e in index["entries"]:
         summary="登录专用 "+e["path"], path=e["path"], pathKind="template" if "{" in e["path"] else "static",
         method=e["method"], encoding="form", verified=False, sig="(p?: Record<string, any>)", descriptionReviewed=True))
 wf_by_id = {x["id"]: i for i, x in enumerate(entries) if x.get("kind") == "workflow"}
-for wf in SAFE_WORKFLOWS:
+for wf in SAFE_WORKFLOWS + PROCESS_WORKFLOWS:
     if wf["id"] in wf_by_id:
         entries[wf_by_id[wf["id"]]] = wf
     else:

@@ -14,6 +14,7 @@ import { redact } from './dpapi.mjs';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
 import { createSiteWorkflows } from './site-workflows.mjs';
 import { createMemberReconcile } from './member-reconcile.mjs';
+import { createProcessWorkflows } from './process-workflows.mjs';
 import { createSafeWorkflows } from './safe-workflows.mjs';
 import { catalogRequestPath } from './catalog.mjs';
 import { SITE_PREVIEW_OPS, SITE_PREVIEW_PATHS } from './discovery.mjs';
@@ -80,6 +81,7 @@ function convertWechatArticlesLocal({ inputFile, outputDir, shId, categoryIds, p
 export function createWorkflowService({ http, ledger, catalog, credRoot, fetcher = fetch, COS: injectedCOS, launchBrowser }) {
   const site = createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fetcher, COS: injectedCOS });
   const memberReconcile = createMemberReconcile({ http, ledger });
+  const processes = createProcessWorkflows({http, ledger, fetcher, injectedCOS});
   const safe = createSafeWorkflows({ http, ledger, catalog });
   async function memberStats({ chamber, shId, branchId, adminId, jobName = '', memberType = 0, includeAllLevels } = {}, chooseAssociation) {
     const wantAll = includeAllLevels === true || !String(jobName || '').trim();
@@ -352,6 +354,7 @@ export function createWorkflowService({ http, ledger, catalog, credRoot, fetcher
     if (name === 'workflow.site.preview' || name === 'site.preview') {
       return site.preview(params, chooseAssociation, defaultAssociation);
     }
+    if (processes.has(name)) return processes.run(name, params, {requestApproval, signal, defaultAssociation, chooseAssociation});
     if (safe.has(name)) {
       return safe.run({
         name,

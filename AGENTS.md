@@ -38,6 +38,7 @@ For a technical requirement, ask why and record only the real need behind it. Fo
 - 让技术支持顺畅管理协会后台、超管和申请人（MMS）账号：默认直接读取本机已保存的会话凭证；超管凭证过期时弹窗提示输入并保存最新超管授权凭证；协会凭证过期时自动打开可见的协会后台登录页，自动填入对应手机号并点击获取验证码，停下来等技术支持手动完成滑块验证，再由超管查出短信验证码自动填入并保存新凭证。
 - 让技术支持人员通过插件的建站工作流和官网接口完成协会官网搭建与调整，文字列表类还是用自定义模块。让 LLM 在官网搭建过程中自主绘图，并在本地预览、截图、反复精修后再写入后台。助手修改并核对后台配置后，自动截取首页和内页预览图先自行看图把关、修掉明显问题再交付预览链接。
 - 让技术支持人员除了在 DeepSeek Harness 中使用外，也能在其他支持 MCP 的 Agent 中通过 MCP（配合附带的使用技能说明）安装和使用协会易后台工具，复用同一套本机凭证、写前快照、防串号与人工滑块登录能力。
+- 把 xiehuiyi-automatic 中几个独立大型流程型 skill 工具化转化成当前插件项目的 workflow，让技术支持人员直接完成任职导入、证书图片更新和项目申报。
 
 ## Constraints
 
@@ -52,11 +53,12 @@ For a technical requirement, ask why and record only the real need behind it. Fo
 - C11. 现在官网页头的 Logo 也可以设置大小了 — 因为搭建官网时需要按后台设置的大小预览和保存 Logo。
 - C12. 所有源站文章迁移时都要自动把媒体资源上传到对应协会的 COS，替换原链接，资源迁移失败的文章则保留原资源链接 — 因为源站关闭后已转存的资源仍需可用，未转存成功的资源也要保留访问入口。
 - C13. 源码注释可能不正确，不能盲信源码注释 — 因为模型要依据前后端实际执行的行为选择接口，避免把有副作用的操作当作查询。
+- C14. `D:\xhy-main\xhy` 中是最新的源码，协会易管理后台网页最新源码已拉到 `D:\xhy-main\console` — 因为核对工作流要以最新的后台实现和管理页面实际传参为准。
 
 ## 交接
 
-- 本轮按现有资料核对，使用 `E:\CodeToSummary-v2` 中的前后端工程、后端 rc.1 契约和 review-fix-20261214 增量，缺少后端证据的入口单列。没有向协会线上发送业务请求。
-- 在仓库根目录的 PowerShell 设置 `$env:XHY_SOURCE='E:\CodeToSummary-v2'`，执行 `npm.cmd run discovery:build` 重新生成，执行 `npm.cmd run release:check` 核对源码、回归和检索评测。已安装的插件运行时不需要这些资料。
+- 本机的工作流核验使用 `D:\xhy-main\xhy` 与 `D:\xhy-main\console` 的当前文件。执行 `python -B -X utf8 scripts/workflow_review.py` 可独立检查五个工作流的 42 条管理后台请求、12 条申请人请求和 1 条上传授权请求。管理后台和上传授权同时比对网页请求，申请人请求比对后端。没有向协会线上发送业务请求。
+- 在仓库根目录执行 `npm.cmd run release:check` 核对工作流、原接口目录、回归和检索评测。原接口目录以 `D:\CodeToSummary-dot` 的 rc.1 契约和 review-fix-20261214 增量为准，脚本从本机 Git 历史读取清单指定的前后端版本核对行号与摘要，不切换工作目录。原目录的 2080 个入口没有按最新版重新生成。可用 `XHY_SOURCE`、`XHY_JAVA`、`XHY_CONSOLE` 指定资料、后端与前端位置，`npm.cmd run discovery:build` 重新生成目录。已安装的插件运行时不需要这些资料。
 - 生成入口为 `scripts/generate-catalog.mjs`。当前目录含 `discovery` 时调用 `scripts/build-discovery.py`，`scripts/source_review.py` 复核方法体、写表调用位置、下游服务、文件和队列等副作用，以及 Java 入参、父类字段和校验组。运行时读取 `data/catalog.json`，通过 `xhy_find` 传 `ops` 可查看 evidence。新增只读结论须复查实现和下游调用。
 - 路由原有 133 个缺口，6 个扫码登录路径和 5 个按条件选路径的入口已匹配，6 个旧操作指向替代接口，`requestOptionUrl` 要按运行时实际地址匹配。其余 115 条见 `data/unmatched-routes.json`。114 条在前端能定位，只有 `pay_notify.updateRolePayModel` 仅在旧目录里找到。补充资料后，按具体服务、方法、完整路径和页面实际参数复核，不能凭接口名称映射。
 - 182 个旧签名已重新生成，`bindings` 标出请求位置。后端约束中其他校验组的字段保留在 `declaredConstraints`，不能全部当作必填项。原有 1001 个读写未定项，853 个按写入或有副作用处理，27 个按只读处理。121 个仍标为 unknown，分别是 114 个只有前端依据的入口、6 个已迁移的旧操作和 1 个运行时地址。旧目录的 1 个孤立条目原标为不可逆，未把它计入 121 项。

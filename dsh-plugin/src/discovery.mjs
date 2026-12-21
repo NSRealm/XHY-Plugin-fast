@@ -76,6 +76,23 @@ export function taskRoute(query, readIntent) {
   const removing = Boolean(pos) && /删除|移除|移出(?:去)?|踢出|撤掉|撤出|拿掉|删掉|删去|清除|清掉/.test(pos);
   const batch = /批量|多条|多篇|多个|全部|一批/.test(pos || q);
   const read = (ids, note) => ({ ids, readOnly: true, note });
+  // C4, C5, C13
+  if (!impact && !removing && !intent.negatedText && !intent.hasReadOnlyPositive) {
+    if (!effectiveRead && /任职/.test(pos) && /批量|名单|excel|csv/i.test(pos) && /导入|新增|补关联/.test(pos) && !/候选|申请|模板|离任/.test(pos)) {
+      return { ids: ['workflow.offer.import'], readOnly: false, note: '先预览任职机构、职务和会籍，已有任职只补关联用 action=link。' };
+    }
+    if (!effectiveRead && /申报书|项目申报|申报项目/.test(pos) && /创建|搭建|新建|配置/.test(pos) && /模板|word|申报书|分页/i.test(pos) && !/已有|既有|更新|修改|专家|评审/.test(pos)) {
+      return { ids: ['workflow.declaration.project'], readOnly: false, note: '按业务计划搭建新申报。先检查 Word 并用 stage=preflight 验证模板。' };
+    }
+    if (!effectiveRead && /申报|mms|申请人|虚构/i.test(pos) && /测试答卷|虚构.*答卷|测试填报/.test(pos) && !/考试|问卷/.test(pos)) {
+      return { ids: ['workflow.declaration.test'], readOnly: false, note: '申请人虚构测试先用 stage=scaffold，测试草稿和正式提交分别核对。' };
+    }
+    if (/^(?:请|帮我|麻烦|帮忙|给我)*(?:生成|导出|下载)(?!过)(?!.*(?:的那|是否|了没|过的|吗|没有|[?？]))[^，。]*申报(?:表|书)/.test(pos)
+        && /word|docx|验收|核验|答卷/i.test(pos) && !/模板列表|专家|评审|历史|任务/.test(pos)
+        && (!effectiveRead || /(?:并|再|然后)核验(?:文字)?$/.test(pos))) {
+      return { ids: ['workflow.declaration.export'], readOnly: false, note: '根据原答卷生成 Word，须指定项目、答卷、模板和 expectedText。' };
+    }
+  }
   if (GROUP_NOUN_RE.test(q) && !GROUP_EXCLUDE_RE.test(q)
       && (impact || effectiveRead || removing || GROUP_MUTATION_RE.test(pos) || /(?:审批|流程)组(?:成员|人员|名单)/.test(q))) {
     const reads = ['process.groupDetail', 'process.userGroupList', 'process.groupUsers'];

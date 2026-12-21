@@ -135,6 +135,11 @@ def review_usage(archive, console, lines, unresolved, evidence):
 
     notes = {name: (status, text) for status, groups in [("untriggered",DORMANT),("detached",DETACHED)]
              for names, text in groups for name in names.split()}
+    # C13, C14: name the missing page calls when the console differs from the review archive.
+    missing = sorted({target for _, _, targets, _ in ALTERNATIVES for target in targets.split()
+                      if target != "classification.getList" and not evidence.get(target, {}).get("sites")})
+    if missing:
+        raise ValueError("C13: 前端源码与审查包不一致，找不到页面调用 " + ", ".join(missing))
     alternatives = {}
     for names, relation, targets, reason in ALTERNATIVES:
         refs = []

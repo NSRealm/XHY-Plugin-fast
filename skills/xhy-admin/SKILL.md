@@ -35,6 +35,10 @@ description: 使用协会易 MCP 工具（xhy_find / xhy_read / xhy_write / xhy_
 
 ## 4. 组合工作流（`xhy_workflow`）
 
+- 任职名单用 `workflow.offer.import`，按证书编号批量换图用 `workflow.cert.update_images`。`stage=help` 返回计划示例。可用 `rosterPath` 直接传 XLSX 或 CSV，配合 `plan` 指定机构类型与会籍策略或证书模板与图片位置。`extract` 只在本地读取名单。证书图片、证书内证件照、个人免冠寸照分别对应 `cert-image`、`cert-photo`、`person-photo`，位置不明先问清。`report` 导出逐行 CSV，任职另有新增个人名单。
+- 用 `workflow.declaration.project` 的 `inspect` 检查 Word 段落，按申报书拟好业务计划，`preflight` 校验模板。slots 每项含 part、从零开始的 paragraph、expectedText 和 text，文字、富文本、子表列、分页标记分别用 `{{field:key}}`、`{{rich:key}}`、`{{column:key}}`、`{{page:key}}`。保持下线，除非明确要求发布。`workflow.declaration.test` 使用独立申请人身份，先 `scaffold` 生成虚构答卷，核对后再预览。正式提交与签章节点按授权范围执行。`workflow.declaration.export` 按已提交答卷生成 Word 并检查文字，版式另验。
+- 以上流程通过 `params.stage` 分阶段执行，用 `plan` 或 `inputFile` 传业务 JSON，文件路径相对该 JSON。`preview` 不写后台，授权后以 `stage=apply, runId=原任务编号, submit=true` 执行。中断先 `status`，按支持的阶段用 `verify` 或 `reconcile` 回查，`resume` 仅继续未发送步骤，禁止换任务重发。名单文件和 Word 处理需要 Python 3。
+
 - **高危单义安全工作流（推荐优先使用）**：
   - 字段删除：`workflow.field.remove_from_business_form`（物理拒绝源字段池）、`workflow.field.remove_apply_field`（`applyType="expert"|"offer"`）、`workflow.field.delete_from_source_pool`（须 `confirmGlobalCascade: true` 并自动扫描受影响固定表单）。
   - 管理员与单位管理员：`workflow.admin.grant_branches` / `revoke_branches` / `revoke_all`、`workflow.company_admin.transfer`（只认 `company` 与 `person_user` 句柄，拒绝 `member` 句柄）。

@@ -57,7 +57,7 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "test": "node --test tests/constraints.test.mjs",
+    "test": "node --test tests/constraints.test.mjs tests/processes.test.mjs",
     "discovery:build": "node scripts/generate-catalog.mjs",
     "discovery:check": "node scripts/generate-catalog.mjs --check",
     "discovery:eval": "node scripts/evaluate-discovery.mjs",

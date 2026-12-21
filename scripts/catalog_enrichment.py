@@ -1,3 +1,4 @@
+import json
 import re
 from collections import Counter, defaultdict
 
@@ -256,6 +257,34 @@ WORKFLOW_METADATA = {
 # ranking & exclusion. requiredParams is NEVER hand-authored here — it is derived strictly from each
 # operation's verified backend contract / workflow signature at build time (optional keyParams are
 # strictly asserted against the verified contract parameter list).
+# C1, C4, C5, C13
+PROCESS_WORKFLOWS = []
+for name, domain, entity, actions, title, aliases, stages in [
+    ("offer.import", "member", "member_offer", ["create", "update"], "从 Excel、CSV 或名单批量导入任职，按手机号匹配个人与会籍，补关联已有任职，回查并导出新增个人名单", ["导入任职名单", "批量新增任职", "任职批量关联会籍", "Excel导入任职", "导入专委会任职名单"], "extract|check|report|reconcile|verify"),
+    ("cert.update_images", "cert", "member_cert", ["update"], "按证书编号批量更新证书图片、证书内证件照或关联个人免冠寸照，核对原答案并回查", ["批量更新证书图片", "按证书编号换照片", "批量替换证书图片", "按证书编号批量更新个人免冠寸照"], "extract|report|reconcile|verify"),
+    ("declaration.project", "declare", "declaration", ["create", "update"], "按 Word 申报书创建项目申报，配置分页、重复页、子表、字段及模板绑定并回查", ["根据Word创建项目申报", "申报书模板绑定", "搭建项目申报", "创建申报项目并配置模板"], "inspect|preflight|repair-tips|normalize-package|verify-export|verify"),
+    ("declaration.test", "declare", "declaration", ["create", "submit"], "申请人 MMS 按实时申报表生成虚构测试答卷、保存草稿或正式提交并核验答案", ["申报测试答卷", "提交虚构测试答卷", "MMS测试申报"], "inspect|scaffold|reconcile|verify"),
+    ("declaration.export", "declare", "declaration", ["export"], "按项目、答卷和模板编号生成并下载申报表 Word，核验导出文字", ["导出申报表Word并核验", "导出既有答卷申报书", "下载申报书并验收"], ""),
+]:
+    is_mms = name == "declaration.test"
+    service = "mms" if is_mms else "admin"
+    oid = "workflow." + name
+    selector = "userId?: string, memberId?: string, offerId?: string, companyId?: string, level?: string" if is_mms else "branchId?: string, adminId?: string"
+    roster = name in ("offer.import", "cert.update_images")
+    extra = ", rosterPath?: string, sheet?: string, headerRow?: number" if roster else ", recordId?: string" if is_mms else ", spec?: object, repair?: object, retryUploadAuthorization?: boolean" if name == "declaration.project" else ""
+    sig = "(p: { stage?: " + "|".join(json.dumps(v) for v in ("help|preview|apply|resume|status|"+stages).strip("|").split("|")) + ", shId?: string, chamber?: string, " + selector + ", plan?: object, inputFile?: string, runId?: string, submit?: boolean" + extra + " })"
+    entry = dict(kind="workflow", pathKind="static", id=oid, service=service, method="WORKFLOW", encoding="json",
+                 path="workflow://"+name.replace(".", "/"), domain=domain, effect="irreversible", verified=True,
+                 summary=title, sig=sig, keywords=aliases, descriptionReviewed=True,
+                 tips="stage=help 查看计划格式。先 preview，apply 或 resume 传原 runId 和 submit:true。结果未知先核对原任务。")
+    meta = dict(entity=entity, facets=dict(actor=service, action=actions[0], actions=actions),
+                scope=dict(level="association", cardinality="batch" if roster else "single"))
+    if not roster:
+        meta["sideEffects"] = ["file_upload"]
+    WORKFLOW_METADATA[oid] = meta
+    PROCESS_WORKFLOWS.append({**entry, **meta})
+
+
 DISTINGUISH_SPECS = {
     "chamber_admin.updateAdmin": {
         "summary": "仅用于协会后台管理员（总会/分会权限与撤销）；更换单位/企业管理员请用 user.manage.changeCompanyAdmin。",
