@@ -3,6 +3,25 @@ import path from 'node:path';
 
 const SESSION_ID = /^session-(?:xhy-)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 
+// C15: Harness 默认按 UTF-8 截到 80 字节，长协会名也要保留完整的本地日期和时间。
+function associationTitle({ chamberName, shId }, maxBytes = 80) {
+  const now = new Date();
+  const digits = (...parts) => parts.map(n => String(n).padStart(2, '0')).join('');
+  const date = digits(now.getFullYear() % 100, now.getMonth() + 1, now.getDate());
+  const time = digits(now.getHours(), now.getMinutes(), now.getSeconds());
+  const suffix = `${date}-${time}`;
+  const name = chamberName.trim() || `协会 ${shId} `;
+  if (Buffer.byteLength(name + suffix) <= maxBytes) return name + suffix;
+  let remaining = maxBytes - Buffer.byteLength('…' + suffix);
+  let prefix = '';
+  for (const char of name) {
+    remaining -= Buffer.byteLength(char);
+    if (remaining < 0) break;
+    prefix += char;
+  }
+  return prefix ? prefix + '…' + suffix : suffix;
+}
+
 export function createWorkbenchSessions({ credStore, stateDir }) {
   const directory = path.join(stateDir, 'workbench-sessions');
   const opening = new Set();
@@ -20,7 +39,8 @@ export function createWorkbenchSessions({ credStore, stateDir }) {
     if (hasAssociation(sessionId)) return JSON.parse(fs.readFileSync(bindingFile(sessionId), 'utf8'));
   }
 
-  async function createAssociationSession({ sourceSessionId, shId, branchId, adminId }, { sessions, sessionController, workspaceRegistry }) {
+  async function createAssociationSession({ sourceSessionId, shId, branchId, adminId }, host) {
+    const { sessions, sessionController, workspaceRegistry } = host;
     const cwd = sessions.get(sourceSessionId)?.header.cwd;
     if (!cwd) throw new Error('请先打开一个有工作目录的 Harness 会话。');
 
@@ -38,6 +58,13 @@ export function createWorkbenchSessions({ credStore, stateDir }) {
     fs.mkdirSync(directory, { recursive: true });
     const { sessionId } = await sessionController.create(location);
     fs.writeFileSync(bindingFile(sessionId), JSON.stringify(association), { encoding: 'utf8', flag: 'wx' });
+    try {
+      const title = associationTitle(association, host.get?.('sessionTitle')?.config?.maxTitleBytes);
+      await sessionController.rename({ sessionId, title });
+    } catch {
+      // C5, C15: 会话已绑定，命名失败时仍打开同一个会话，避免用户重试又建一个。
+      host.logger?.warn?.('已开启协会会话，Harness 未能设置会话名称。');
+    }
     return { sessionId };
   }
 

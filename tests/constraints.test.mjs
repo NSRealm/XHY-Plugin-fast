@@ -17,6 +17,7 @@ import { buildRecords, readWorkbook, writeXlsxTable } from '../dsh-plugin/src/ta
 import { installCatalogDelivery } from '../dsh-plugin/src/catalog-delivery.mjs';
 import { redact } from '../dsh-plugin/src/dpapi.mjs';
 import { createWriteLedger } from '../dsh-plugin/src/ledger.mjs';
+import { createWorkbenchSessions } from '../dsh-plugin/src/workbench-sessions.mjs';
 import { buildSignedRequest, signParams } from '../dsh-plugin/src/sign.mjs';
 import { createMcpServer } from '../mcp/server.mjs';
 
@@ -671,7 +672,48 @@ test('C1: remembers the workbench preference across local Harness runtime restar
   assert.deepEqual(await workbenchRequest(open(), route), { status: 200, data: { keepOpen: false } });
 });
 
-test('C1, C4, C6: an effective card starts an isolated session in its workspace with only its exact identity as the default', async () => {
+test('C4, C5, C15: workbench titles use the saved name and local YYMMDD-HHmmss, preserving the timestamp within Harness limits', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2007, 0, 2, 0, 1) });
+  const { dir, stateDir } = makeTempEnv();
+  const card = { sourceSessionId: 'source', shId: '101', adminId: '11', branchId: '0', chamberName: '其他协会' };
+  const session = { chamberName: '甲协会' };
+  const sessions = createWorkbenchSessions({ stateDir, credStore: { resolveAdminSession: () => ({ session }) } });
+  const renamed = [];
+  let created = 0;
+  const host = {
+    sessions: new Map([['source', { header: { cwd: dir } }]]),
+    workspaceRegistry: { list: () => [] },
+    sessionController: {
+      async create() { return { sessionId: `session-445ff7c8-8899-4199-9840-ae9284b6efc${++created}` }; },
+      async rename(request) { renamed.push(request); },
+    },
+  };
+  const first = await sessions.open(card, host);
+  t.mock.timers.tick(1000);
+  const second = await sessions.open(card, host);
+  assert.notEqual(first.sessionId, second.sessionId);
+  assert.deepEqual(renamed, [
+    { sessionId: first.sessionId, title: '甲协会070102-000100' },
+    { sessionId: second.sessionId, title: '甲协会070102-000101' },
+  ]);
+
+  t.mock.timers.setTime(new Date(2026, 11, 21, 23, 59, 59).valueOf());
+  session.chamberName = '示例协会'.repeat(8);
+  await sessions.open(card, host);
+  assert.equal(renamed.at(-1).title, session.chamberName.slice(0, 21) + '…261221-235959');
+  assert.equal(sessions.get(first.sessionId).chamberName, '甲协会');
+  t.mock.timers.tick(1000);
+  session.chamberName = '';
+  await sessions.open(card, host);
+  assert.equal(renamed.at(-1).title, '协会 101 261222-000000');
+
+  host.sessionController.rename = async () => { throw new Error('title service unavailable'); };
+  const opened = await sessions.open(card, host);
+  assert.equal(sessions.get(opened.sessionId).shId, card.shId);
+  assert.equal(created, 5);
+});
+
+test('C1, C4, C6, C15: an effective card starts an isolated session in its workspace with only its exact identity as the default', async () => {
   const { dir, credRoot, stateDir, fakeProtect } = makeTempEnv();
   const calls = [];
   const config = {
@@ -698,6 +740,7 @@ test('C1, C4, C6: an effective card starts an isolated session in its workspace 
   const legacySessionId = 'session-xhy-97f7eb77-c232-457c-a655-1f87615cad08';
   const ordinaryDraftId = 'session-a70f15ee-1a9a-4ac3-8236-d86928407ef5';
   const created = [];
+  const renamed = [];
   const listed = [];
   const workspace = { id: 'ws-current', path: cwd, sessionIds: [sourceSessionId] };
   const harness = {
@@ -711,6 +754,7 @@ test('C1, C4, C6: an effective card starts an isolated session in its workspace 
         created.push(request);
         return { sessionId: request.sessionId || sessionIdFromHarness };
       },
+      async rename(request) { renamed.push(request); },
       async list() { return { items: listed }; },
     },
   };
@@ -726,6 +770,8 @@ test('C1, C4, C6: an effective card starts an isolated session in its workspace 
   const { sessionId } = opened.data;
   assert.equal(sessionId, sessionIdFromHarness);
   assert.deepEqual(created, [{ workspaceId: 'ws-current' }]);
+  assert.equal(renamed[0].sessionId, sessionId);
+  assert.match(renamed[0].title, /^测试甲协会\d{6}-\d{6}$/);
   assert.equal(calls.length, 0);
 
   const reopened = createRuntime(config);
@@ -755,6 +801,7 @@ test('C1, C4, C6: an effective card starts an isolated session in its workspace 
     restore();
   }
   assert.equal(harness.sessionController.create, nativeCreate);
+  assert.equal(renamed.length, 1);
 
   let confirmations = 0;
   let approvalCalls = 0;

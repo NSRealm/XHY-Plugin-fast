@@ -139,7 +139,21 @@ window.__ModuleLoader__.load({
       return h('p', { className: 'xhy-workbench-message', 'data-tone': tone, role: 'status' }, children);
     }
 
-    function ConversationAssociation({ sessionId }) {
+    // C15: 首次发言前，Harness 的工作目录行固定显示「新会话」。只在该空白行展示已保存的标题。
+    function AssociationDraftTitle({ sessionId, useSessions }) {
+      const title = useSessions(state => {
+        const row = state.byId[sessionId];
+        return row?.blank ? row.title : undefined;
+      });
+      if (!title) return null;
+      const label = `[data-row-key="session:${CSS.escape(sessionId)}"] > span:nth-child(2):last-child`;
+      return h('style', null, `
+        ${label} > span { display: none; }
+        ${label}::before { content: "${CSS.escape(title)}"; }
+      `);
+    }
+
+    function ConversationAssociation({ sessionId, useSessions }) {
       const [result, setResult] = useState(null);
       useEffect(() => {
         if (!sessionId) return;
@@ -157,8 +171,11 @@ window.__ModuleLoader__.load({
       if (result.error) return h('p', { className: 'xhy-conversation-association', role: 'alert' }, '无法读取本会话的默认协会。');
       if (!result.association) return null;
       const { chamberName, shId } = result.association;
-      return h('p', { className: 'xhy-conversation-association' },
-        chamberName ? `默认协会 ${chamberName}（${shId}）` : `默认协会 ${shId}`,
+      return h(React.Fragment, null,
+        h(AssociationDraftTitle, { sessionId, useSessions }),
+        h('p', { className: 'xhy-conversation-association' },
+          chamberName ? `默认协会 ${chamberName}（${shId}）` : `默认协会 ${shId}`,
+        ),
       );
     }
 
