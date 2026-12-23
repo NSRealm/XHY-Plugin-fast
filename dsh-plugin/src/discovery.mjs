@@ -1,4 +1,4 @@
-import { analyzeIntent, FUTURE_DEFERRED_RE, GROUP_EXCLUDE_RE, GROUP_MUTATION_RE, GROUP_NOUN_RE } from './intent.mjs';
+import { analyzeIntent, FUTURE_DEFERRED_RE, GROUP_EXCLUDE_RE, GROUP_MUTATION_RE, GROUP_NOUN_RE, PAGE_CODE_RE, VOTE_PAGE_RE } from './intent.mjs';
 
 // C10: direct writes to website public settings or modules (including order/visibility) must go through local-preview workflows.
 export const SITE_PREVIEW_OPS = new Set([
@@ -76,6 +76,27 @@ export function taskRoute(query, readIntent) {
   const removing = Boolean(pos) && /删除|移除|移出(?:去)?|踢出|撤掉|撤出|拿掉|删掉|删去|清除|清掉/.test(pos);
   const batch = /批量|多条|多篇|多个|全部|一批/.test(pos || q);
   const read = (ids, note) => ({ ids, readOnly: true, note });
+  // C13, C16: keep page codes distinct from login, signature, scene and attendance codes.
+  if (!removing && !/短信|scene|场景参数|场景码|短链|登录|签名|签到|签退|打卡|现场码|收款|报名二维码|首页和报名页|(?:证书|表决|名片|从业人员|服务窗口|协会|任职投票)(?:相关)?的?小程序(?:二维)?码/i.test(q)
+      && (!/官网|网站|网页/.test(q) || /小程序/.test(q))) {
+    const vote = VOTE_PAGE_RE.test(q) && !/任职投票|现场表决|投票选举/.test(q);
+    const voteNote = '按用户给出的评选名 voteName、题目名 questionName、选项名 optionName 直接查询，可单传或组合。题目打开所属评选页，选项直达详情。重名先确认。';
+    const page = vote || /小程序|超管|详情页|列表页|填写页|会刊|入口路径|协会简报|入会申请|问卷|信息(?:收集|搜集|采集)|文章详情|页面路径|页面.*二维码|活动介绍|活动日程|会议日程|海报版活动|产品详情|专家主页|竞赛排行榜|课程章节|继续教育|在线课堂|知识竞赛|每日答题|投稿作品|相册详情|项目展示|项目申报|申报资料|分支机构详情|培训课程|证书检索/.test(q);
+    const note = vote ? voteNote : 'query 传页面名称，itemName 传业务名称，分类传 categoryName。章节、课时、投稿作品、套餐等可加 parentName。问卷或信息搜集直达表单用“问卷调查填写页”或“信息收集填写页”。重名先确认。';
+    const code = /二维码|小程序码|QR码|出码|生成码/i.test(q);
+    if (page && (code || /路径|路由|跳转参数|页面参数|页地址|页面地址|入口链接|页面链接|怎么跳转|如何跳转/.test(q)
+        || /小程序.*(?:详情页|列表页|具体页面|页面)$/.test(q) || vote && /(?:题目|选项|评选)(?:详情)?页(?:面)?$/.test(q))) {
+      if (code && !effectiveRead && !intent.negatedText && PAGE_CODE_RE.test(pos)) {
+        return { ids: ['workflow.miniapp.generate_qrcode', 'super.chamber.getWxCode', 'workflow.miniapp.resolve_page'],
+          readOnly: false, note: note + '方形码传 codeType=qrcode。' };
+      }
+      return read(['workflow.miniapp.resolve_page'], note + '离线查目录用 xhy_find(mode="miniapp")。');
+    }
+    if (vote && !code && !intent.hasPositiveWriteAction && /(?:投票评选|题目|选项)(?:名称|有哪些|列表)?[？?]?$/.test(q)) {
+      return read(/题目|选项/.test(q) ? ['questionnaire.questionsWithOptions', 'questionnaire.questionnaireList'] : ['questionnaire.questionnaireList'],
+        '按 type=2 核对评选，再用 questionnaireId 查看题目和选项。');
+    }
+  }
   // C4, C5, C13
   if (!impact && !removing && !intent.negatedText && !intent.hasReadOnlyPositive) {
     if (!effectiveRead && /任职/.test(pos) && /批量|名单|excel|csv/i.test(pos) && /导入|新增|补关联/.test(pos) && !/候选|申请|模板|离任/.test(pos)) {

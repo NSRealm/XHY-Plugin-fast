@@ -41,6 +41,822 @@ function makeTempEnv() {
   return { dir, credRoot, stateDir, fakeProtect };
 }
 
+test('C1 C13 C16: all registered native routes are searchable without a session, separately from the console', async () => {
+  const catalog = createCatalogIndex();
+  const find = createXhyTools({ catalog }).find(tool => tool.name === 'xhy_find');
+  const lookup = async (query, offset) => JSON.parse(await find.execute({ mode: 'miniapp', query, offset, limit: 15 }));
+  let offset = 0;
+  const all = [];
+  do {
+    const page = await lookup('', offset);
+    all.push(...page.items);
+    offset = page.nextOffset;
+  } while (offset);
+  assert.equal(all.length, 288);
+  assert.equal(new Set(all.map(p => p.route)).size, 288);
+  assert.deepEqual(['page', 'relay', 'placeholder'].map(kind => all.filter(p => p.kind === kind).length), [272, 14, 2]);
+  for (const row of all) {
+    const exact = (await lookup(row.route)).items;
+    assert.equal(exact.length, 1);
+    assert.equal(exact[0].id, row.id);
+    assert.deepEqual(Object.keys(exact[0].paramSources), row.params);
+    if (row.target) assert.ok(all.some(p => p.route === row.target && p.kind === 'page'));
+  }
+  const activity = (await lookup('P005')).items[0];
+  assert.deepEqual(activity.required, ['id']);
+  assert.ok(activity.paramSources.id.includes('homeIconOtherParams.js:84'));
+  assert.deepEqual((await lookup('P149')).items[0].params, ['tagId', 'title']);
+  assert.deepEqual((await lookup('P150')).items[0].required, ['id']);
+  assert.ok((await lookup('tagId')).items.some(item => item.id === 'P149'));
+  for (const [query, expected] of [
+    ['查电子会刊列表页的小程序路径', 'workflow.miniapp.resolve_page'],
+    ['找投票评选中指定题目的页面路径', 'workflow.miniapp.resolve_page'],
+    ['查投票选项路径，不生成二维码', 'workflow.miniapp.resolve_page'],
+    ['查询投票评选下的题目和选项', 'questionnaire.questionsWithOptions'],
+    ['查询投票评选', 'questionnaire.questionnaireList'],
+    ['给投票里的题目选项出码', 'workflow.miniapp.generate_qrcode'],
+    ['查询投票评选题目页的路径，先不要生成二维码', 'workflow.miniapp.resolve_page'],
+    ['根据投票评选名称、题目名称和选项名称自动查询对应的小程序页面路径并生成二维码', 'workflow.miniapp.generate_qrcode'],
+    ['给投票评选出码', 'workflow.miniapp.generate_qrcode'],
+    ['给参评选项生成二维码', 'workflow.miniapp.generate_qrcode'],
+    ['只查小程序页面路径，不生成二维码', 'workflow.miniapp.resolve_page'],
+    ['给电子会刊列表页生成二维码', 'workflow.miniapp.generate_qrcode'],
+    ['超管生成小程序页面二维码', 'workflow.miniapp.generate_qrcode'],
+    ['给活动详情页生成方形二维码', 'workflow.miniapp.generate_qrcode'],
+    ['帮我把电子会刊列表页做成小程序码', 'workflow.miniapp.generate_qrcode'],
+    ['生成带指定场景参数的小程序码', 'sms.getWxCode'],
+    ['重新生成协会首页和报名页的小程序码', 'chamber.createNewWxacode'],
+    ['生成证书相关的小程序二维码并返回图片地址', 'cert.getCertQrCode'],
+    ['getWxCode', 'super.chamber.getWxCode'],
+    ['给这次年会生成报名二维码', 'activity.getSignUpCode'],
+  ]) assert.equal(catalog.find({ query }).items[0].id, expected, query);
+  const entry = catalog.lookup({ service: 'super', path: '/superAdmin/chamber/getWxCode', method: 'GET' });
+  assert.equal(entry.effect, 'write');
+  assert.ok(entry.evidence.sideEffects.includes('file_upload'));
+});
+
+// C4 C5 C6 C16: exercise the actual tool, identity, HTTP, ledger and attachment paths, with only the network simulated.
+function miniappFixture(t, handler) {
+  const { dir, credRoot, stateDir, fakeProtect } = makeTempEnv();
+  t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
+  const calls = [];
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    fetcher: async (url, init) => {
+      const target = new URL(url);
+      const request = { path: target.pathname, params: Object.fromEntries(target.searchParams), init };
+      calls.push(request);
+      const data = await handler(request);
+      return data instanceof Response ? data : Response.json({ errno: 0, data });
+    },
+  });
+  runtime.credStore.saveAdminSession({ chamberName: '甲协会', shId: '101', branchId: '0', adminId: '11', token: 'admin-a' });
+  runtime.credStore.saveAdminSession({ chamberName: '乙协会', shId: '202', branchId: '0', adminId: '12', token: 'admin-b' });
+  runtime.credStore.saveSuperSession({ token: 'super-xhy' });
+  const run = (args, name = 'resolve_page') =>
+    runtime.workflows.run({ name: 'workflow.miniapp.' + name, params: { shId: '101', ...args } });
+  return { runtime, calls, run, generate: args => run(args, 'generate_qrcode') };
+}
+
+test('C1 C4 C5 C6 C16: renamed journal icon, generation receipt and image attachments in Harness and MCP', async t => {
+  const pagePath = 'package-chamber/pages/journal/journal?tagId=';
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  const { runtime, calls, run, generate } = miniappFixture(t, ({ path }) => {
+    if (path === '/admin/homeIcon/list') return [
+      { shId: 101, typeName: 'journal', iconName: '协会简报', online: true, pagePath },
+      { shId: 101, typeName: 'journal', iconName: '旧会刊', online: false, pagePath: pagePath + '27' },
+    ];
+    if (path === '/superAdmin/chamber/getWxCode') return 'https://pcweb.shanghuiyidisk.com/shy/101/qrCode/result.jpg';
+    if (path === '/shy/101/qrCode/result.jpg') return new Response(png);
+    throw new Error('unexpected request');
+  });
+  const offline = await run({ query: '电子会刊', offline: true });
+  assert.equal(offline.page.id, 'P149');
+  assert.equal(calls.length, 0);
+  const result = await run({ query: '协会简报' });
+  assert.equal(result.path, pagePath);
+  assert.equal(result.source, 'homeIcon.list');
+  assert.equal(calls.length, 1);
+  const tool = createXhyTools({
+    ...runtime, workbenchSessions: { get: () => ({ shId: '101', chamberName: '甲协会', adminId: '11', branchId: '0' }) },
+    getAttachments: () => ({ saveImages: async images => images.map(im => ({ attachmentId: 'preview', mediaType: im.mediaType })) }),
+  }).find(t => t.name === 'xhy_workflow');
+  const args = { name: 'workflow.miniapp.generate_qrcode', params: { query: '电子会刊列表页', task: '帮我生成甲协会电子会刊列表页的二维码' } };
+  const output = await tool.execute(args);
+  assert.equal(output.generated, true);
+  assert.equal(output.path, pagePath);
+  assert.equal(runtime.ledger.getSnapshot(output.snapshotId).writeParams.path, pagePath);
+  assert.deepEqual(fs.readFileSync(output.imageFile), png);
+  assert.equal(tool.output.render(args, output)[1].attachment.mediaType, 'image/png');
+  const write = calls.find(call => call.path === '/superAdmin/chamber/getWxCode');
+  assert.deepEqual(write.params, { shId: '101', path: pagePath, codeType: 'wxacode' });
+  assert.equal(write.init.method, 'GET');
+  assert.equal(write.init.headers.Authorization, 'Bearer super-xhy');
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer admin-a');
+  assert.equal(calls.at(-1).init.headers, undefined);
+  assert.doesNotMatch(JSON.stringify(output), /admin-a|super-xhy/);
+  await assert.rejects(generate({ query: '协会简报' }), { code: 'DUPLICATE_WRITE_BLOCKED' });
+  assert.equal(calls.filter(c => c.path.startsWith('/superAdmin')).length, 1);
+  const mcp = createMcpServer({ runtime, desktopApproval: false });
+  const response = await mcp.handleMessage({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: {
+    name: 'xhy_workflow', arguments: { name: args.name, params: { shId: '101', query: '协会简报', codeType: 'qrcode' } },
+  } });
+  assert.equal(response.result.isError, false);
+  assert.equal(response.result.content[1].mimeType, 'image/png');
+  assert.equal(calls.at(-2).params.codeType, 'qrcode');
+});
+
+test('C4 C13 C16: distinguish named content and categories, never substitute a list or silently choose a duplicate', async t => {
+  const { run, generate, calls } = miniappFixture(t, ({ path }) => {
+    if (path === '/admin/homeIcon/list') return [];
+    if (path === '/admin/homeIcon/activityList') return [{ id: 8, title: '年会' }, { id: 9, title: '年会' }, { id: 10, title: '论坛' }];
+    if (path === '/admin/classification/tagTree') return [{ id: 21, tagName: '协会期刊', childTags: [{ id: 22, tagName: '简报' }] }];
+    if (path === '/admin/periodical/getDetail') return { id: '9900000000000001', shId: 101, title: '秋季刊', publishStatus: 1 };
+    if (path === '/admin/infoApp/article/getDistinctList') return { list: [{ id: 18, title: '协会公告' }], total: 1 };
+    if (path === '/admin/questionnaire/questionnaireDetail') return { id: 19, type: 0, publishStatus: 1, shId: 101 };
+    throw new Error('unexpected operation');
+  });
+  const byName = await run({ query: '活动详情', itemName: '论坛' });
+  assert.equal(byName.path, 'pages/activity/detail/activityDetail?id=10');
+  const multiple = await generate({ query: '活动详情', itemName: '年会' });
+  assert.equal(multiple.generated, false);
+  assert.deepEqual(multiple.candidates.map(c => c.id), ['8', '9']);
+  const tag = await run({ query: '电子会刊', categoryName: '简报' });
+  assert.equal(calls.at(-1).params.type, '4');
+  assert.equal(tag.path, 'package-chamber/pages/journal/journal?tagId=22');
+  assert.equal((await run({ pageId: 'P150', pageParams: { id: '9900000000000001' } })).path,
+    'package-chamber/pages/journalDetail/journalDetail?id=9900000000000001');
+  assert.equal((await run({ query: '文章详情', itemName: '协会公告' })).path, 'pages/news/article/article?id=18');
+  assert.equal((await run({ query: '问卷填写前言', pageParams: { id: 19 } })).path, 'pages/question/questStart/questStart?id=19');
+  assert.equal((await run({ query: '问卷填写', pageParams: { id: 19 } })).path, 'package-question/pages/questionAll/questionAll?id=19&type=7');
+  for (const pageId of ['P017', 'P117']) {
+    assert.equal((await run({ pageId, pageParams: { id: 19, type: 7 } })).ready, true);
+    await assert.rejects(generate({ pageId, pageParams: { id: 19, type: 9 } }), /问卷类型/);
+  }
+  assert.equal((await generate({ pageId: 'P150' })).generated, false);
+  assert.equal((await generate({ query: '会刊' })).generated, false);
+  assert.equal((await generate({ pageId: 'P018' })).generated, false);
+  assert.equal((await generate({ pageId: 'P288' })).generated, false);
+  assert.equal((await generate({ pageId: 'P252' })).generated, false);
+  assert.ok(calls.every(req => req.path.startsWith('/admin/') && req.params.shId === '101' && !req.path.includes('periodical/getList')));
+});
+
+test('C4 C5 C6 C16: no QR writes on conflicting selectors, invalid paths, unknown parameters, read intent or overlong QR', async t => {
+  const { runtime, generate, calls } = miniappFixture(t, () => []);
+  await assert.rejects(generate({ chamber: '乙协会', query: '首页' }), { code: 'ASSOCIATION_CONFIRMATION_REQUIRED' });
+  await assert.rejects(generate({ query: '首页', task: '只查路径，不生成二维码' }));
+  await assert.rejects(generate({ pageId: 'P149', path: 'pages/home/home' }));
+  await assert.rejects(generate({ query: '会刊详情', path: 'pages/home/home' }));
+  await assert.rejects(generate({ query: '电子会刊', pageId: 'P150', pageParams: { id: 20 } }));
+  await assert.rejects(generate({ query: 'pages/news/article/article?id=1', path: 'pages/news/article/article?id=2' }));
+  await assert.rejects(generate({ query: '电子会刊', tagId: 1 }), /pageParams/);
+  await assert.rejects(generate({ path: 'pages/news/article/article?id=2&id=3' }));
+  await assert.rejects(generate({ path: 'pages/news/article/article?id=2', pageParams: { id: 1 } }));
+  await assert.rejects(generate({ path: 'pages/home/home?shId=202' }));
+  await assert.rejects(generate({ query: '会刊详情', pageParams: { id: 9007199254741117 } }));
+  await assert.rejects(generate({ query: '电子会刊', codeType: 'qrcode', pageParams: { title: '测试'.repeat(40) } }), /128/);
+  await assert.rejects(generate({ query: '首页', codeType: 'wrong' }));
+  const op = 'super.chamber.getWxCode';
+  await assert.rejects(runtime.http.executeRead({ op, shId: '101' }), { code: 'NOT_READ_OPERATION' });
+  await assert.rejects(runtime.http.executeWrite({ op, shId: '101', params: { shId: '202', path: 'pages/home/home' } }), /不一致/);
+  await assert.rejects(runtime.http.executeWrite({ op, shId: '101', params: { path: 'https://example.org/' } }));
+  await assert.rejects(runtime.http.executeWrite({ op, shId: '101', params: { path: 'pages/home/home?token=foo' } }));
+  assert.ok(calls.every(req => req.path === '/admin/homeIcon/list'));
+});
+
+test('C4 C16: distinguish fixed query variants, duplicate icon names and conflicting association data', async t => {
+  const path = 'package-question/pages/questionList/questionList';
+  const journal = 'package-chamber/pages/journal/journal?tagId=';
+  const { calls, run, generate } = miniappFixture(t, req => {
+    if (req.path === '/admin/homeIcon/list') return [
+      { typeName: 'collectInfo', iconName: '信息收集', pagePath: path + '?type=4' },
+      ...[10, 11].map(id => ({ typeName: 'journal', iconName: '协会简报', pagePath: journal + id })),
+    ];
+    if (req.path === '/admin/periodical/getDetail') return { id: 16, title: '同名刊物', shId: 202 };
+    if (req.path === '/admin/classification/tagTree') return [{ id: 11, tagName: '已选分类' }];
+    throw new Error('unexpected operation');
+  });
+  assert.equal((await run({ query: '问卷列表' })).path, path);
+  assert.equal((await run({ pageId: 'P119' })).path, path);
+  assert.equal((await run({ pageId: 'P119', pageParams: { type: 4 } })).path, path + '?type=4');
+  assert.equal((await run({ query: '信息收集' })).path, path + '?type=4');
+  assert.equal((await run({ query: '数据上报列表' })).path, path + '?type=7');
+  assert.equal((await run({ query: '作品投稿列表', offline: true })).path, path + '?type=6');
+  assert.match((await run({ query: '单位会员名录' })).path, /\?memberType=2$/);
+  assert.equal((await run({ query: '个人会员名录', pageParams: { groupType: 'industry' } })).ready, false);
+  await assert.rejects(generate({ query: '数据上报列表', pageParams: { type: 4 } }), /不一致/);
+  assert.equal((await generate({ pageId: 'P119', pageParams: { type: 0 } })).generated, false);
+  const ambiguous = await generate({ query: '协会简报' });
+  assert.deepEqual(ambiguous.candidates.map(o => o.path), [journal + '10', journal + '11']);
+  const chosen = await run({ query: '协会简报', path: ambiguous.candidates[1].path });
+  assert.equal(chosen.business.title, '已选分类');
+  await assert.rejects(generate({ query: '会刊详情', pageParams: { id: 16 } }), /不属于目标协会/);
+  assert.ok(calls.every(req => req.path.startsWith('/admin/')));
+});
+
+test('C4 C5 C6 C16: a failed download keeps the receipt and direct and workflow calls share one reservation', async t => {
+  const route = '/superAdmin/chamber/getWxCode';
+  const { runtime, calls, generate } = miniappFixture(t, ({ path }) => {
+    if (path === '/admin/homeIcon/list') return [];
+    if (path === route) return 'https://pcweb.shanghuiyidisk.com/shy/101/qrCode/test.jpg';
+    if (path === '/shy/101/qrCode/test.jpg') return new Response('not an image');
+    throw new Error('unexpected operation');
+  });
+  const result = await generate({ query: '首页' });
+  assert.equal(result.generated, true);
+  assert.ok(result.imageUrl && result.writeId && !result.imageFile);
+  assert.match(result.warning, /勿重复出码/);
+  const direct = { service: 'super', path: route, method: 'GET', encoding: 'query', params: { shId: 101, path: '/pages/home/home' } };
+  await assert.rejects(runtime.http.executeWrite(direct), { code: 'DUPLICATE_WRITE_BLOCKED' });
+  assert.equal(calls.filter(req => req.path === route).length, 1);
+  const square = await runtime.http.executeWrite({ ...direct, params: { ...direct.params, codeType: 'qrcode' } });
+  assert.ok(square.ok && square.writeId);
+  await assert.rejects(generate({ query: '首页', codeType: 'qrcode' }), { code: 'DUPLICATE_WRITE_BLOCKED' });
+  assert.equal(calls.filter(req => req.path === route).length, 2);
+});
+
+test('C1 C13 C16: all 95 reviewed pages expose the native evidence and their independent entry conditions', async () => {
+  const find = createXhyTools({ catalog: createCatalogIndex() }).find(t => t.name === 'xhy_find');
+  const lookup = async options => JSON.parse(await find.execute({ mode: 'miniapp', entryGroup: 'unobserved', limit: 15, ...options }));
+  const counts = { no_params: 35, optional: 9, required: 42, context: 5, relay: 2, placeholder: 2 };
+  const ids = new Set();
+  for (const [entryMode, total] of Object.entries(counts)) {
+    let offset;
+    do {
+      const batch = await lookup({ entryMode, offset });
+      assert.equal(batch.total, total);
+      for (const row of batch.items) {
+        assert.equal(row.entryReview.mode, entryMode);
+        assert.ok(row.entryReview.reason && row.paramStatus);
+        assert.notEqual(row.paramStatus, '未观察到参数');
+        const detail = (await lookup({ query: row.id })).items[0];
+        assert.ok(detail.entryReview.evidence.some(file => file.startsWith('mina/' + row.route + '.js:')));
+        if (entryMode === 'no_params') assert.deepEqual(row.params, []);
+        if (entryMode === 'required') assert.ok(row.required?.length || row.entryReview.alternatives?.length);
+        if (entryMode === 'context' || entryMode === 'relay') assert.ok(row.entryReview.via?.route);
+        ids.add(row.id);
+      }
+      offset = batch.nextOffset;
+    } while (offset);
+  }
+  assert.equal(ids.size, 95);
+  assert.equal((await lookup({ entryMode: 'reviewed' })).total, 95);
+  const page = async query => (await lookup({ query })).items[0];
+  assert.ok((await page('P008')).params.includes('active'));
+  assert.ok((await page('P104')).params.includes('memberType'));
+  assert.deepEqual((await page('P118')).params, ['id', 'subjectType']);
+  assert.ok((await page('P222')).paramSources.sectionId[0].includes('contentSection.js:'));
+  assert.ok((await page('P082')).entryReview.incoming.some(ref => ref.includes('activityEntries.js')));
+  assert.ok((await page('P081')).paramSources.checkOut[0].includes('behaviors/activityCore.js'));
+  assert.deepEqual((await page('P128')).entryReview.callerOnly, ['title', 'applyId']);
+  assert.ok((await page('P095')).params.includes('prefillSelf'));
+  assert.equal((await page('P094')).params.includes('$pageData'), false);
+  assert.deepEqual((await page('P278')).entryReview.callerOnly, ['formId']);
+  assert.equal((await page('P001')).params.includes('ticket'), true);
+});
+
+test('C1 C13 C16: separate the original 193 pages, actual reads, conditions, forwarded and caller-only keys', async () => {
+  const find = createXhyTools({ catalog: createCatalogIndex() }).find(tool => tool.name === 'xhy_find');
+  const lookup = async args => JSON.parse(await find.execute({ mode: 'miniapp', ...args }));
+  assert.equal((await lookup({ entryMode: 'reviewed' })).total, 288);
+  const group = { entryGroup: 'observed' };
+  const batch = await lookup(group);
+  assert.equal(batch.total, 193);
+  assert.deepEqual(batch.counts, { no_params: 1, optional: 69, required: 100, context: 9, special: 2, relay: 12 });
+  for (const [entryMode, n] of Object.entries(batch.counts)) {
+    assert.equal((await lookup({ ...group, entryMode })).total, n);
+  }
+  const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/miniapp-pages.json'), 'utf8'));
+  const stats = data.nativeReview.groups.observed;
+  assert.deepEqual([stats.addedPages, stats.addedFields, stats.forwardedPages, stats.forwardedFields], [34, 120, 3, 4]);
+  for (const { id, route, entryReview, kind, params, required, optional } of data.pages) {
+    assert.ok(entryReview.evidence.some(loc => loc.startsWith('mina/' + route + '.js:')), id);
+    const keys = [...new Set([...(required || []), ...optional, ...(entryReview.conditional || []), ...(entryReview.scanOnly || [])])];
+    assert.deepEqual(keys.sort(), Object.keys(params).sort(), id);
+    if (kind === 'page') for (const refs of Object.values(params)) {
+      assert.ok(refs.some(r => r.startsWith('mina/' + route + '.js:') || id === 'P081' && r.startsWith('mina/behaviors/activityCore.js:')), id);
+    }
+    if (kind === 'relay') assert.deepEqual(Object.keys(params), Object.keys(data.pages.find(x => x.id === entryReview.via.id).params));
+  }
+  const page = async query => (await lookup({ ...group, query })).items[0];
+  assert.deepEqual((await page('P004')).entryReview.callerOnly, ['categorySn']);
+  assert.deepEqual((await page('P057')).optional, ['messageId']);
+  assert.deepEqual((await page('P077')).required, ['refForm', 'recordId']);
+  assert.ok((await page('P167')).params.includes('receiverId'));
+  assert.ok((await page('P238')).params.includes('executorId'));
+  assert.ok((await page('P016')).params.includes('photoId'));
+  assert.deepEqual((await page('P274')).params, ['showType']);
+  assert.deepEqual((await page('P274')).entryReview.callerOnly, ['subjectId']);
+  for (const query of ['P088', 'P090', 'P105', 'P234', 'P256', 'P266']) {
+    assert.match((await page(query)).sourceNotice, /未找到直接跳转/);
+  }
+  assert.equal((await page('P113')).sourceNotice, undefined);
+});
+
+test('C4 C5 C6 C16: validate conditional parameters, scan-only, handoff and association icon entries', async t => {
+  const { runtime, generate, run, calls } = miniappFixture(t, ({ path }) => {
+    if (path === '/admin/homeIcon/list') return [
+      { typeName: 'minaBox', iconName: '协会购物', id: 14 },
+      { typeName: 'utilBox', iconName: '协会专栏', id: 15, pagePath: 'package-home/pages/storageList/storageList?showType=2' },
+      { typeName: 'wxStoreHome', iconName: '协会小店', id: 16, otherSet: '{"wxStoreAppId":"wxabc123"}' },
+    ];
+    if (path === '/superAdmin/chamber/getWxCode') return 'https://pcweb.shanghuiyidisk.com/shy/101/qrCode/store.jpg';
+    if (path.endsWith('/store.jpg')) return new Response(null, { status: 503 });
+    throw new Error('unexpected operation');
+  });
+  assert.deepEqual((await run({ query: '协会购物' })).pageParams, { iconId: '14' });
+  assert.deepEqual((await run({ query: '协会专栏' })).pageParams, { id: '15', showType: '2' });
+  assert.deepEqual((await run({ query: '协会小店' })).pageParams, { wxStoreAppId: 'wxabc123' });
+  assert.equal((await run({ pageId: 'P180', pageParams: { id: 14 } })).ready, false);
+  assert.equal((await run({ pageId: 'P186', pageParams: { type: 2, groupType: 'industry' } })).ready, true);
+  await assert.rejects(run({ pageId: 'P274', pageParams: { subjectId: 8 } }), /不会读取/);
+  await assert.rejects(run({ pageId: 'P004', pageParams: { categorySn: 8 } }), /不会读取/);
+  for (const [pageId, pageParams] of [
+    ['P073', { practitionerId: 1, recordId: 2 }], ['P117', { type: 12, id: 8 }],
+    ['P127', { activeScoreboardVis: true }], ['P138', { ruleId: 2, hasResubmit: 1 }],
+    ['P148', { type: 2, tagName: '分类' }], ['P186', { type: 2, memberType: 1 }],
+    ['P238', { id: 1, ids: '2,3' }], ['P112', {}], ['P252', {}],
+  ]) {
+    const result = await generate({ pageId, pageParams });
+    assert.equal(result.generated, false, pageId);
+    await assert.rejects(runtime.http.executeWrite({ op: 'super.chamber.getWxCode', shId: '101', params: { path: result.path } }));
+  }
+  assert.ok(calls.every(c => c.path === '/admin/homeIcon/list'));
+  const result = await generate({ query: '协会购物' });
+  assert.equal(result.generated, true);
+  assert.match(calls.at(-2).params.path, /shopMall\?iconId=14$/);
+});
+
+test('C4 C6 C16: classify all bare entries, reject cache and handoff pages and never put login arguments in a code', async t => {
+  const { runtime, generate, run, calls } = miniappFixture(t, ({ path }) => {
+    if (path === '/admin/homeIcon/list') return [];
+    if (path === '/superAdmin/chamber/getWxCode') return 'https://pcweb.shanghuiyidisk.com/shy/101/qrCode/help.jpg';
+    if (path.endsWith('/help.jpg')) return new Response(null, { status: 404 });
+    throw new Error('unexpected operation');
+  });
+  const rows = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/miniapp-pages.json'), 'utf8')).pages;
+  for (const row of rows.filter(p => p.entryReview)) {
+    const result = await run({ pageId: row.id });
+    assert.equal(result.ready, ['no_params', 'optional'].includes(row.entryReview.mode), row.id);
+    assert.equal(result.page.id, row.id);
+    if (row.entryReview.mode === 'context') {
+      const fields = Object.fromEntries(Object.keys(row.params).filter(k => k.endsWith('Id') || k === 'id').map(k => [k, '32']));
+      const blocked = await generate({ pageId: row.id, pageParams: fields });
+      assert.equal(blocked.generated, false);
+      assert.ok(blocked.message.includes(row.entryReview.via.label));
+      await assert.rejects(runtime.http.executeWrite({ op: 'super.chamber.getWxCode', shId: '101', params: { path: blocked.path } }), /不能独立出码/);
+    }
+  }
+  assert.equal((await run({ query: '变更会员等级' })).pageParams.changeType, '3');
+  assert.equal((await run({ query: '变更分支机构' })).pageParams.changeType, '2');
+  assert.equal((await run({ pageId: 'P129', pageParams: { changeType: '4' } })).ready, false);
+  assert.match((await run({ query: '错题集' })).message, /examinationId/);
+  assert.equal((await run({ query: '专家名录' })).candidates.length, 2);
+  for (const [pageId, key] of [['P001', 'ticket'], ['P001', 'clientId'], ['P050', 'wxOpenid'], ['P094', '$dataKey'], ['P240', 'scene'], ['P284', 'url']]) {
+    await assert.rejects(generate({ pageId, pageParams: { [key]: 'private-value' } }), error => !error.message.includes('private-value'));
+  }
+  assert.ok(calls.every(req => req.path === '/admin/homeIcon/list'));
+  const result = await generate({ query: '使用帮助' });
+  assert.equal(result.generated, true);
+  assert.equal(calls.at(-2).params.path, rows[54].route);
+});
+
+test('C4 C5 C13 C16: verify activity pages and distinguish an activity, registration configuration and attendee', async t => {
+  const { run, generate, calls } = miniappFixture(t, ({ path }) => {
+    if (path === '/admin/homeIcon/list') return [];
+    if (path === '/admin/homeIcon/activityList') return [{ id: 17, title: '秋季年会', shId: 101 }];
+    const reg = { id: 305, subjectId: 17, type: 1, shId: 101 };
+    if (path === '/admin/activity/17/detailV3') return { activity: { id: 17, shId: 101 }, signUpInfo: reg };
+    if (path === '/admin/signUp/signUpInfoBySuId') return reg;
+    if (path === '/superAdmin/chamber/getWxCode') return 'https://pcweb.shanghuiyidisk.com/shy/101/qrCode/agenda.jpg';
+    if (path.endsWith('/agenda.jpg')) return new Response(null, { status: 503 });
+    throw new Error('unexpected request');
+  });
+  for (const pageId of ['P081', 'P082', 'P083']) {
+    const entry = await run({ pageId, itemName: '秋季年会' });
+    assert.equal(entry.ready, true);
+    assert.deepEqual(entry.pageParams, { id: '17' });
+  }
+  const material = await run({ query: '物料码领取', itemName: '秋季年会' });
+  assert.equal(material.path, 'package-activity/pages/materialReceive/materialReceive?id=305');
+  assert.equal((await run({ pageId: 'P109', pageParams: { id: '305' } })).ready, true);
+  assert.equal((await run({ pageId: 'P108', pageParams: { id: '305' } })).ready, false);
+  assert.equal((await run({ pageId: 'P106', itemName: '秋季年会' })).pageParams.suId, '305');
+  assert.deepEqual((await run({ pageId: 'P086', itemName: '秋季年会' })).pageParams, { suId: '305' });
+  assert.deepEqual((await run({ pageId: 'P084', itemName: '秋季年会' })).pageParams, { id: '17', suId: '305' });
+  assert.equal((await run({ pageId: 'P092', pageParams: { id: 17, requestId: 308 } })).ready, false);
+  assert.equal((await run({ pageId: 'P092', pageParams: { id: 17, type: 2 } })).ready, false);
+  assert.equal((await generate({ pageId: 'P005', pageParams: { id: 17, checkIn: 1, checkOut: 1 } })).generated, false);
+  await assert.rejects(generate({ query: '会议日程', pageParams: { id: 17, suId: 306 } }), /不匹配/);
+  const ok = await generate({ query: '会议日程', itemName: '秋季年会', pageParams: { suId: '305' } });
+  assert.equal(ok.path, 'package-activity/pages/activityAgenda/activityAgenda?id=17&suId=305');
+  assert.equal(calls.at(-2).params.path, ok.path);
+  assert.equal(calls.filter(c => c.path.includes('/superAdmin/')).length, 1);
+});
+
+test('C4 C13 C16: verify native entry identifiers and keep unrelated record IDs and private layouts out of codes', async t => {
+  const { run, calls } = miniappFixture(t, ({ path, params }) => {
+    if (path === '/admin/homeIcon/list') return [{ iconName: '入会指引', typeName: 'customLayout',
+      pagePath: 'package-utils/pages/richTextDisplay/richTextDisplay', otherSet: JSON.stringify({ val: '<p>申请说明</p>' }) }];
+    if (path === '/admin/product/detail') return { id: params.id, productName: '软件', audit: 1, online: params.id === '8', shId: 101 };
+    if (path === '/admin/declaration/detail') return { id: 43, title: '项目', publishStatus: true };
+    if (path === '/admin/knowledgeRace/getKnowledgeRaceDetail') return { id: 52, rankRule: 0, publishStatus: 1 };
+    if (path === '/admin/expert/list') return { total: 1, list: [{ id: 88, username: '刘老师', userId: 91 }] };
+    throw new Error('unexpected request');
+  });
+  assert.equal((await run({ query: '产品详情', pageParams: { id: 8 } })).ready, true);
+  assert.equal((await run({ query: '产品详情', pageParams: { id: 9 } })).ready, false);
+  const expert = await run({ query: '专家主页', itemName: '刘老师' });
+  assert.deepEqual(expert.pageParams, { expertId: '88' });
+  assert.equal(expert.ready, true);
+  const ranking = await run({ pageId: 'P027', pageParams: { raceId: 52 } });
+  assert.deepEqual(ranking.pageParams, { raceId: '52', rankRule: '0' });
+  assert.equal((await run({ pageId: 'P270', pageParams: { declarationId: 43 } })).ready, true);
+  assert.equal((await run({ pageId: 'P270', pageParams: { declarationId: 43, recordId: 42 } })).ready, false);
+  const layout = await run({ query: '入会指引' });
+  assert.equal(layout.ready, true);
+  assert.equal(layout.pageParams.val, '<p>申请说明</p>');
+  assert.equal((await run({ pageId: 'P261', pageParams: { val: '其他内容' } })).ready, false);
+  assert.ok(calls.every(c => !c.path.includes('expertDetail') && !c.path.startsWith('/superAdmin/')));
+});
+
+// C4 C13 C16 C17: match the admin list and the nested questionsWithOptions response.
+function voteFixture(t) {
+  const votes = [{ shId: 101, id: 8816, type: 2, publishStatus: 1, title: '年度评选' }];
+  const questions = {
+    8816: [
+      { id: 71, questionnaireId: 8816, questionTitle: '优秀团队', list: [{ id: 301, shId: 101, questionId: 71, option: '春风队' }] },
+      { id: 72, questionnaireId: 8816, questionTitle: '最佳创意', list: [{ id: 302, shId: 101, questionId: 72, option: '秋实队' }] },
+    ],
+  };
+  const fixture = miniappFixture(t, ({ path, params }) => {
+    if (path === '/admin/homeIcon/list') return [{ iconName: '投票评选', typeName: 'voting', pagePath: 'package-vote/pages/voteList/voteList' }];
+    if (path === '/admin/questionnaire/questionnaireList') {
+      assert.equal(params.type, '2');
+      assert.equal(params.publishStatus, '1');
+      assert.equal(params.shId, '101');
+      const list = votes.filter(v => v.title.includes(params.title || ''));
+      return { list, count: fixture.total ?? list.length };
+    }
+    if (path === '/admin/questionnaire/questionnaireDetail') return votes.find(v => String(v.id) === params.id) ?? null;
+    if (path === '/admin/questionnaire/questionsWithOptions') {
+      assert.equal(params.sortType, '1');
+      assert.equal(params.shId, '101');
+      return questions[params.questionnaireId];
+    }
+    if (path === '/superAdmin/chamber/getWxCode') return 'https://pcweb.shanghuiyidisk.com/shy/101/qrCode/vote.jpg';
+    if (path.endsWith('/vote.jpg')) return new Response(Buffer.from([255, 216, 255, 217]));
+    throw new Error('unexpected operation ' + path);
+  });
+  return Object.assign(fixture, { votes, questions, writes: () => fixture.calls.filter(req => req.path.startsWith('/superAdmin/')) });
+}
+
+test('C4 C5 C13 C16 C17: resolve all vote levels by name, canonicalize links and send only native IDs to getWxCode', async t => {
+  const { run, generate, calls, writes, runtime, questions } = voteFixture(t);
+  const path = 'package-vote/pages/voteDetail/voteDetail?id=8816';
+  const html = path.replace('?', '.html?');
+  const option = 'package-vote/pages/optionDetail/optionDetail?id=301&qId=8816';
+  const triple = { voteName: '年度评选', questionName: '优秀团队', optionName: '春风队' };
+  const vote = await run({ voteName: triple.voteName });
+  assert.equal(vote.path, path);
+  assert.equal(vote.ready, true);
+  assert.equal(calls.at(-1).params.title, triple.voteName);
+  assert.equal((await run({ query: '投票评选', itemName: triple.voteName })).path, path);
+  assert.equal((await run({ path: '/' + html })).path, path);
+  const question = await run({ questionName: triple.questionName });
+  assert.equal(question.path, path);
+  assert.equal(question.business.questionId, '71');
+  assert.equal(question.business.questionnaireId, '8816');
+  assert.match(question.notice, /多道题.*优秀团队/);
+  assert.equal((await run({ query: '投票题目页', itemName: '优秀团队' })).path, path);
+  assert.equal((await run({ optionName: triple.optionName })).path, option);
+  assert.equal((await run({ path: option })).business.questionName, '优秀团队');
+  assert.equal((await run({ query: '投票评选', ...triple })).path, option);
+  assert.equal((await run({ query: '参评选项详情', itemName: triple.optionName })).path, option);
+  assert.equal(writes().length, 0);
+  const result = await generate({ ...triple, codeType: 'qrcode', task: '查询投票评选中优秀团队春风队的小程序页面路径并生成二维码' });
+  assert.equal(result.generated, true);
+  assert.ok(result.imageFile);
+  assert.equal(result.path, option);
+  assert.deepEqual(result.pageParams, { id: '301', qId: '8816' });
+  assert.equal(writes()[0].params.path, option);
+  assert.equal(writes()[0].params.codeType, 'qrcode');
+  assert.equal(runtime.ledger.getSnapshot(result.snapshotId).writeParams.path, option);
+  questions[8816].pop();
+  const one = await generate({ questionName: '优秀团队', questionnaireId: '8816' });
+  assert.match(one.notice, /默认展开/);
+  assert.equal(writes()[1].params.path, path);
+  await assert.rejects(generate({ path: html }), { code: 'DUPLICATE_WRITE_BLOCKED' });
+  await runtime.http.executeWrite({ op: 'super.chamber.getWxCode', shId: '101', params: { shId: '101', path: html, codeType: 'qrcode' } });
+  assert.equal(writes()[2].params.path, path);
+  assert.equal(writes().length, 3);
+});
+
+test('C4 C5 C16: distinguish identical votes, questions and options and supply full candidate names for retries', async t => {
+  const { votes, questions, generate, run, writes } = voteFixture(t);
+  votes.push({ ...votes[0], id: 8817 });
+  questions[8817] = [{ id: 73, questionnaireId: 8817, questionTitle: '优秀团队', list: [{ id: 303, questionId: 73, option: '春风队' }] }];
+  for (const selector of [{ voteName: '年度评选' }, { questionName: '优秀团队' }, { optionName: '春风队' }]) {
+    const choice = await generate(selector);
+    assert.equal(choice.generated, false);
+    assert.deepEqual(choice.candidates.map(v => v.questionnaireId), ['8816', '8817']);
+  }
+  const narrowed = await run({ voteName: '年度评选', optionName: '秋实队' });
+  const sameTitle = await run({ voteName: '年度评选', questionName: '优秀团队' });
+  assert.equal((await run(sameTitle.candidates[1])).pageParams.id, '8817');
+  assert.equal(narrowed.business.questionId, '72');
+  questions[8816][1].list[0].option = '春风队';
+  const options = await generate({ questionnaireId: '8816', optionName: '春风队' });
+  assert.deepEqual(options.candidates.map(v => [v.questionName, v.optionId]), [['优秀团队', '301'], ['最佳创意', '302']]);
+  assert.equal((await run(options.candidates[1])).path, 'package-vote/pages/optionDetail/optionDetail?id=302&qId=8816');
+  const partial = await generate({ questionnaireId: '8816', questionName: '优秀', optionName: '春风' });
+  assert.equal(partial.generated, false);
+  assert.equal(partial.candidates[0].questionName, '优秀团队');
+  assert.equal((await generate({ optionName: '不存在' })).total, 0);
+  assert.equal(writes().length, 0);
+});
+
+test('C4 C5 C13 C16: block mismatched vote parents, incomplete lists, unverified names and non-vote pages', async t => {
+  const fixture = voteFixture(t);
+  const { votes, questions, generate, writes } = fixture;
+  const input = { questionName: '优秀团队', optionName: '春风队' };
+  for (const bad of [{ ...input, pageId: 'P230' }, { ...input, pageId: 'P017' }, { ...input, questionId: 0 },
+    { ...input, pageParams: { qId: 8817 }, questionnaireId: '8816' }, { ...input, categoryName: '年度' },
+    { ...input, pageParams: { id: 302 }, optionId: '301' }, { ...input, task: '只查询投票评选路径，不生成二维码' }]) {
+    await assert.rejects(generate(bad), { code: 'MINIAPP_TARGET_UNVERIFIED' });
+  }
+  for (const bad of [{ ...input, voteName: '其他评选' }, { ...input, questionId: 72 }, { ...input, optionId: 302 },
+    { pageId: 'P231', pageParams: { id: 302, qId: 8817 } }, { pageId: 'P231', voteName: '年度评选' }]) {
+    assert.equal((await generate(bad)).generated, false);
+  }
+  fixture.total = 2;
+  assert.match((await generate(input)).message, /不完整/);
+  fixture.total = 1;
+  votes[0].type = 0;
+  assert.equal((await generate(input)).generated, false);
+  votes[0].type = 2;
+  votes[0].publishStatus = 0;
+  assert.equal((await generate({ questionnaireId: '8816' })).generated, false);
+  votes[0].publishStatus = 1;
+  const question = questions[8816][0];
+  question.questionnaireId = 8817;
+  await assert.rejects(generate(input), /题目与所属/);
+  question.questionnaireId = 8816;
+  question.list[0].questionId = 72;
+  await assert.rejects(generate(input), /选项与所属/);
+  question.list[0].questionId = 71;
+  question.list[0].shId = 202;
+  await assert.rejects(generate(input), /不属于目标协会/);
+  assert.equal(writes().length, 0);
+});
+
+test('C4 C5 C13 C16 C17: distinguish introduction, survey, collection and submission by name and never mix the two type systems', async t => {
+  const { run, generate, calls } = miniappFixture(t, ({ path, params }) => {
+    if (path === '/admin/homeIcon/list') return [];
+    if (path === '/admin/questionnaire/questionnaireList') {
+      const type = Number(params.type);
+      assert.equal(params.publishStatus, '1');
+      assert.equal(params.title, '满意度');
+      assert.equal(params.limit, '100');
+      return { count: 2, list: [0, 4].includes(type)
+        ? [{ id: 90 + type, type, title: '满意度', publishStatus: 1, shId: 101 }, { id: 99, type: 7, title: '满意度', publishStatus: 1 }]
+        : [{ id: 96, type: 6, title: '满意度', publishStatus: 1 }, { id: 100, type: 6, title: '满意度', publishStatus: 0 }] };
+    }
+    if (path === '/superAdmin/chamber/getWxCode') return 'https://pcweb.shanghuiyidisk.com/shy/101/qrCode/form.jpg';
+    if (path.endsWith('/form.jpg')) return new Response(null, { status: 404 });
+    throw new Error(path);
+  });
+  const byName = query => run({ query, itemName: '满意度' });
+  for (const query of ['问卷填写', '问卷调查填写页', '填写问卷', '问卷调查']) {
+    assert.equal((await byName(query)).path, 'package-question/pages/questionAll/questionAll?id=90&type=7');
+  }
+  assert.equal((await byName('问卷前言')).path, 'pages/question/questStart/questStart?id=90');
+  assert.equal((await byName('信息搜集前言')).path, 'pages/question/questStart/questStart?id=94&type=9');
+  for (const query of ['信息搜集填写页', '信息收集', '信息采集填写页']) {
+    assert.equal((await byName(query)).path, 'package-question/pages/questionAll/questionAll?id=94&type=9');
+  }
+  assert.deepEqual((await byName('投稿填写')).pageParams, { id: '96', type: '13' });
+  assert.deepEqual((await byName('信息收集提交记录')).pageParams, { id: '94', subjectType: '9' });
+  await assert.rejects(generate({ query: '信息收集填写页', itemName: '满意度', pageParams: { type: 7 } }), /不一致/);
+  assert.ok(calls.every(c => c.path.startsWith('/admin/')));
+  const result = await generate({ query: '信息搜集填写页', itemName: '满意度', codeType: 'qrcode', task: '查询信息搜集填写页的小程序路径并生成二维码' });
+  assert.equal(result.generated, true);
+  assert.equal(calls.at(-2).params.path, 'package-question/pages/questionAll/questionAll?id=94&type=9');
+  assert.equal(calls.at(-2).params.codeType, 'qrcode');
+});
+
+test('C4 C13 C16: resolve typed children from their owning race, course, vote, collection and education package', async t => {
+  const { run, generate, calls } = miniappFixture(t, ({ path, params }) => {
+    const parent = { id: 17, title: '年度培训', shId: 101, publishStatus: 1 };
+    const child = { id: 26, title: '第一期', shId: 101, publishStatus: true };
+    const list = row => ({ list: [row], total: 1 });
+    switch (path) {
+      case '/admin/homeIcon/list': return [];
+      case '/admin/knowledgeRace/getKnowledgeRaceList':
+      case '/admin/training/courseList':
+      case '/admin/continueEducation/list': return list(parent);
+      case '/admin/knowledgeRace/getRaceExamList': return list({ ...child, raceId: +params.raceId, examinationId: 800 });
+      case '/admin/knowledgeRace/getKnowledgeRaceDetail': return { ...parent, rankRule: 3 };
+      case '/admin/training/sections': return [{ ...child, courseId: +params.courseId }];
+      case '/admin/onlineClassroom/list': return list({ ...child, sectionId: 4, courseId: +params.courseId });
+      case '/admin/continueEducation/packageList': return [{ ...child, educationId: +params.educationId, feeId: 501 }];
+      case '/admin/questionnaire/questionnaireList': return list({ ...parent, type: 6 });
+      case '/admin/worksCommission/list': return list({ ...child, questionnaireId: +params.questionnaireId, auditStatus: 1 });
+      case '/admin/vote/groupList': return list({ id: 17, groupName: '年度培训' });
+      case '/admin/vote/list': return list({ ...child, groupId: +params.groupId, online: true });
+      default: throw new Error(path);
+    }
+  });
+  for (const [query, expected] of [
+    ['竞赛轮次', { raceId: '17', id: '800' }], ['课程章节', { id: '17', sectionId: '26' }],
+    ['培训课时', { id: '26', sectionId: '4', courseId: '17' }], ['继续教育报名', { eduId: '17', pkgId: '26', feeId: '501' }],
+    ['投稿作品详情', { id: '26' }], ['表决详情', { id: '26' }],
+  ]) {
+    const result = await run({ query, itemName: '第一期', parentName: '年度培训' });
+    assert.equal(result.ready, true, query + JSON.stringify(result.message));
+    assert.deepEqual(result.pageParams, expected);
+    assert.equal(result.business.parentId, '17');
+  }
+  assert.deepEqual((await run({ query: '竞赛排行榜', itemName: '年度培训' })).pageParams, { rankRule: '3', raceId: '17' });
+  assert.equal((await generate({ query: '课程章节', itemName: '第一期', parentName: '年度' })).generated, false);
+  assert.equal((await generate({ query: '课程章节', itemName: '第一期', pageParams: { id: 999 } })).generated, false);
+  await assert.rejects(generate({ query: '继续教育报名', itemName: '第一期', pageParams: { feeId: 7 } }), /不一致/);
+  assert.ok(calls.every(c => c.path.startsWith('/admin/')));
+});
+
+test('C4 C5 C13 C16: refuse mismatched, ambiguous and incomplete named targets, including across parent records', async t => {
+  let invalid = false;
+  const { run, generate, calls } = miniappFixture(t, ({ path, params }) => {
+    if (path === '/admin/homeIcon/list') return [];
+    if (path === '/admin/training/courseList') return { list: [{ id: 2, title: '甲课程' }, { id: 3, title: '乙课程' }], total: 2 };
+    if (path === '/admin/training/sections') return [{ id: Number(params.courseId) + 1, title: '第一章', courseId: invalid ? 6 : params.courseId }];
+    if (path === '/admin/exhibition/list') return { count: 2, list: [{ id: 1, title: '年展' }] };
+    if (path === '/admin/infoApp/infoQuery/list') return { total: 1, list: [{ id: 13, title: '荣誉', shId: 202 }] };
+    if (path === '/admin/user/manage/getCompanyList') return { total: 1, list: [{ companyId: 6, companyName: '乙单位' }] };
+    throw new Error(path);
+  });
+  const request = { query: '课程章节', itemName: '第一章' };
+  const duplicate = await generate(request);
+  assert.equal(duplicate.generated, false);
+  assert.deepEqual(duplicate.candidates.map(x => x.parentName), ['甲课程', '乙课程']);
+  assert.equal((await run({ ...request, pageParams: duplicate.candidates[1].pageParams })).business.parentId, '3');
+  invalid = true;
+  await assert.rejects(generate(request), /所属培训课程/);
+  await assert.rejects(generate({ query: '展会详情', itemName: '年展' }), /完整/);
+  await assert.rejects(generate({ query: '信息查询', itemName: '荣誉' }), /目标协会/);
+  assert.equal((await generate({ query: '单位主页', itemName: '甲单位' })).generated, false);
+  assert.equal((await generate({ query: '签到记录', itemName: '年会' })).generated, false);
+  assert.ok(calls.every(c => c.path.startsWith('/admin/')));
+});
+
+test('C4 C5 C13 C16: lists with writes are never used in read-only resolution or without host approval', async t => {
+  const { runtime, run, calls } = miniappFixture(t, ({ path }) => {
+    if (path === '/admin/homeIcon/list') return [];
+    if (path === '/admin/periodical/getList') return { list: [{ id: 422, title: '夏季刊', publishStatus: 1 }], count: 1 };
+    if (path === '/admin/supplyDemand/list') return { list: [{ id: 412, title: '采购', audit: 1, online: true, type: 0 }], total: 1 };
+    if (path === '/admin/specialFile/list') return { list: [{ id: 88, fileName: '章程.pdf', publishStatus: true }], total: 1 };
+    if (path === '/superAdmin/chamber/getWxCode') return 'https://pcweb.shanghuiyidisk.com/shy/101/qrCode/journal.jpg';
+    if (path.endsWith('/journal.jpg')) return new Response(null, { status: 404 });
+    throw new Error(path);
+  });
+  const code = (params, answer) => runtime.workflows.run({ name: 'workflow.miniapp.generate_qrcode', params: { shId: '101', ...params },
+    requestApproval: async ({ reason }) => { assert.match(reason, /甲协会/); return answer; } });
+  for (const [query, itemName, expected] of [['电子会刊详情', '夏季刊', { id: '422' }], ['供求详情', '采购', { id: '412', type: '0' }], ['专项文件查看', '章程.pdf', { id: '88' }]]) {
+    const params = { query, itemName };
+    const initial = calls.length;
+    assert.equal((await run(params)).ready, false);
+    assert.equal((await code(params, 'denied')).generated, false);
+    assert.ok(calls.slice(initial).every(c => c.path === '/admin/homeIcon/list'));
+    const result = await code(params, 'allowed-once');
+    assert.equal(result.generated, true, query + JSON.stringify(result.message));
+    assert.deepEqual(result.pageParams, expected);
+    assert.ok(result.business.lookupWriteIds[0]);
+  }
+  assert.equal(calls.filter(c => c.path.startsWith('/superAdmin/')).length, 3);
+});
+
+test('C4 C5 C13 C16: resolve banquet tables and resource groups with ownership checks and generate codes', async t => {
+  let badActivity = false;
+  let badResource = false;
+  let incomplete = false;
+  let duplicate = false;
+  let wrongShId = false;
+  let hidden = false;
+  const { run, generate, calls } = miniappFixture(t, ({ path, params }) => {
+    if (path === '/admin/homeIcon/list') return [];
+    if (path === '/admin/homeIcon/activityList') return [{ id: 17, title: '秋季年会', shId: 101 }];
+    if (path === '/admin/banquet/resourceList') {
+      assert.equal(params.shId, '101');
+      assert.equal(params.activityId, '17');
+      const base = { id: 5, shId: 101, activityId: 17, resourceName: '答谢晚宴', onShow: !hidden, resourceLink: 90 };
+      return duplicate ? [base, { id: 6, shId: 101, activityId: 17, resourceName: '嘉宾分会场', onShow: true }] : [base];
+    }
+    if (path === '/admin/banquet/tableList') {
+      if (incomplete) return { total: 2, list: [{ id: 901, shId: 101, activityId: 17, resourceId: 5, sortOrder: 1, tableName: 'VIP桌' }] };
+      const resId = Number(params.resourceId);
+      const id = resId === 5 ? 901 : 902;
+      return { total: 1, list: [{
+        id, shId: wrongShId ? 202 : 101, activityId: badActivity ? 99 : 17,
+        resourceId: badResource ? 88 : resId, sortOrder: resId === 5 ? 2 : 1,
+        tableName: resId === 5 ? 'VIP桌' : '',
+      }] };
+    }
+    if (path === '/superAdmin/chamber/getWxCode') return 'https://pcweb.shanghuiyidisk.com/shy/101/qrCode/table.jpg';
+    if (path.endsWith('/table.jpg')) return new Response(null, { status: 404 });
+    throw new Error(path);
+  });
+  const missingParent = await run({ query: '同组列表', itemName: 'VIP桌' });
+  assert.equal(missingParent.ready, false);
+  const p088 = await run({ query: '同组列表', parentName: '秋季年会', itemName: 'VIP桌' });
+  assert.equal(p088.ready, true, p088.message);
+  assert.equal(p088.path, 'package-activity/pages/banquet/banquet?banquetId=901&banquetNo=2');
+  const p100 = await run({ query: '活动资源分组', parentName: '秋季年会', itemName: 'VIP桌' });
+  assert.equal(p100.ready, true, p100.message);
+  assert.equal(p100.path, 'package-activity/pages/resourceGroup/resourceGroup?aId=17&id=5&tId=901');
+  const p100Direct = await run({ pageId: 'P100', pageParams: { id: '5', aId: '17', tId: '901', resourceLink: '90' } });
+  assert.equal(p100Direct.ready, true, p100Direct.message);
+  assert.deepEqual(p100Direct.pageParams, { id: '5', aId: '17', tId: '901', resourceLink: '90' });
+  await assert.rejects(generate({ query: '同组列表', parentName: '秋季年会', itemName: 'VIP桌', pageParams: { banquetNo: '9' } }), /不一致/);
+  duplicate = true;
+  const fallback = await run({ query: '活动资源分组', parentName: '秋季年会', itemName: '1号' });
+  assert.equal(fallback.ready, true, fallback.message);
+  assert.equal(fallback.business.resourceName, '嘉宾分会场');
+  assert.deepEqual(fallback.pageParams, { id: '6', aId: '17', tId: '902' });
+  duplicate = false;
+  hidden = true;
+  assert.equal((await generate({ query: '同组列表', parentName: '秋季年会', itemName: 'VIP桌' })).generated, false);
+  hidden = false;
+  badActivity = true;
+  await assert.rejects(generate({ query: '同组列表', parentName: '秋季年会', itemName: 'VIP桌' }), /所属活动/);
+  badActivity = false;
+  badResource = true;
+  await assert.rejects(generate({ query: '活动资源分组', parentName: '秋季年会', itemName: 'VIP桌' }), /所属活动资源/);
+  badResource = false;
+  wrongShId = true;
+  await assert.rejects(generate({ query: '同组列表', parentName: '秋季年会', itemName: 'VIP桌' }), /目标协会/);
+  wrongShId = false;
+  incomplete = true;
+  await assert.rejects(generate({ query: '同组列表', parentName: '秋季年会', itemName: 'VIP桌' }), /完整/);
+  incomplete = false;
+  const qr = await generate({ query: '活动资源分组', parentName: '秋季年会', itemName: 'VIP桌', codeType: 'qrcode' });
+  assert.equal(qr.generated, true);
+  assert.equal(calls.at(-2).params.path, 'package-activity/pages/resourceGroup/resourceGroup?aId=17&id=5&tId=901');
+  assert.equal(calls.at(-2).params.codeType, 'qrcode');
+});
+
+test('C4 C13 C16: verify non-activity registrations and newly wired business lookup pages', async t => {
+  let badSignInfo = false;
+  const { run, generate, calls } = miniappFixture(t, ({ path, params }) => {
+    const list = row => ({ list: [row], total: 1 });
+    switch (path) {
+      case '/admin/homeIcon/list': return [];
+      case '/admin/homeIcon/activityList': return [{ id: 17, title: '年度大会', shId: 101 }];
+      case '/admin/activity/17/detailV3': return { activity: { id: 17, shId: 101, activityType: 2, albumId: 88 }, signUpInfo: { id: 305, subjectId: 17, type: 1, shId: 101 } };
+      case '/admin/training/courseList': return list({ id: 21, title: '年度培训', publishStatus: 1, shId: 101 });
+      case '/admin/examination/list': return list({ id: 31, title: '年度考试', publishStatus: 1, type: 1, shId: 101 });
+      case '/admin/examination/detail': return { id: 31, publishStatus: 1, openExercise: true, exerciseId: 707, shId: 101 };
+      case '/admin/exhibition/list': return list({ id: 41, title: '行业展会', publishStatus: 1, shId: 101 });
+      case '/admin/continueEducation/list': return list({ id: 51, title: '继续教育', shId: 101 });
+      case '/admin/signUp/signInfo': return { id: 400 + Number(params.type), subjectId: badSignInfo ? 999 : Number(params.subjectId), type: Number(params.type), shId: 101 };
+      case '/admin/process/form/list': return { count: 1, list: [{ id: 61, title: '用章申请', online: true, processTemplateId: 601, formId: 602, shId: 101 }] };
+      case '/admin/user_apply_config/applyTypes': return [{ id: 71, memberType: 2, typeName: '单位会员', enable: true, formId: 701, docTemplate: 'https://example.com/t.docx', shId: 101 }];
+      case '/admin/apply/template/list': return { count: 1, list: [{ id: 81, title: '常规退会', online: true, processType: 15, shId: 101 }] };
+      case '/admin/adSpace/list': return [{ id: 91, title: '首页广告', online: true, shId: 101 }];
+      case '/admin/adSpace/detail': return { id: 91, online: true, article: { id: 910 }, shId: 101 };
+      case '/admin/product/list': return list({ id: 102, productName: '检测仪', audit: 1, online: true, shId: 101 });
+      case '/admin/album/list': return list({ id: 88, title: '现场直播', online: true, type: 1, shId: 101 });
+      case '/admin/point/pointList': return list({ id: 112, userId: 212, memberId: 312, username: '张三', memberName: '甲单位', shId: 101 });
+      case '/admin/practitionerType/typeList':
+        assert.equal(params.subjectType, '2');
+        return [{ id: 122, typeName: '检测机构', shId: 101 }];
+      default: throw new Error(path);
+    }
+  });
+  assert.deepEqual((await run({ query: '培训本人报名', itemName: '年度培训' })).pageParams, { id: '21', type: '2', suId: '402' });
+  assert.deepEqual((await run({ query: '考试多人报名', itemName: '年度考试' })).pageParams, { id: '31', type: '3', suId: '403' });
+  assert.deepEqual((await run({ query: '我的展会报名', itemName: '行业展会' })).pageParams, { id: '41', type: '4' });
+  assert.deepEqual((await run({ query: '我的继续教育报名', itemName: '继续教育' })).pageParams, { id: '51', type: '5' });
+  assert.equal((await run({ pageId: 'P084', itemName: '继续教育', pageParams: { type: '5' } })).ready, false);
+  await assert.rejects(generate({ query: '培训本人报名', itemName: '年度培训', pageParams: { suId: '999' } }), /不一致/);
+  badSignInfo = true;
+  await assert.rejects(generate({ query: '培训本人报名', itemName: '年度培训' }), /不匹配/);
+  badSignInfo = false;
+  assert.deepEqual((await run({ query: '活动报名信息查询', itemName: '年度大会' })).pageParams, { subjectId: '17', subjectType: '2' });
+  assert.deepEqual((await run({ query: '活动照片直播', itemName: '年度大会' })).pageParams, { activityId: '17', albumId: '88' });
+  assert.deepEqual((await run({ query: '活动评论', itemName: '年度大会' })).pageParams, { id: '17', type: '1' });
+  assert.deepEqual((await run({ query: '考试刷题', itemName: '年度考试' })).pageParams, { examinationId: '31', exerciseId: '707' });
+  assert.deepEqual((await run({ query: '错题集', itemName: '年度考试' })).pageParams, { examinationId: '31', mode: 'wrong' });
+  assert.deepEqual((await run({ query: '提交申请', itemName: '用章申请' })).pageParams, { id: '61', processTemplateId: '601', formId: '602' });
+  assert.deepEqual((await run({ query: '入会申请填写', itemName: '单位会员' })).pageParams, { memberType: '2', formId: '701', hasDocTemplate: '1', customApplyName: '单位会员' });
+  assert.deepEqual((await run({ query: '退会申请', itemName: '常规退会' })).pageParams, { applyTemplateId: '81' });
+  assert.deepEqual((await run({ query: '广告位详情', itemName: '首页广告' })).pageParams, { id: '91' });
+  assert.deepEqual((await run({ query: '编辑产品', itemName: '检测仪' })).pageParams, { id: '102' });
+  assert.deepEqual((await run({ query: '会员积分明细', itemName: '甲单位', pageParams: { searchYear: '2026' } })).pageParams, { userId: '212', memberId: '312', type: '2', searchYear: '2026' });
+  assert.deepEqual((await run({ pageId: 'P194', itemName: '检测机构' })).pageParams, { practitionerType: '122' });
+  assert.deepEqual((await run({ pageId: 'P196', itemName: '检测机构' })).pageParams, { typeId: '122' });
+  assert.ok(calls.every(c => c.path.startsWith('/admin/')));
+});
+
 function assertLosslessJson(v, trail = '$') {
   assert.notEqual(v, undefined, `undefined at ${trail}`);
   assert.notEqual(typeof v, 'bigint', `bigint at ${trail}`);

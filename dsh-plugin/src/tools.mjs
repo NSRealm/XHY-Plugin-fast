@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
+import { findMiniappPages } from './miniapp-pages.mjs';
 
 // C1, C4: guarantee every tool return value is strictly lossless JSON (no undefined/NaN/Infinity/BigInt) and matches output.schema.
 export function toLosslessJson(value) {
@@ -28,6 +29,21 @@ export function isLocalPreview(args, value) {
   return value?.stage === 'local_preview' && ['workflow.site.local_preview', 'site.local_preview'].includes(args?.name);
 }
 
+export function isCodePreview(args, value) {
+  return value?.generated === true && ['workflow.miniapp.generate_qrcode', 'miniapp.generate_qrcode'].includes(args?.name);
+}
+
+// C6, C16: attach only the image stored by this code generation, in the plugin's own directory.
+export function workflowImages(args, value, stateDir) {
+  if (isLocalPreview(args, value)) return localPreviewImageFiles(value, stateDir).map(file => ({ file, mediaType: 'image/png' }));
+  if (!isCodePreview(args, value) || !value.imageFile || !/^w_[a-z0-9_]+$/.test(value.writeId)) return [];
+  const ext = path.extname(value.imageFile);
+  const file = path.join(stateDir, 'miniapp-codes', value.writeId + ext);
+  if (!['.jpg', '.png'].includes(ext) || file !== value.imageFile || !fs.existsSync(file)
+    || fs.realpathSync(file) !== path.join(fs.realpathSync(stateDir), 'miniapp-codes', path.basename(file))) return [];
+  return [{ file, mediaType: ext === '.jpg' ? 'image/jpeg' : 'image/png' }];
+}
+
 // C6, C10: only read the full desktop and mobile screenshots inside the local draft.
 export function localPreviewImageFiles(value, stateDir) {
   const root = path.join(stateDir, 'site-drafts');
@@ -41,7 +57,10 @@ export function localPreviewImageFiles(value, stateDir) {
   return files;
 }
 
-function findCatalog(catalog, requestIndex, { mode, domain, query, service, effect, page, entity, action, channel, limit, ops, catalogRev, includeDetails }, exec) {
+function findCatalog(catalog, requestIndex, { mode, domain, query, service, effect, page, entity, action, channel, limit, offset, entryMode, entryGroup, ops, catalogRev, includeDetails }, exec) {
+  if (mode === 'miniapp') return JSON.stringify(findMiniappPages({ query: query || page, limit, offset, entryMode, entryGroup }));
+  if (entryMode || entryGroup) return 'entryMode 和 entryGroup 仅用于 mode="miniapp" 筛选小程序页面。';
+  if (offset !== undefined) return 'offset 仅用于 mode="miniapp" 分页浏览小程序页面。';
   const keyword = query?.trim() || '';
   const hasFilters = service !== undefined || effect !== undefined || page !== undefined || entity !== undefined || action !== undefined || channel !== undefined || limit !== undefined;
   const hasSearch = (mode ? query !== undefined : Boolean(keyword)) || hasFilters;
@@ -91,7 +110,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
   const outSpec = { schema: { type: 'object', additionalProperties: true }, render: (_a, v) => compactText(v) };
   // C1, C10: only attach the two locally captured page images as DSH attachment references.
   function renderWorkflow(args, value) {
-    if (!isLocalPreview(args, value)) return compactText(value);
+    if (!isLocalPreview(args, value) && !isCodePreview(args, value)) return compactText(value);
     const { previewImageAttachments = [], ...summary } = value;
     const blocks = compactText(summary);
     for (const attachment of previewImageAttachments) {
@@ -104,14 +123,14 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
   const defaultAssociation = exec => workbenchSessions?.get(exec?.agent?.id);
 
   async function withPreviewAttachments(args, value) {
-    if (!getAttachments || !isLocalPreview(args, value)) return value;
-    const fallback = { ...value, previewImageWarning: '截图未能附加到会话。请用 read_image 查看 screenshots 中的桌面和手机全页截图，确认效果后再写入。' };
+    if (!getAttachments || (!isLocalPreview(args, value) && !isCodePreview(args, value))) return value;
+    const fallback = { ...value, previewImageWarning: isCodePreview(args, value) ? '请通过图片文件或链接查看小程序码。' : '截图未能附加到会话。请用 read_image 查看 screenshots 中的桌面和手机全页截图，确认效果后再写入。' };
     try {
       const store = getAttachments();
       if (!store?.saveImages) return fallback;
-      const files = localPreviewImageFiles(value, ledger.stateDir);
+      const files = workflowImages(args, value, ledger.stateDir);
       if (!files.length) return fallback;
-      const refs = await store.saveImages(files.map(file => ({ data: fs.readFileSync(file), mediaType: 'image/png', name: path.basename(file) })));
+      const refs = await store.saveImages(files.map(({ file, mediaType }) => ({ data: fs.readFileSync(file), mediaType, name: path.basename(file) })));
       if (refs.length !== files.length || refs.some(ref => !ref?.attachmentId)) return fallback;
       return { ...value, previewImageAttachments: refs };
     } catch {
@@ -166,7 +185,11 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
         additionalProperties: false,
         properties: {
           domain: { type: 'string', description: '单独传一个概览中的准确域名取该域全表，例如 activity、member、expert、training、exam、approval、message。与关键词或筛选参数同用时只限定候选范围。' },
-          mode: { type: 'string', enum: ['domain', 'pages', 'details', 'index'], description: 'domain 取域全表，pages 按协会后台真实菜单/页面树浏览（可配 page），details 等价于传 ops，index 显式请求全库兜底。' },
+          mode: { type: 'string', enum: ['domain', 'pages', 'miniapp', 'details', 'index'], description: 'miniapp 离线查询小程序页面路径与参数，可传 query 名称、编号或路径。pages 浏览后台菜单，domain 取域全表，details 等价于 ops，index 显式请求全库兜底。' },
+          offset: { type: 'integer', minimum: 0, description: '仅供 mode="miniapp" 按 nextOffset 继续浏览。' },
+          entryGroup: { type: 'string', enum: ['observed', 'unobserved'], description: 'miniapp 复核批次，observed 为原有参数的 193 页，unobserved 为原空表的 95 页。' },
+          entryMode: { type: 'string', enum: ['reviewed', 'no_params', 'optional', 'required', 'context', 'special', 'relay', 'placeholder'],
+            description: 'miniapp 按入口筛选。依次为全部核对页、无需参数、有可选参数、需要参数、依赖前序流程、专用扫码、中转、占位。默认检索 288 页。' },
           ops: { type: 'array', minItems: 1, items: { type: 'string', minLength: 1 }, description: '从域表、页面树或候选中选出的准确操作 ID，也可直接填写已知 ID。' },
           catalogRev: { type: 'string', description: '选出 ops 时的目录版本，直接查已知 ID 可省略。' },
           query: { type: 'string', description: '补查用的业务原话、口语描述、关键词或接口路径。仅传空白 query 等同无参。' },
@@ -341,7 +364,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     },
     {
       name: 'xhy_workflow',
-      description: '批量任职导入 workflow.offer.import、按证书编号更新图片 workflow.cert.update_images、创建项目申报 workflow.declaration.project、MMS 虚构测试答卷 workflow.declaration.test、申报表 Word 导出验收 workflow.declaration.export。这些流程可用 stage=help 查看业务计划，先 preview，再用 runId 继续。其他组合工作流包括字段删除（workflow.field.remove_from_business_form / remove_apply_field / delete_from_source_pool）、管理员与单位管理员（workflow.admin.grant_branches / revoke_branches / revoke_all、workflow.company_admin.transfer）、审批组增量维护（workflow.approval_group.add_members / remove_members / create，区分个人组与单位组并做提交前防漂移核对）、轮播渠道操作（workflow.carousel.publish / set_status / delete）、线下支付单义审核（workflow.offline_pay.confirm / reject_for_edit / terminate）、会员统计与核对（workflow.member.reconcile / stats）、官网搭建闭环（workflow.site.inspect / local_preview / compose_apply / public_update / custom_module_save / preview）、SSL/COS/微信文章（workflow.ssl.deploy / cos.upload / article.convert / wechat.crawl）、改前快照（workflow.snapshot.list / restore）。单义安全工作流支持 xhy_read 返回的带类型对象句柄（handles）与线上状态 Diff 确认。',
+      description: '小程序路径查询 workflow.miniapp.resolve_page、生成二维码并下载 workflow.miniapp.generate_qrcode。传 query 页面名、pageId 或 path，指定 chamber/shId 或用当前协会，具体内容传 itemName 或 pageParams，分类传 categoryName，方形码用 codeType=qrcode。投票评选按 voteName、题目按 questionName、选项按 optionName，可单传或组合，无需 query 或编号。题目打开所属评选页，选项直达详情，路径不加 .html。批量任职导入 workflow.offer.import、按证书编号更新图片 workflow.cert.update_images、创建项目申报 workflow.declaration.project、MMS 虚构测试答卷 workflow.declaration.test、申报表 Word 导出验收 workflow.declaration.export。这些流程可用 stage=help 查看业务计划，先 preview，再用 runId 继续。其他组合工作流包括字段删除（workflow.field.remove_from_business_form / remove_apply_field / delete_from_source_pool）、管理员与单位管理员（workflow.admin.grant_branches / revoke_branches / revoke_all、workflow.company_admin.transfer）、审批组增量维护（workflow.approval_group.add_members / remove_members / create，区分个人组与单位组并做提交前防漂移核对）、轮播渠道操作（workflow.carousel.publish / set_status / delete）、线下支付单义审核（workflow.offline_pay.confirm / reject_for_edit / terminate）、会员统计与核对（workflow.member.reconcile / stats）、官网搭建闭环（workflow.site.inspect / local_preview / compose_apply / public_update / custom_module_save / preview）、SSL/COS/微信文章（workflow.ssl.deploy / cos.upload / article.convert / wechat.crawl）、改前快照（workflow.snapshot.list / restore）。单义安全工作流支持 xhy_read 返回的带类型对象句柄（handles）与线上状态 Diff 确认。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -352,7 +375,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
         },
       },
       output: { ...outSpec, render: renderWorkflow },
-      isParallelSafe: args => ['workflow.member.stats', 'member.stats', 'workflow.member.reconcile', 'member.reconcile', 'workflow.snapshot.list', 'snapshot.list', 'workflow.article.convert', 'article.convert', 'workflow.site.inspect', 'site.inspect', 'workflow.site.preview', 'site.preview'].includes(args?.name),
+      isParallelSafe: args => ['workflow.miniapp.resolve_page', 'miniapp.resolve_page', 'workflow.member.stats', 'member.stats', 'workflow.member.reconcile', 'member.reconcile', 'workflow.snapshot.list', 'snapshot.list', 'workflow.article.convert', 'article.convert', 'workflow.site.inspect', 'site.inspect', 'workflow.site.preview', 'site.preview'].includes(args?.name),
       timeoutMs: 300000,
       execute: wrapObj(async (args, exec) => {
         exec?.signal?.throwIfAborted?.();

@@ -27,6 +27,7 @@
   },
   "files": [
     "data/catalog.json",
+    "data/miniapp-pages.json",
     "dsh-plugin",
     "mcp",
     "skills",

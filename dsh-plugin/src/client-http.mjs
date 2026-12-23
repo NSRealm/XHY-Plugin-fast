@@ -9,6 +9,7 @@ import { withDefaultAssociation } from './workbench-sessions.mjs';
 import { catalogRequestPath, pathMatchesEntry } from './catalog.mjs';
 import { verifyTarget } from './verify-target.mjs';
 import { executeLocalStep } from './local-steps.mjs';
+import { bindMiniappCode } from './miniapp-workflows.mjs';
 
 function getByPath(obj, dotPath) {
   if (!dotPath) return obj;
@@ -994,6 +995,10 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
     // C4: a business parameter conflicting with the session selection must stop before snapshot reads or approval.
     if (ctx.authKind === 'admin') scopeAdminParams(input, ctx.session);
     let params = normalizeParams(spec.entry, structuredClone(input));
+    if (/^\/superAdmin\/chamber\/getWxCode$/i.test(spec.routePath.replace(/\/+/g, '/').replace(/\/$/, ''))) {
+      if (spec.opId !== 'super.chamber.getWxCode' || files) throw new Error('请用超管操作 super.chamber.getWxCode 生成页面二维码。');
+      params = await bindMiniappCode({ executeRead, executeReadDataset }, request, params, ctx.target);
+    }
     const fetchLive = async (liveOp, liveParams = {}) => {
       const liveSpec = resolveOperationSpec({ op: liveOp });
       assertNotInternalSecretPath(liveSpec.routePath);

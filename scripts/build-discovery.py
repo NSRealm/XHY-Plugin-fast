@@ -13,6 +13,8 @@ from catalog_enrichment import PROCESS_WORKFLOWS, enrich_catalog
 from frontend_usage import review_usage
 from source_review import READ_HANDLERS, SIDE_EFFECTS, SourceReview, executable, request_contract, signature
 from workflow_review import check_workflows, source_dirs
+from miniapp_pages import build_pages, miniapp_operations
+from miniapp_lookups import add_lookups
 
 # C13: replace legacy summaries that contradicted executable backend behavior or hid write side effects.
 SUMMARY_CORRECTIONS = {
@@ -160,6 +162,8 @@ patch = review / "v2-backend"
 console_key = Path("console-main (1)/console")
 java_key = Path("xhy-main (1)/xhy")
 java, console = source_dirs(source)
+miniapp_pages = build_pages(source, java, console)
+miniapp_ops = miniapp_operations(java)
 check_workflows(java, console)
 catalog_file = root / "data/catalog.json"
 
@@ -501,12 +505,12 @@ for e in index["entries"]:
         kind="endpoint", service="external", domain="system", effect="unknown", authOnly=True,
         summary="登录专用 "+e["path"], path=e["path"], pathKind="template" if "{" in e["path"] else "static",
         method=e["method"], encoding="form", verified=False, sig="(p?: Record<string, any>)", descriptionReviewed=True))
-wf_by_id = {x["id"]: i for i, x in enumerate(entries) if x.get("kind") == "workflow"}
-for wf in SAFE_WORKFLOWS + PROCESS_WORKFLOWS:
-    if wf["id"] in wf_by_id:
-        entries[wf_by_id[wf["id"]]] = wf
+entry_by_id = {x["id"]: i for i, x in enumerate(entries)}
+for op in SAFE_WORKFLOWS + PROCESS_WORKFLOWS + miniapp_ops:
+    if op["id"] in entry_by_id:
+        entries[entry_by_id[op["id"]]] = op
     else:
-        entries.append(wf)
+        entries.append(op)
 catalog["total"] = len(entries)
 api = defaultdict(list)
 for f in sorted((console/"src/api").rglob("*.js")):
@@ -556,6 +560,11 @@ for op in entries:
         op["effect"] = "read"
     issues = []
     matches = routes.get(k) or routes.get(("ANY", k[1]), [])
+    if name == "super.chamber.getWxCode":
+        if len(matches) != 1 or set(matches[0][1]["params"]) != {"shId", "path", "codeType"}:
+            raise ValueError("C13: 超管小程序码接口契约与当前源码不一致")
+        data["effectProof"] = {"kind": "file", "source": "SuperChamberService.createWxCode → WxQrCodeUtil → COS"}
+        data["sideEffects"] = ["file_upload"]
     if len(matches) == 1:
         f, meta = matches[0]
         data.update(meta)
@@ -566,7 +575,7 @@ for op in entries:
         if op["effect"] != "read":
             se = reviewer.detect_side_effects(name, row_obj, data.get("effectProof"))
             if se:
-                data["sideEffects"] = se
+                data["sideEffects"] = unique([*data.get("sideEffects", []), *se])
         if not meta["sourceChecked"]:
             issues.append("handler-drift")
         if op["effect"] == "read" and meta["writes"]:
@@ -845,5 +854,7 @@ def emit(catalog_file, text):
         temporary.unlink(missing_ok=True)
 
 
+add_lookups(miniapp_pages, entries, evidence, java, console)
 emit(catalog_file, json.dumps(catalog, ensure_ascii=False, separators=(",", ":")) + "\n")
+emit(catalog_file.with_name("miniapp-pages.json"), json.dumps(miniapp_pages, ensure_ascii=False, indent=2) + "\n")
 emit(catalog_file.with_name("unmatched-routes.json"), json.dumps(unresolved, ensure_ascii=False, indent=2) + "\n")

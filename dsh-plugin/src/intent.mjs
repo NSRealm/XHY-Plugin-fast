@@ -53,12 +53,18 @@ function isNegatedClause(compact) {
   return /别(?=[\u4e00-\u9fa5])/.test(masked);
 }
 
+// C5, C16: distinguish "给列表页生成码" from requests to look up an existing code or its path.
+export const VOTE_PAGE_RE = /投票评选|参评选项|(?:投票|评选).*?(?:题目|选项)|voteDetail|optionDetail/i;
+export const PAGE_CODE_RE = /(?:生成|制作|做成|做一?个|出一?个|创建|拿一?个|获取一?个).{0,60}(?:二维码|小程序码|QR码)|(?:小程序|页面|入口|路径|会刊|详情页|超管|协会简报|投票评选|参评选项|(?:投票|评选).{0,24}(?:题目|选项)).{0,24}(?:出码|生成码)|(?:二维码|小程序码|QR码)生成(?:$|小程序|链接)/i;
+const NO_PAGE_CODE_RE = /(?:不|别|禁止|不要|无需|勿|暂缓|只查|只看|仅查|仅看|只想知道|怎么|如何|是否|曾经|哪里|之前|昨天|上次).{0,12}(?:生成|制作|出码)|已(?:经)?生成|(?:生成|出码)(?:了|过|没有|了吗|了没|的二维码|的小程序码)|(?:只|仅)(?:需|要)?(?:查|看|核对)|[吗呢?？]$/;
+
 // C4: extract structured action categories from either positive or negated clauses so forbidden actions and missing positive write intent fail closed.
 export function extractActionTypes(text) {
   const raw = String(text || '').replace(/\s+/g, '');
   const actions = new Set();
   if (!raw) return actions;
   const s = raw.replace(PAST_OR_STATE_PREDICATE_RE, ' ').replace(FUTURE_DEFERRED_RE, ' ');
+  if (PAGE_CODE_RE.test(s) && !NO_PAGE_CODE_RE.test(s)) actions.add('create');
   const attrMutation = isFieldAttributeMutation(s);
   const lookingUpExportRecord = /(?:找一下|找下|找找|查找|查询|查一下|查下|查看|看下|看一下|看看|在哪|还能.{0,6}下载不|谁|昨天|前天|上周|上个月|上次|历史).{0,16}导出|导出(?:(?:那|这|哪)?(?:条|份|个))?(?:任务|记录|列表|历史|进度|状态|结果)|导出[^，,。；;！!？?]{0,14}(?:(?:那|这|哪)?(?:条|份|个))?任务/.test(raw);
   if (/导入模板|下载.*模板|空白.*模板|excel.*模板/i.test(s)) actions.add('template');
@@ -203,14 +209,20 @@ export function detectAction(query, positiveText, fullyNegated = false, positive
 
 // C4, C5: unified read-only query detector shared by discovery (catalog.mjs) and execution guard (verify-target.mjs).
 export function computeIsReadOnlyQuery(raw, intent) {
-  const q = String(raw || '').replace(/\s+/g, '');
+  let q = String(raw || '').replace(/\s+/g, '');
   if (!q) return false;
+  if (/二维码|小程序码|QR码|出码/i.test(q) && NO_PAGE_CODE_RE.test(q)) return true;
   if (intent.fullyNegated || intent.hasReadOnlyPositive || (Boolean(intent.negatedText) && !intent.hasPositiveWriteAction)) return true;
   if (IMPACT_INTENT_RE.test(q)) return true;
   if (/(?:不要|禁止|先不|别|不需要)(?:执行|直接)?(?:删除|移除|删掉|修改|提交|发证|颁发)|仅(?:查看|检查|查询)|只[查看]/.test(q)) return true;
   // Explicit export imperative (e.g. "按公司汇总这场活动报了几个人，给我导成 Excel") is a write export ONLY when not asking a question about past exports ("今天谁导出了会员名单", "昨天导出会员名单的那条任务", "上周导出的那份会员名单还能下载不").
   if (intent.positiveActions.has('export') && !STRONG_INTERROGATIVE_RE.test(q)) return false;
   if (HOW_TO_RE.test(q)) return !HOW_TO_ACTION_RE.test(q);
+  // C5, C16: in “查询页面路径并生成二维码” the lookup is a prerequisite. Keep all other question and negation checks.
+  if (!intent.negatedText && intent.positiveActions.has('create') && (VOTE_PAGE_RE.test(q) || /小程序|页面路径|填写页|详情页|列表页/.test(q))
+      && /(?:并|再|然后|后|[，,])(?:生成|制作)(?:方形|圆形)?(?:二维码|小程序码)[。！!]*$/.test(q)) {
+    q = q.replace(/查询|查一下|查下|查找|找一下|核对/, '');
+  }
   // Strong interrogative markers (哪几位/哪些/谁/在哪儿/结束没有/还能...不/找下/是否/有没有/吗/?/查看/查询/核对) force read-only unless paired with a clear non-read write imperative without a question ending.
   if (STRONG_INTERROGATIVE_RE.test(q)) {
     const endsAsQuestion = /[?？吗呢]$|(?:了)?没(?:有)?(?=$|[？?！!。，,])|(?:还能|能不能|能|可以|行|成|算|会|要|是)[^，,。；;！!？?]{0,10}不(?=$|[？?！!。，,])|在哪[儿里]?|何处|哪几|哪些|哪位|哪个|哪家|谁(?!能|要|来|去)|是什么|什么(?:状态|情况|结果|内容|占比|比例|字段|配置|栏目|模块|专家|原因)?|是否|有没有|查询|查一查|查一下|查下|查看|看下|看一下|看看|找一下|找下|找找|查找|列出|盘点|(?<![审复])核对(?!公)|核验|比对|对比/.test(q);

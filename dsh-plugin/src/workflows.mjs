@@ -16,6 +16,7 @@ import { createSiteWorkflows } from './site-workflows.mjs';
 import { createMemberReconcile } from './member-reconcile.mjs';
 import { createProcessWorkflows } from './process-workflows.mjs';
 import { createSafeWorkflows } from './safe-workflows.mjs';
+import { createMiniappWorkflows } from './miniapp-workflows.mjs';
 import { catalogRequestPath } from './catalog.mjs';
 import { SITE_PREVIEW_OPS, SITE_PREVIEW_PATHS } from './discovery.mjs';
 import { sitePreviewWrite } from './verify-target.mjs';
@@ -83,6 +84,7 @@ export function createWorkflowService({ http, ledger, catalog, credRoot, fetcher
   const memberReconcile = createMemberReconcile({ http, ledger });
   const processes = createProcessWorkflows({http, ledger, fetcher, injectedCOS});
   const safe = createSafeWorkflows({ http, ledger, catalog });
+  const miniapp = createMiniappWorkflows({ http, ledger, fetcher });
   async function memberStats({ chamber, shId, branchId, adminId, jobName = '', memberType = 0, includeAllLevels } = {}, chooseAssociation) {
     const wantAll = includeAllLevels === true || !String(jobName || '').trim();
     const jobsRes = await http.executeRead({ op: 'job.listV2', chamber, shId, branchId, adminId, params: {} }, chooseAssociation);
@@ -328,6 +330,9 @@ export function createWorkflowService({ http, ledger, catalog, credRoot, fetcher
   }
 
   async function run({ name, params = {}, requestApproval, signal, defaultAssociation }, chooseAssociation) {
+    const page = /^(?:workflow\.)?miniapp\.(resolve_page|generate_qrcode)$/.exec(name);
+    if (page) return miniapp(page[1] === 'generate_qrcode', withDefaultAssociation(params, defaultAssociation, 'admin'),
+      { chooseAssociation, requestApproval, signal });
     if (name === 'workflow.member.reconcile' || name === 'member.reconcile') {
       return memberReconcile.reconcile(withDefaultAssociation(params, defaultAssociation, 'admin'), chooseAssociation, defaultAssociation, signal);
     }

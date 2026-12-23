@@ -26,7 +26,7 @@ def source_dirs(bundle=None):
 # C13: 保留请求路径字符串，忽略注释里的请求。
 def source_text(file):
     return re.sub(r'''//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60''',
-                  lambda m: " " if m[0].startswith("/") else m[0], file.read_text("utf-8-sig"), flags=re.S)
+                  lambda m: " " + "\n" * m[0].count("\n") if m[0].startswith("/") else m[0], file.read_text("utf-8-sig"), flags=re.S)
 
 
 def check_workflows(java, console):

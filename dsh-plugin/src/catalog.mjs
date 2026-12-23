@@ -542,6 +542,11 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
       return true;
     }
     if (exact) return matchesFilters(exact) ? { totalMatched: 1, items: [exact] } : { totalMatched: 0, items: [] };
+    if (/^(?:\/?superAdmin\/chamber\/|superAdmin\s+chamber\s+)?getWxCode$/i.test(qStr) && service !== 'admin') {
+      const items = ['super.chamber.getWxCode', 'workflow.miniapp.generate_qrcode', 'sms.getWxCode']
+        .map(id => byId.get(id)).filter(item => item && matchesFilters(item));
+      return { items: items.slice(0, k), totalMatched: items.length };
+    }
     if (field) {
       // C4: explicitly block conflict when a business-form/local-scope task is combined with entity="source_pool_field".
       if (entityLower === 'source_pool_field' && field.targetScope === 'business_form') {

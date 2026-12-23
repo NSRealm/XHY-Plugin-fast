@@ -43,6 +43,7 @@ DOMAIN_REASSIGN_BY_PREFIX = {
 }
 
 ENTITY_LABELS = {
+    "miniapp_page": "小程序页面路径与二维码",
     "assoc_admin": "协会后台管理员与角色权限",
     "company_admin": "单位/企业管理员",
     "source_pool_field": "源字段池字段",
@@ -95,6 +96,17 @@ ENTITY_LABELS = {
 
 # C4, C13: explicit verified facets, entities, and blast-radius scopes for all 27 built-in workflows.
 WORKFLOW_METADATA = {
+    "workflow.miniapp.resolve_page": {
+        "entity": "miniapp_page",
+        "facets": {"actor": "admin", "action": "read", "actions": ["read"], "channel": "miniapp"},
+        "scope": {"level": "association", "cardinality": "single"},
+    },
+    "workflow.miniapp.generate_qrcode": {
+        "entity": "miniapp_page",
+        "facets": {"actor": "super", "action": "create", "actions": ["create"], "channel": "miniapp"},
+        "scope": {"level": "association", "cardinality": "single"},
+        "sideEffects": ["file_upload"],
+    },
     "workflow.member.stats": {
         "entity": "member",
         "facets": {"actor": "admin", "action": "read", "actions": ["read"]},
@@ -863,6 +875,8 @@ def reclassify_domain(op):
 
 def infer_entity(op, ev):
     op_id = op.get("id", "")
+    if op_id == "super.chamber.getWxCode":
+        return "miniapp_page"
     if op_id in WORKFLOW_METADATA:
         return WORKFLOW_METADATA[op_id]["entity"]
 

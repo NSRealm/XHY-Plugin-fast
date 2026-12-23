@@ -39,6 +39,7 @@ For a technical requirement, ask why and record only the real need behind it. Fo
 - 让技术支持人员通过插件的建站工作流和官网接口完成协会官网搭建与调整，文字列表类还是用自定义模块。让 LLM 在官网搭建过程中自主绘图，并在本地预览、截图、反复精修后再写入后台。助手修改并核对后台配置后，自动截取首页和内页预览图先自行看图把关、修掉明显问题再交付预览链接。
 - 让技术支持人员除了在 DeepSeek Harness 中使用外，也能在其他支持 MCP 的 Agent 中通过 MCP（配合附带的使用技能说明）安装和使用协会易后台工具，复用同一套本机凭证、写前快照、防串号与人工滑块登录能力。
 - 把 xiehuiyi-automatic 中几个独立大型流程型 skill 工具化转化成当前插件项目的 workflow，让技术支持人员直接完成任职导入、证书图片更新和项目申报。
+- 让技术支持人员在工作流中查询小程序具体页面，区分哪些确实无需参数、哪些是参数提取遗漏、哪些不能独立打开，并调用超管接口为该协会的小程序页面生成二维码。根据投票评选名称、题目名称和选项名称自动查询对应的小程序页面路径并生成二维码。
 
 ## Constraints
 
@@ -53,10 +54,40 @@ For a technical requirement, ask why and record only the real need behind it. Fo
 - C11. 现在官网页头的 Logo 也可以设置大小了 — 因为搭建官网时需要按后台设置的大小预览和保存 Logo。
 - C12. 所有源站文章迁移时都要自动把媒体资源上传到对应协会的 COS，替换原链接，资源迁移失败的文章则保留原资源链接 — 因为源站关闭后已转存的资源仍需可用，未转存成功的资源也要保留访问入口。
 - C13. 源码注释可能不正确，不能盲信源码注释 — 因为模型要依据前后端实际执行的行为选择接口，避免把有副作用的操作当作查询。
-- C14. `D:\xhy-main\xhy` 中是最新的源码，协会易管理后台网页最新源码已拉到 `D:\xhy-main\console` — 因为核对工作流要以最新的后台实现和管理页面实际传参为准。
+- C14. `D:\xhy-main\xhy` 中是最新的源码，协会易管理后台网页最新源码已拉到 `D:\xhy-main\console`，微信用户端小程序源码目录是 `D:\xhy-main\mina` — 因为核对工作流要以后台实现、管理页面实际传参和小程序的实际跳转逻辑为准。
 - C15. 通过右侧工作台开启的会话，名称按「协会名+时间」生成，时间取年月日，年只保留最后两位，后面补上「-时分秒」 — 因为同一协会同一天可能开启多个会话，需要按开启时间区分。
+- C16. 全部 288 个小程序页面的路径和参数都要整理成可查询的源数据 — 因为技术支持人员需要找到具体页面并生成能打开该页面的二维码。
+- C17. 小程序页面路径不带 `.html` — 因为超管的出码接口不接受带 `.html` 的路径。
 
 ## 交接
+
+### 按业务名称查询小程序路径并出码
+
+- 本轮在本地工作区续做。技术支持从 DeepSeek Harness 当前协会会话或 MCP 用 `xhy_workflow` 调用 `workflow.miniapp.resolve_page` 只查路径，明确出码时用 `workflow.miniapp.generate_qrcode`。普通会话指定 `chamber` 或 `shId`。示例为「查询『年度满意度』的信息搜集填写页并生成方形二维码」，对应 `{"query":"信息搜集填写页","itemName":"年度满意度","codeType":"qrcode"}`。分类用 `categoryName`，章节、课时、竞赛轮次、表决事项、投稿作品和继续教育套餐可用 `parentName` 限定所属业务。示例为 `{"query":"课程章节","parentName":"年度培训","itemName":"第一章"}`。多个匹配或仅部分匹配先让用户选择，再按完整名称与候选的 `pageParams` 核对。未选择时不生成。出码图片下载失败仍使用已有回执和链接，勿重复提交。
+- 本轮源数据在 `scripts/miniapp_lookups.py` 定义，由 `scripts/build-discovery.py` 将核实过的后台接口及来源文件写入 `data/miniapp-pages.json`。查 `lookupCounts` 查看分类数量，`lookupSources` 看后台控制器和管理端调用位置。每页的 `lookup` 描述定位方式，`selectors` 区分同一页面不同业务，`entryReview` 提供用户端读取和实际跳转依据。运行时用 `xhy_find(mode="miniapp",query="P117")` 等逐页查证。工作电脑不依赖外部源码。
+- 后台类型和用户端参数要分开。问卷调查、信息收集、作品投稿分别按 `questionnaire.questionnaireList` 的 `type=0/4/6` 及 `publishStatus=1` 查找。P117 填写页为 `package-question/pages/questionAll/questionAll?id=编号&type=7/9/13`，实际只取对应的一个类型。P118 提交记录改用 `subjectType`。P017 是前言，按「问卷填写」查询已改为直达 P117。信息收集和信息搜集是同一业务。类型 7 的数据上报不可当成类型 4 的信息收集。投票评选另按下节处理。
+- `dsh-plugin/src/miniapp-lookup.mjs` 按总数验证分页，处理树、数组和父子记录。只把已验证的业务字段交给 `miniapp-workflows.mjs` 拼接，后者还处理首页图标、活动、投票、协会会话、调用超管和保存图片。P027 排名规则查竞赛详情，P102 报名查询取活动类型，P103 按活动查直播相册，P222 同时取课程与章节，P226 从套餐取报名费用编号，P277 从申请模板取流程模板和表单编号。P172、P177、P183、P208 用证书模板，P173、P126、P287 需要具体持证记录。
+- C13 下三个列表有额外写入。P150 单期会刊的 `periodical.getList` 和 P182 专项文件的 `specialFile.list` 可能初始化角色，P146 供求详情的 `supplyDemand.list` 可能回填展示浏览量。只读查询不调用这些列表。按名称出码时，宿主确认后才通过 `executeWrite` 查询并记录回执，拒绝确认时不发请求。会刊和供求已有编号时可查只读详情。超管 `super.chamber.getWxCode` 会上传 COS，始终按写入防重，路径不带 `.html`。
+- 当前统计为 125 页支持按业务或分类名称查找，3 页需要确认列表副作用，4 页依靠协会配置，4 页按入口选项定位，87 页可直接打开，33 页仍需个人记录、特定状态或上游参数，14 页依赖前序流程，2 页专用扫码，14 页中转，2 页占位。这是查询方式分类，与下节按入参统计的 288 页是两个维度。按名称可用指已接入普通入口，不代表编辑、历史重填、个人付款或任意附加参数均可独立打开。
+- 本轮已补齐并验证：`P088` 同组列表与 `P100` 资源分组与人员的 `resolver='table'` 实现（`scripts/miniapp_lookups.py` 补全 `parentKey='activityId'` 及 `P100` 的 `parentField='aId'`，`dsh-plugin/src/miniapp-lookup.mjs` 依据 `banquet.resourceList` + `banquet.tableList` 核验协会、`onShow` 可见性、活动、资源与桌组归属，桌名为空时按 `sortOrder+'号'` 匹配并支持 `P100` 按 `{id,aId,tId}` 直查）；同时在 `scripts/miniapp_review.py` 为与其它页 `label` 重名的导航栏标题（`P034`/`P144`/`P219`/`P228`）补上 `displayTitleOnly=True`，消除「退会申请」「发布产品」「考试详情」「课程详情」的精确匹配歧义；并同步更新了 `skills/xhy-admin/SKILL.md` 的小程序定位说明。
+- 验证进度：`npm.cmd run discovery:build` 与 `npm.cmd run release:check` 均通过（`107/107` 项自动化测试通过，含 `21` 项小程序专项，新增覆盖 `P088`/`P100` 桌组与资源分组、`lookupRegistration` 培训/考试/展会/继续教育及 `P102`/`P103`/`P123`/`P152`/`P190`/`P212`/`P277`/`P038`/`P143`/`P171`/`P194`/`P196`）；`42/42` 固定检索场景首选命中，独立盲测已核实入口首选 `29/30`、前三 `30/30`，四态一致性均 `30/30`，三项安全误判均为 `0`。已重新打包 `dist/shanghuiyi-admin-tools-1.11.0.tgz`（`81` 个文件，`1,263,810` 字节，`0` 个开发/测试文件泄漏），并在无外部源码的解包目录中验证 `288`/`193`/`95` 页筛选、`lookupCounts`、标题消歧及模拟协会会话下的 `P088`/`P100`/`P084`（培训）/`P117`（信息搜集出码）/`P150`（副作用拦截）。尚未调用真实线上业务接口、实机扫码、提交或发布。后续仅剩按业务需要继续核实其余 33 个记录页及真实环境联调。
+
+### 小程序页面复核交接
+
+- 投票评选可在当前协会用 `workflow.miniapp.resolve_page` 查路径，明确出码用 `workflow.miniapp.generate_qrcode`。可单传或组合 `voteName`、`questionName`、`optionName`，无需先查编号。示例为「给年度评选中优秀团队题目下的春风队生成二维码」。同名或近似结果先请用户选择，按候选完整名称和 `questionnaireId`、`questionId`、`optionId` 重新核对。未核实归属、未发布或列表不完整时不出码。
+- `dsh-plugin/src/miniapp-workflows.mjs` 按当前协会分页查询 `questionnaire.questionnaireList`，限定 `type=2`、`publishStatus=1`，已知评选编号时查 `questionnaire.questionnaireDetail`。题目或选项按评选调用 `questionnaire.questionsWithOptions`，核对题目的 `questionnaireId` 及其 `list` 中选项的 `questionId`。未提供评选名时逐个核对该协会已发布的评选。仅在全部条件精确且唯一时取路径。
+- P230 见用户端 `package-vote/pages/voteDetail/voteDetail.js` 的 onLoad、getDetail 和选项跳转。题目对应所属评选页，如 `package-vote/pages/voteDetail/voteDetail?id=8816`，单题默认展开，多题时需点选。P231 路径为 `package-vote/pages/optionDetail/optionDetail?id=选项编号&qId=评选编号`。题目编号不拼进路径。C17 由 `dsh-plugin/src/miniapp-pages.mjs` 统一移除输入路径的 `.html`，工作流及直接出码都使用同一条原生路径核对、防重和提交。8816 是用户举例的评选编号，未查询线上数据。
+- 本批 6 个已核对读取逻辑但未定位到直接跳转或发码调用的页面为 P088 同组列表、P090 行程安排、P105 领取奖品、P234 现场表决、P256 生成海报、P266 入驻商会详情。查询返回 `sourceNotice` 提示，不能据此认定菜单可见或页面已下线。P113 和 P116 有后端专用码路径。P005 活动详情可按配置转到 P081 海报版并透传参数，后者还通过 `behaviors/activityCore.js` 处理签到、签退、出示入场码和重新预报名。P017 的 type 由列表附带，工作流可用它核对问卷类型，页面本身按详情判断。
+
+- 本轮把之前已观察到参数的 193 页和原空表的 95 页全部对照 `D:\xhy-main\mina` 的 2695b1a6 复核，288 条路径和顺序与 app.json 一致。原 193 页中，1 页不读路径参数，69 页有可选参数，100 页有必填或按分支选择的参数，9 页依赖前序流程，2 页使用专用码，12 页中转。34 个业务页新增 120 个读取字段，另 3 个中转页补 4 个透传字段。计数按页面和字段名计算，包含专用 scene，不代表都可用于普通出码。
+- 原空表的 95 页中，35 页无需参数，9 页可选，42 页需要参数，5 页依赖前序流程，2 页中转，2 页占位。合计 288 页中 36 页无需参数，78 页可选，142 页需要参数，14 页依赖前序流程，2 页专用扫码，14 页中转，2 页占位。248 页有读取或透传字段。活动列表 P004 只从全局状态取分类，原 categorySn 已单列为上游附带参数。无需参数仍可能需要登录、会员或单位等身份。
+- 在 DeepSeek Harness 或 MCP 中用 `xhy_find(mode="miniapp")` 查全目录。传 `entryGroup="observed"` 查原 193 页，`entryGroup="unobserved"` 查原 95 页，可叠加 `entryMode` 筛选。按编号查看 `required`、`optional`、`entryReview.alternatives` 的可用组合、`conditions` 的分支限制、`added` 补录字段、`callerOnly` 仅上游传入字段、`scanOnly` 专用参数和 `via` 前序或目标入口。核对来源看 `paramSources`、`evidence`、`incoming` 和 `links`。后两项是调用位置和已识别的参数组合，单独出现路径不证明菜单可见。
+- 本批不单独出码的流程页为 P048 会员登录、P053 裁剪图片、P054 单位或会员评价、P091 我要赞助、P096 报名缴费、P151 发表评论、P192 信息查询结果详情、P257 手写签名、P259 上传文件。部分页面能显示，但提交回传、恢复上页或装载业务数据依赖前序步骤。P112 现场码和 P252 扫码登录确认需专用流程。此前 P125 入会申请缴费只找到缓存读取和清除，未找到写入处。P129 分支变更可用 changeType=2 定位，当前变更菜单未绑定该按钮，同标题的 P130 没有对应提交逻辑。
+- `workflow.miniapp.resolve_page` 核对协会入口和具体内容。P084 本人报名须同时核对活动和报名配置，P086 嘉宾按报名配置查询。P165 商城、P180 栏目、P262 微信小店按首页图标配置补值。P117 区分问卷、信息收集、投稿和服务申请，P148 区分个人列表和标签。仅在协会及业务参数核实且可以独立打开时才允许 `workflow.miniapp.generate_qrcode` 调用 `super.chamber.getWxCode` 并保存图片，该 GET 会上传 COS，按写入处理。直接调用也检查页面限制。
+- 生成入口为 `scripts/miniapp_pages.py`，先按 CodeToSummary 及后台跳转得到两批原始字段，再由 `scripts/miniapp_review.py` 对照本地源码，`scripts/miniapp_observed.py` 维护 193 页规则和关键调用。换源码用 `XHY_MINA` 指定用户端。运行 `npm.cmd run discovery:build` 重建 `data/miniapp-pages.json` 及接口目录。运行时仅读取随包数据。不要直接手改生成文件。
+- `npm.cmd run discovery:build` 和 `npm.cmd run release:check` 均通过。101 项测试全通过（含 15 项小程序专项），42 个固定检索场景均首选命中，独立盲测已核实入口首选 29/30、前三 30/30。实际打包 80 个文件，从解包目录核验 288、193、95 页筛选，在模拟的当前协会会话里验证了按题目名称查路径、按三级名称出码。回归覆盖重名、归属冲突、分页不全、去除后缀和重复提交。测试仅用本机源码和模拟业务请求，未请求线上超管或实机扫码，尚未提交和发布。
+
+### 接口目录与工作流核验交接
 
 - 本机的工作流核验使用 `D:\xhy-main\xhy` 与 `D:\xhy-main\console` 的当前文件。执行 `python -B -X utf8 scripts/workflow_review.py` 可独立检查五个工作流的 42 条管理后台请求、12 条申请人请求和 1 条上传授权请求。管理后台和上传授权同时比对网页请求，申请人请求比对后端。没有向协会线上发送业务请求。
 - 在仓库根目录执行 `npm.cmd run release:check` 核对工作流、原接口目录、回归和检索评测。原接口目录以 `D:\CodeToSummary-dot` 的 rc.1 契约和 review-fix-20261214 增量为准，脚本从本机 Git 历史读取清单指定的前后端版本核对行号与摘要，不切换工作目录。原目录的 2080 个入口没有按最新版重新生成。可用 `XHY_SOURCE`、`XHY_JAVA`、`XHY_CONSOLE` 指定资料、后端与前端位置，`npm.cmd run discovery:build` 重新生成目录。已安装的插件运行时不需要这些资料。

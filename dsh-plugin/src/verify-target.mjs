@@ -612,6 +612,17 @@ export async function verifyTarget({ spec, params, ctx, ledger, catalog, request
   if (found?.readOnly) stop('只读核查任务不能执行写操作。');
   // C4, C5: independently verify actor, action direction, channel, and unmatched-route constraints on ALL writes.
   if (intent) assertFacetCompatible(entry, intent, found);
+  // C4, C5, C16: hold the same association/page lock for direct and workflow requests until the ledger is settled.
+  if (entry?.id === 'super.chamber.getWxCode') {
+    if (found?.fieldGuide || found?.routed && !found.items.some(item => item.id === entry.id)) stop('待生成的小程序码与业务任务不一致。');
+    if (intent?.negatedText || intent?.forbiddenActions.has('create')) stop('任务中包含禁止生成的要求。');
+    const reservation = {
+      ownerToken: crypto.randomUUID(),
+      scopeKey: ledger.computeKey({ service: spec.service, shId: ctx.target.shId, path: spec.routePath, method: spec.method, params }),
+    };
+    if (!ledger.reserveWriteReceipt(reservation).ok) stop('正在为该协会生成同一页面的二维码，请等待已有请求完成。');
+    return reservation;
+  }
   if (!rule && !/\/(?:batch)?(?:delete|remove)/i.test(path)) {
     if (found?.routed && found.items[0]?.path !== entry?.path) stop('待执行接口与业务任务不一致。');
     if (found?.fieldGuide && found.items[0]?.path !== entry?.path) stop('待执行接口与字段任务不一致。');
