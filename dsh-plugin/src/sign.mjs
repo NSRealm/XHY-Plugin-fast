@@ -175,7 +175,7 @@ export function buildSignedRequest({ service = 'admin', authKind, method = 'GET'
   } else if (resolvedAuth === 'mms') {
     scopedParams = scopeMmsParams(params, session);
     headers.Authorization = 'Bearer ' + session.token;
-    headers['Z-TOKEN'] = session.zToken;
+    if (session.zToken) headers['Z-TOKEN'] = session.zToken;
     headers.Origin = MMS_ORIGIN;
     headers.Referer = MMS_ORIGIN + '/';
     if (session.userAgent) headers['User-Agent'] = session.userAgent;

@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { promptMobileDialog, promptSuperCredentialDialog, parseLosslessJson } from './dpapi.mjs';
-import { ADMIN_ORIGIN, MMS_ORIGIN, encodeParams, signParams } from './sign.mjs';
-import { maskMobile, publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
+import { ADMIN_ORIGIN, MMS_ORIGIN, signParams } from './sign.mjs';
+import { maskMobile, normalizeMmsSession, publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -81,33 +81,31 @@ async function captureAdminPage(page) {
 async function captureMmsPage(page) {
   const url = new URL(page.url());
   if (url.origin !== MMS_ORIGIN || /^#\/login(?:[/?]|$)/.test(url.hash)) return null;
-  return page.evaluate(() => {
+  const raw = await page.evaluate(() => {
     const vm = document.querySelector('#app')?.__vue__;
     const current = vm?.$store?.getters['identity/currentIdentity'];
     const ls = window.Vue?.ls;
     const token = ls?.get('authorization');
-    const zToken = ls?.get('z_token');
-    if (!current?.shId || !current?.userId || !token || !zToken) return null;
-    const version = Array.from(document.scripts).map(s => s.src).find(s => s.includes('/mms-vue/'))?.match(/\/mms-vue\/([^/]+)\//)?.[1];
-    if (!version) return null;
+    if (!current?.shId || !current?.userId || !token) return null;
+    const version = Array.from(document.scripts).map(s => s.src).find(s => s.includes('/mms-vue/'))?.match(/\/mms-vue\/([^/]+)\//)?.[1] || '';
     const user = current.userInfo?.memberUser || {};
     return {
       schema: 1,
       kind: 'mms',
       token,
-      zToken,
       version,
-      shId: String(current.shId),
-      userId: String(current.userId),
-      memberId: String(current.memberId ?? '0'),
-      offerId: String(current.offerId ?? '0'),
-      companyId: String(current.companyId ?? '0'),
-      level: String(current.level ?? '0'),
+      shId: current.shId,
+      userId: current.userId,
+      memberId: current.memberId,
+      offerId: current.offerId,
+      companyId: current.companyId,
+      level: current.level,
       chamberName: current.chamberInfo?.name || current.chamberInfo?.shortName || '',
       username: user.username || '',
       userAgent: navigator.userAgent,
     };
   }, undefined, undefined, false);
+  return normalizeMmsSession(raw);
 }
 
 export function createAuthService({
@@ -349,6 +347,9 @@ export function createAuthService({
           if (stable >= 2) {
             if (candidate.shId !== targetShId) throw new Error('MMS 登录协会与目标不符，未保存。');
             if (verifyMmsOnline) await verifyMmsOnline(candidate);
+            // C4: the applicant can switch identities while the online check is running.
+            const after = await captureMmsPage(page);
+            if (!after || JSON.stringify(after) !== key) throw new Error('MMS 身份在核验期间变化，未保存会话。');
             candidate.loginMobile = resolvedMobile.mobile;
             candidate.savedAt = new Date().toISOString();
             const saved = credStore.saveMmsSession(candidate);
@@ -360,7 +361,7 @@ export function createAuthService({
         }
         await new Promise(r => setTimeout(r, 800));
       }
-      throw new Error('等待 MMS 登录超时，未保存新会话。');
+      throw new Error('等待 MMS 登录超时，未保存新会话。请确认已在临时窗口完成登录并选定申请人身份。');
     } finally {
       await browser.close();
     }

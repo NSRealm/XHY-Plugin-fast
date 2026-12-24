@@ -49,15 +49,20 @@ export function createRuntime({ credRoot, stateDir, catalogFile, fetcher, protec
       session: s,
       onExpired: () => {},
     }),
-    verifyMmsOnline: s => http.dispatchRaw({
-      service: 'mms',
-      method: 'GET',
-      encoding: 'query',
-      routePath: '/mms/my/userInfo',
-      params: { shId: s.shId, userId: s.userId, memberId: s.memberId === '0' ? '' : s.memberId, offerId: s.offerId === '0' ? '' : s.offerId },
-      session: s,
-      onExpired: () => {},
-    }),
+    verifyMmsOnline: async s => {
+      const { data } = await http.dispatchRaw({
+        service: 'mms',
+        method: 'GET',
+        encoding: 'query',
+        routePath: '/mms/my/userInfo',
+        params: { shId: s.shId, userId: s.userId, memberId: s.memberId === '0' ? '' : s.memberId, offerId: s.offerId === '0' ? '' : s.offerId },
+        session: s,
+        onExpired: () => {},
+      });
+      if (String(data?.memberUser?.shId) !== s.shId || String(data?.memberUser?.id) !== s.userId) {
+        throw new Error('MMS 在线核验未能确认当前协会和申请人身份，未保存会话。');
+      }
+    },
   });
   const workflows = createWorkflowService({ http, ledger, catalog, credRoot: credStore.credRoot, fetcher, COS, launchBrowser });
   return { catalog, credStore, ledger, http, authService, workflows, chamberDirectory, workbenchSettings, workbenchSessions };

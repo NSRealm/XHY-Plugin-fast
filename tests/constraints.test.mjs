@@ -1742,6 +1742,94 @@ test('C2, C4, C6: shares canonical ordinary and super credentials, blocks retire
   assert.equal(mmsRequest.init.headers['Z-TOKEN'], mms.zToken);
 });
 
+// C2, C3, C4, C6: run the login callbacks against a temporary MMS page with the current Vue storage format.
+function mmsLoginFixture(t, onVerify) {
+  const { dir, credRoot, stateDir, fakeProtect } = makeTempEnv();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const current = { shId: 806, userId: '999999999999999999', memberId: '', offerId: '', companyId: '', level: 3 };
+  const events = [];
+  let url;
+  const vm = {
+    xhId: '806', mmsLoginConfig: 2, mobileCountDown: 0,
+    clickGetVerifyCode() { events.push('send'); },
+    clickLoginByVerifyCode() {
+      assert.equal(this.mobileCode, '123456');
+      events.push('login');
+      this.$store = { getters: { 'identity/currentIdentity': current } };
+      url = 'https://mms.xiehuiyi.com/#/dashboard/home';
+    },
+  };
+  const app = { __vue__: vm };
+  const world = {
+    document: { querySelectorAll: () => [app], querySelector: () => app, scripts: [{ src: '/mms-vue/5.11.0/js/app.js' }] },
+    window: { Vue: { ls: { get: key => key === 'authorization' ? 'fixture-applicant' : null } } },
+    navigator: { userAgent: 'fixture-browser' },
+  };
+  const run = (fn, arg) => runInNewContext(`(${fn})(arg)`, { ...world, arg });
+  const page = {
+    goto(value) { url = value; }, url: () => url, isClosed: () => false,
+    evaluate(fn, arg, options, isolated) {
+      assert.equal(isolated, false);
+      return run(fn, arg);
+    },
+    async waitForFunction(fn, arg) {
+      if (run(fn, arg)) return;
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(events, ['send']);
+      events.push('sms-confirmed');
+      vm.mobileCountDown = 60;
+      assert.ok(run(fn, arg));
+    },
+  };
+  const runtime = createRuntime({
+    credRoot, stateDir, protectFn: fakeProtect,
+    launchBrowser: async () => ({
+      newContext: async () => ({ newPage: async () => page }),
+      isConnected: () => true, close() { events.push('close'); },
+    }),
+    fetcher: async (address, init) => {
+      const request = new URL(address);
+      events.push(request.pathname);
+      if (request.pathname === '/superAdmin/smsCode') return Response.json({ errno: 0, data: '123456' });
+      assert.equal(request.pathname, '/mms/my/userInfo');
+      assert.equal(init.headers.Authorization, 'Bearer fixture-applicant');
+      assert.ok(!Object.hasOwn(init.headers, 'Z-TOKEN'));
+      const memberUser = { shId: current.shId, id: current.userId };
+      onVerify?.(current, memberUser);
+      return Response.json({ errno: 0, data: { memberUser } });
+    },
+  });
+  runtime.credStore.saveSuperSession({ token: 'fixture-super' });
+  const login = () => runtime.authService.loginMms({ shId: '806', mobile: '13900000000', loginTimeoutMs: 4000 });
+  return { runtime, events, login };
+}
+
+test('C2 C3 C6: MMS login persists a single authorization after closing the temporary page, including empty role IDs', async t => {
+  const { runtime, events, login } = mmsLoginFixture(t);
+  const result = await login();
+  assert.equal(result.status, 'logged_in');
+  assert.deepEqual(events, ['send', 'sms-confirmed', '/superAdmin/smsCode', 'login', '/mms/my/userInfo', 'close']);
+  const auth = createXhyTools(runtime).find(tool => tool.name === 'xhy_auth');
+  const status = await auth.execute({ action: 'status', kind: 'mms', shId: '806' });
+  assert.deepEqual(status.mms.items, [result.identity]);
+  assert.doesNotMatch(JSON.stringify({ result, status }), /fixture-applicant|fixture-super|123456|13900000000/);
+  const { session } = runtime.credStore.resolveMmsSession({ shId: '806', userId: '999999999999999999', memberId: '0', offerId: '0', companyId: '0', level: '3' });
+  assert.equal(session.token, 'fixture-applicant');
+  assert.equal(runtime.credStore.expireMmsSession(session), true);
+  assert.throws(() => runtime.credStore.resolveMmsSession({ shId: '806' }), { code: 'MMS_EXPIRED' });
+});
+
+test('C4: MMS login does not save a different applicant or a role switched during verification', async t => {
+  await Promise.all([
+    [(page, user) => { user.id = '1002'; }, /在线核验/],
+    [page => { page.memberId = '42'; }, /核验期间变化/],
+  ].map(async ([change, reason]) => {
+    const { runtime, login } = mmsLoginFixture(t, change);
+    await assert.rejects(login, reason);
+    assert.equal(runtime.credStore.listMms({ includeExpired: true }).total, 0);
+  }));
+});
+
 test('C3: repository contains zero slider CAPTCHA solving or bypass code', () => {
   assert.equal(fs.existsSync(path.join(ROOT, 'captcha-slider.cjs')), false);
   const authCode = fs.readFileSync(path.join(ROOT, 'dsh-plugin/src/auth-login.mjs'), 'utf8');

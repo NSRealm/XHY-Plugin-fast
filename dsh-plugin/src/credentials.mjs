@@ -133,6 +133,29 @@ function normalizeSuperSession(raw) {
   return { schema: 1, token: raw.token, savedAt: raw.savedAt, expired: Boolean(raw.expired) };
 }
 
+// C2, C4: MMS uses empty strings for absent roles. The encrypted store uses six numeric key parts.
+const MMS_ID_FIELDS = ['shId', 'userId', 'memberId', 'offerId', 'companyId', 'level'];
+
+export function normalizeMmsSession(raw) {
+  if (raw?.kind !== 'mms' || typeof raw.token !== 'string' || !raw.token.trim()) return null;
+  const session = { ...raw };
+  for (const field of MMS_ID_FIELDS) {
+    let value = raw[field];
+    if (value == null || value === '') {
+      if (field === 'shId' || field === 'userId') return null;
+      value = '0';
+    }
+    if (typeof value !== 'string' && !Number.isSafeInteger(value)) return null;
+    if (!/^\d+$/.test(String(value))) return null;
+    session[field] = String(value);
+  }
+  return session;
+}
+
+function mmsSessionKey(session) {
+  return MMS_ID_FIELDS.map(field => session[field]).join('_');
+}
+
 export function maskMobile(mobile) {
   const s = String(mobile || '');
   return /^1\d{10}$/.test(s) ? `${s.slice(0, 3)}****${s.slice(-4)}` : '';
@@ -558,9 +581,8 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     const parsed = readDpapiJsonBatchCached(files, protectFn);
     const out = [];
     for (let i = 0; i < parsed.length; i++) {
-      const s = parsed[i];
-      if (!s || s.kind !== 'mms' || !s.shId || !s.userId || !s.token || !s.zToken) continue;
-      out.push({ file: files[i], session: { ...s, shId: String(s.shId), userId: String(s.userId), memberId: String(s.memberId ?? '0'), offerId: String(s.offerId ?? '0'), companyId: String(s.companyId ?? '0'), level: String(s.level ?? '0') } });
+      const session = normalizeMmsSession(parsed[i]);
+      if (session) out.push({ file: files[i], session });
     }
     return out;
   }
@@ -600,20 +622,15 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
   }
 
   function saveMmsSession(session) {
-    const s = {
+    const s = normalizeMmsSession({
       schema: 1,
-      kind: 'mms',
       ...session,
-      shId: String(session.shId),
-      userId: String(session.userId),
-      memberId: String(session.memberId ?? '0'),
-      offerId: String(session.offerId ?? '0'),
-      companyId: String(session.companyId ?? '0'),
-      level: String(session.level ?? '0'),
+      kind: 'mms',
       expired: false,
       savedAt: session.savedAt || new Date().toISOString(),
-    };
-    const key = [s.shId, s.userId, s.memberId, s.offerId, s.companyId, s.level].join('_');
+    });
+    if (!s) throw new Error('MMS 申请人身份或凭证无效，未保存会话。');
+    const key = mmsSessionKey(s);
     const file = path.join(mmsDir, `${key}.dpapi`);
     withFileLock(path.join(mmsDir, 'store.lock'), mmsDir, protectFn, () => {
       writeDpapiJsonAtomic(file, s, protectFn);
@@ -622,7 +639,9 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
   }
 
   function expireMmsSession(session) {
-    const key = [session.shId, session.userId, session.memberId ?? '0', session.offerId ?? '0', session.companyId ?? '0', session.level ?? '0'].join('_');
+    const normalized = normalizeMmsSession({ ...session, kind: 'mms' });
+    if (!normalized) return false;
+    const key = mmsSessionKey(normalized);
     for (const dir of [mmsDir, ...(legacyPrivateDir ? [path.join(legacyPrivateDir, 'mms-sessions')] : [])]) {
       const file = path.join(dir, `${key}.dpapi`);
       if (!fs.existsSync(file)) continue;
