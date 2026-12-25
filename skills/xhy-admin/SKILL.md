@@ -28,9 +28,10 @@ description: 使用协会易 MCP 工具（xhy_find / xhy_read / xhy_write / xhy_
 ## 3. 凭证与登录管理（`xhy_auth`）
 
 - `status`：查看本机有效会话（传 `query` 模糊过滤，避免刷屏）。
-- `verify`：在线校验指定协会凭证是否仍有效。
+- `verify` 在线校验指定协会凭证。后台升级时工具会自动取得新版本并核验原凭证。遇到 `CONSOLE_VERSION_FETCH_FAILED` 或 `VERSION_REQUIRED` 时保留原凭证，提示稍后再试，不触发短信登录。
 - `prompt_super`：超管凭证过期时，弹本机密码框让技术支持输入并加密保存。
-- `login_admin` / `login_mms`：打开可见浏览器自动填手机号并点击获取验证码，**停下来等技术支持亲手完成滑块验证**，通过后自动由超管取短信码并加密保存新凭证。
+- `open_admin` 打开或切回同一协会、分会和管理员的后台窗口。手动关窗后可重开。会话失效时自动进入登录流程，等待技术支持亲手完成滑块。明确要求强制重新登录时用 `login_admin`。
+- `login_admin` / `login_mms` 打开可见浏览器自动填手机号并点击获取验证码，**停下来等技术支持亲手完成滑块验证**，通过后自动由超管取短信码并加密保存新凭证。协会后台保持开启，MMS 使用独立临时窗口。
 - `set_default` / `clear_default`：绑定或清除当前 MCP 会话默认协会。
 
 ## 4. 组合工作流（`xhy_workflow`）
@@ -55,6 +56,7 @@ description: 使用协会易 MCP 工具（xhy_find / xhy_read / xhy_write / xhy_
 - **会员统计**：`workflow.member.stats` 一键按职务/分会统计会员人数。
 - **协会官网搭建与调整**：
   1. 先运行 `workflow.site.inspect(view="design")` 盘点站点配置、精简导航、`moduleSelection`（原生/自定义模块选型指引）与带真实有图率/标题/封面样本及标准栏目路由 `listUrl` 的栏目树；
+     **页脚（底部配置）默认用自定义样式**（C18）。根据全站色彩、字体和内容宽度单独设计，按 `visualContext.foot` 中可公开的联系方式与二维码安排桌面和窄屏版。整页用 `publicSettings.foot.patch.htmlFile` 或 `html`，单改用 `section="foot"` 和 `patch`，未初始化时在 `patch` 同级传 `initialize:true`。自动选用 `botType=5`。在设计稿中用 `<!--xhy-support-->` 放置“本站由[协会易](https://www.xiehuiyi.com/)提供技术支持”，省略时自动补在末尾。版权和备案沿用系统底栏。核对首页和内页署名可见、链接正确且只出现一次。仅替换首页模块且保留原页脚时传 `keepFooter:true`，局部调整用 `mode="upsert"`。
   2. **文字列表类统一用自定义模块**，日期块公告、纯文字新闻和多栏目文字列表均用 `showType=100`，通过 `xhyDataSources` 绑定文章栏目。原生日期块列表（`2`）和文字列表（`3`）仅供维护存量模块。其他区块优先混排原生模块，包括容器（`0`）、首页轮播（`1`，配 `homeSlide` `slideType=1`）、图文列表（`4`，左图右文含摘要与栏目角标，须传 `moduleHeight` 否则零高度）、图文轮播（`5`，四列横排图文轮播）、会刊（`8`，`journalStyle`/`branchShowType`/`showTitle`）、广告图（`9`，`adBanner`/`adLink`/`adModuleHeight`）、风采轮播（`10`，`selectType`/`categorySn` 可关联文章栏目/`articleIds`/`videoIds`/`showColumnsNum`）、快捷入口（`11`，`iconType`/`linkList`）；其余未覆盖原生模块须以站点 `existingModules` 或后台实测为准，禁止臆造。品牌主视觉、定制卡片和复杂排版区也用 `showType=100`，并按协会实际行业与正式素材自绘 SVG（不替代正式 Logo、真实活动或人物照；保持 `viewBox`、装饰图 `aria-hidden`、内容图 `title`、窄屏重构图、尊重减少动态效果偏好）。
   3. 先调用 `workflow.site.local_preview`。整页传 `siteId`、`publicSettings`、`navigation`、`modules`，默认整页替换，增量传 `mode="upsert"`。`modules[]` 支持混排：原生模块传 `showType` 与 `settings` 对象（新建容器 `showType=0` 可设 `slotKey`，子模块用 `parentSlotKey` 关联），自定义模块默认 `showType=100`，写 `html` 或 `htmlFile`。单改自定义模块直接传 `html`/`htmlFile`，公共配置传 `section` 和 `patch` 或 `navBars`。自定义模块中直接写 SVG 或放 `<!--xhy-art:hero-->` 并在同一模块传 `artwork: {hero: {svgFile: "绝对路径.svg"}}` 或 SVG 字符串（ID 自动隔离）；CSS 挂根类名，共享变量用 `:root` 的 `--xhy-*`；动态列表用 `x-for="item in dataSources.news"`，日期用 `{{ xhy$formatTime(item.publishTime) }}`，栏目链接复用 `listUrl`，详情链接将 `_0.html` 换为 `_{{ item.id }}.html`；外部数据源用 `previewData: {news: [...]}` 仅限预览。
   4. 亲自看本地桌面、窄屏截图和体检单。检查首屏焦点、行业辨识度、图文遮挡、人物比例、长标题、留白与裁切。改稿后反复调用 local_preview，改了本地文件可以只传原协会、siteId 和 `previousDraftId`（上一轮 draftId）复拍，对照上一轮看图，直到无明显问题。无法看图时说明原因并停在草稿。只看效果时交付本地网页和截图，不上传、不写后台。

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const PROTECT_SCRIPT = path.join(ROOT_DIR, 'protect.ps1');
+const PROTECT_ARGS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', PROTECT_SCRIPT, '-Action'];
+const PROTECT_OPTIONS = { encoding: 'utf8', windowsHide: true, timeout: 30000, maxBuffer: 16 * 1024 * 1024 };
 const decryptCache = new Map();
 
 // C4: preserve 64-bit integer IDs as strings to prevent target/admin ID truncation.
@@ -57,36 +59,65 @@ export function redact(value, secrets = [], requestParams) {
 // C1, C2: invoke Windows DPAPI helper compatible with existing XiehuiyiAdminTools session files.
 export function dpapiProtect(action, input = '', directory = '') {
   if (process.platform !== 'win32') throw new Error('仅支持 Windows DPAPI 凭证保护。');
-  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', PROTECT_SCRIPT, '-Action', action];
+  const args = [...PROTECT_ARGS, action];
   if (directory) args.push('-Directory', directory);
   const res = execFileSync('powershell.exe', args, {
-    input: String(input ?? ''),
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: 30000,
-    maxBuffer: 16 * 1024 * 1024,
+    ...PROTECT_OPTIONS, input: String(input ?? ''),
   });
   return res.trim();
 }
 
-export function dpapiBatch(operations) {
+// C6: never include the batch input or decrypted response in an error.
+function decodeBatch(raw, count) {
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch {}
+  if (parsed?.schema !== 1 || !Array.isArray(parsed.results) || parsed.results.length !== count ||
+      parsed.results.some(value => typeof value !== 'string' || !value)) {
+    throw new Error('DPAPI 批量处理响应格式异常。');
+  }
+  return parsed.results;
+}
+
+export function dpapiBatch(operations, protectFn = dpapiProtect) {
   if (!operations.length) return [];
+  if (protectFn !== dpapiProtect) {
+    return operations.map(o => protectFn(o.action, o.input ?? '', o.directory));
+  }
   const out = [];
   for (let i = 0; i < operations.length; i += 32) {
     const chunk = operations.slice(i, i + 32);
     const raw = dpapiProtect('batch', JSON.stringify({ schema: 1, operations: chunk }));
-    const parsed = JSON.parse(raw);
-    if (parsed?.schema !== 1 || !Array.isArray(parsed.results) || parsed.results.length !== chunk.length) {
-      throw new Error('DPAPI 批量解密响应格式异常。');
-    }
-    out.push(...parsed.results);
+    out.push(...decodeBatch(raw, chunk.length));
   }
   return out;
 }
 
-export function readDpapiJsonCached(filePath, protectFn = dpapiProtect) {
+// C2, C6: prepare the directories and existing records while the browser is still being sampled.
+export async function prepareDpapiBatch(operations, protectFn = dpapiProtect) {
+  if (protectFn !== dpapiProtect || process.platform !== 'win32') return dpapiBatch(operations, protectFn);
+  const raw = await new Promise((resolve, reject) => {
+    const fail = () => reject(new Error('未能准备 Windows 加密会话存储。'));
+    const child = execFile('powershell.exe', [...PROTECT_ARGS, 'batch'], PROTECT_OPTIONS,
+      (error, stdout) => error ? fail() : resolve(stdout));
+    child.stdin.on('error', fail);
+    child.stdin.end(JSON.stringify({ schema: 1, operations }));
+  });
+  return decodeBatch(raw, operations.length);
+}
+
+function fileStamp(filePath) {
   const stat = fs.statSync(filePath);
-  const stamp = `${stat.ino}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}`;
+  return `${stat.ino}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}`;
+}
+
+// C2, C6: cache a separate copy of the exact record just committed under the shared identity lock.
+export function cacheSavedAdmin(filePath, saved) {
+  const data = parseLosslessJson(JSON.stringify(saved));
+  decryptCache.set(filePath, { stamp: fileStamp(filePath), data });
+}
+
+export function readDpapiJsonCached(filePath, protectFn = dpapiProtect) {
+  const stamp = fileStamp(filePath);
   const cached = decryptCache.get(filePath);
   if (cached && cached.stamp === stamp) return cached.data;
   const cipher = fs.readFileSync(filePath, 'utf8').trim();
@@ -101,8 +132,7 @@ export function readDpapiJsonBatchCached(filePaths, protectFn = dpapiProtect) {
   const pending = [];
   for (let i = 0; i < filePaths.length; i++) {
     const fp = filePaths[i];
-    const stat = fs.statSync(fp);
-    const stamp = `${stat.ino}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}`;
+    const stamp = fileStamp(fp);
     const cached = decryptCache.get(fp);
     if (cached && cached.stamp === stamp) {
       results[i] = cached.data;
@@ -111,10 +141,7 @@ export function readDpapiJsonBatchCached(filePaths, protectFn = dpapiProtect) {
     }
   }
   if (pending.length) {
-    const batchFn = protectFn === dpapiProtect
-      ? dpapiBatch
-      : ops => ops.map(o => protectFn(o.action, o.input, o.directory));
-    const plains = batchFn(pending.map(p => ({ action: 'unprotect', input: p.cipher })));
+    const plains = dpapiBatch(pending.map(p => ({ action: 'unprotect', input: p.cipher })), protectFn);
     for (let j = 0; j < pending.length; j++) {
       const p = pending[j];
       const data = parseLosslessJson(Buffer.from(plains[j], 'base64').toString('utf8'));

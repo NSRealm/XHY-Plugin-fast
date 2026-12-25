@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,6 +13,7 @@ import { runInNewContext } from 'node:vm';
 import { apply, createApiHandler, createRuntime, createXhyTools } from '../dsh-plugin/index.mjs';
 import { isHostApproved } from '../dsh-plugin/src/approval.mjs';
 import { createCatalogIndex } from '../dsh-plugin/src/catalog.mjs';
+import { createCredentialStore } from '../dsh-plugin/src/credentials.mjs';
 import { buildPublicUpdatePayload, PUBLIC_DEFAULTS } from '../dsh-plugin/src/site-workflows.mjs';
 import { buildRecords, readWorkbook, writeXlsxTable } from '../dsh-plugin/src/table-io.mjs';
 import { installCatalogDelivery } from '../dsh-plugin/src/catalog-delivery.mjs';
@@ -2012,6 +2014,380 @@ test('C2, C4: a superseded directory response cannot replace the current super a
   ]);
 });
 
+test('C2 C4 C6: saved windows reopen without SMS and never focus another branch or a changed login', async t => {
+  const temp = makeTempEnv();
+  t.after(() => fs.rmSync(temp.dir, { recursive: true, force: true }));
+  const windows = [];
+  let verifies = 0;
+  let serverExpired = false;
+  let upgraded = false;
+  const runtime = createRuntime({
+    ...temp, protectFn: temp.fakeProtect,
+    promptMobile() { throw new Error('fixture login requested'); },
+    async fetcher(url, init) {
+      if (url.endsWith('/console/')) return new Response('<script src="/console-vue/new/app.js"></script>');
+      assert.match(url, /chamber_admin\/getAdminByUserId/);
+      verifies++;
+      if (upgraded && init.headers['X-CONSOLE-VERSION'] !== 'new') return Response.json({ errno: 496 });
+      return Response.json({ errno: serverExpired ? 556 : 0, data: {} });
+    },
+    async launchBrowser() {
+      const browser = new EventEmitter();
+      const page = new EventEmitter();
+      const context = new EventEmitter();
+      const win = { page, closed: false, focused: 0, minimized: true };
+      windows.push(win);
+      browser.isConnected = () => !win.closed;
+      browser.close = async () => { win.closed = true; browser.emit('disconnected'); };
+      browser.newContext = async ({ storageState: state }) => {
+        assert.equal(state.origins.length, 1);
+        assert.equal(state.origins[0].origin, 'https://www.shanghuiyi.com');
+        assert.deepEqual(state.cookies.map(c => c.name), ['console']);
+        const storage = Object.fromEntries(state.origins[0].localStorage.map(e => [e.name, e.value]));
+        assert.equal(storage.superForConsoleAuthorization, undefined);
+        assert.equal(storage.logo, 'logo.png');
+        win.storage = storage;
+        return context;
+      };
+      context.newPage = async () => page;
+      context.pages = () => page.isClosed() ? [] : [page];
+      context.newCDPSession = async () => ({
+        async send(method, params) {
+          if (method === 'Browser.getWindowForTarget') return { windowId: 7, bounds: { windowState: 'minimized' } };
+          assert.equal(method, 'Browser.setWindowBounds');
+          assert.deepEqual(params, { windowId: 7, bounds: { windowState: 'normal' } });
+          win.minimized = false;
+        },
+        async detach() {},
+      });
+      page.goto = async url => { win.url = url; };
+      page.url = () => win.url;
+      page.isClosed = () => win.closed || win.tabClosed;
+      page.locator = () => ({ first() { return this; }, async waitFor() {} });
+      page.bringToFront = async () => { assert.equal(win.minimized, false); win.focused++; };
+      page.evaluate = async (fn, keys) => runInNewContext('(' + fn + ')(keys)', {
+        keys, localStorage: { getItem: k => win.storage[k] ?? null },
+        document: { scripts: [{ src: '/console-vue/5.11.0/app.js' }] }, navigator: { userAgent: 'test' },
+      });
+      return browser;
+    },
+  });
+  const target = { chamber: '窗口协会', shId: '812', branchId: '0', adminId: '7' };
+  for (const branchId of ['0', '8']) {
+    runtime.credStore.saveAdminSession({
+      shId: '812', branchId, adminId: '7', chamberName: target.chamber, token: 'private-' + branchId,
+      currentIdentity: { branchId }, browserStorage: { logo: 'logo.png', superForConsoleAuthorization: 'private-super' },
+      cookies: [
+        { name: 'console', domain: '.shanghuiyi.com', expires: -1, path: '/', value: 'private-cookie' },
+        { name: 'expired', domain: '.shanghuiyi.com', expires: 1, path: '/' },
+        { name: 'other', domain: 'other.invalid', expires: -1, path: '/' },
+      ],
+    });
+  }
+  const open = runtime.authService.openAdmin;
+  await assert.rejects(open({ shId: '812' }), { code: 'AMBIGUOUS_IDENTITY' });
+  await assert.rejects(open({ ...target, chamber: '另一协会' }), { code: 'ASSOCIATION_CONFIRMATION_REQUIRED' });
+  assert.equal(verifies, 0);
+  const [first, second] = await Promise.all([open(target), open(target)]);
+  assert.equal(first.status, 'opened');
+  assert.deepEqual(first, second);
+  assert.doesNotMatch(JSON.stringify(first), /private-/);
+  assert.equal(windows.length, 1);
+  const original = windows[0];
+  assert.equal(original.url, 'https://www.shanghuiyi.com/console/#/dashboard/home');
+  original.url = 'https://www.shanghuiyi.com/console/#/editor';
+  await open({ ...target, branchId: '8' });
+  assert.equal(windows[1].storage.branchId, '8');
+  const auth = createXhyTools({ ...runtime, workbenchSessions: { get: () => target } }).find(tool => tool.name === 'xhy_auth');
+  assert.equal((await auth.execute({ action: 'open_admin' })).status, 'focused');
+  assert.equal(original.focused, 1);
+  assert.equal(windows[1].focused, 0);
+  assert.equal(verifies, 3);
+  assert.match(original.url, /editor$/);
+  upgraded = true;
+  const before = runtime.credStore.resolveAdminSession(target).session;
+  const card = await workbenchRequest(createApiHandler(runtime), '/auth/open-admin', target);
+  assert.equal(card.data.status, 'focused');
+  assert.equal(card.data.identity.version, 'new');
+  assert.equal(verifies, 5);
+  assert.equal(windows.length, 2);
+  assert.match(original.url, /editor$/);
+  const reopened = createCredentialStore({ credRoot: temp.credRoot, protectFn: temp.fakeProtect });
+  assert.deepEqual(reopened.resolveAdminSession(target).session, { ...before, version: 'new' });
+  assert.equal(reopened.resolveAdminSession({ ...target, branchId: '8' }).session.version, before.version);
+  original.storage.branchId = '8';
+  original.storage.currentIdentity = '{"branchId":8}';
+  assert.equal((await open(target)).status, 'opened');
+  assert.equal(original.focused, 2);
+  assert.equal(original.closed, false);
+  windows[2].tabClosed = true;
+  windows[2].page.emit('close');
+  assert.equal((await open(target)).status, 'opened');
+  assert.equal(windows[2].closed, true);
+  assert.equal(windows.length, 4);
+  serverExpired = true;
+  await assert.rejects(open(target), /fixture login requested/);
+  assert.equal(windows[3].focused, 0);
+  assert.throws(() => runtime.credStore.resolveAdminSession(target), { code: 'SESSION_EXPIRED' });
+  assert.equal(runtime.credStore.resolveAdminSession({ ...target, branchId: '8' }).session.branchId, '8');
+  await runtime.authService.closeAdminWindows();
+  assert.ok(windows.every(w => w.closed));
+});
+
+test('C2 C4 C6: Harness and MCP share public version discovery while verifying their own identities', async t => {
+  const temp = makeTempEnv();
+  t.after(() => fs.rmSync(temp.dir, { recursive: true, force: true }));
+  const seen = [];
+  const runtime = createRuntime({
+    ...temp, protectFn: temp.fakeProtect,
+    async fetcher(url, init) {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname === '/console/') {
+        assert.equal(url, 'https://www.shanghuiyi.com/console/');
+        assert.equal(init.credentials, 'omit');
+        assert.equal(init.redirect, 'error');
+        assert.deepEqual(init.headers, { Accept: 'text/html', 'Cache-Control': 'no-cache' });
+        seen.push('public');
+        return new Response('<!--<script src="/console-vue/ignore/a.js"></script>-->' +
+          '<script src="https://cdn.example/console-vue/6.0/js/app.js?v=123"></script><script src="/console-vue/6.0/b.js"></script>');
+      }
+      const shId = searchParams.get('shId');
+      const version = init.headers['X-CONSOLE-VERSION'];
+      assert.equal(init.headers.Authorization, 'Bearer secret-' + shId);
+      seen.push(pathname + ':' + shId + ':' + version);
+      if (version === 'old') return Response.json({ errno: 496 });
+      assert.equal(version, '6.0');
+      if (pathname.endsWith('/getAdminByUserId')) {
+        assert.equal(searchParams.get('userId'), shId + '7');
+        return Response.json({ errno: 0, data: { shId, userId: shId + '7', identityList: [{ branchId: 0 }] } });
+      }
+      return Response.json({ errno: 0, data: [{ name: '职务' }] });
+    },
+  });
+  for (const shId of ['721', '722']) runtime.credStore.saveAdminSession({
+    shId, adminId: shId + '7', branchId: '0', token: 'secret-' + shId, version: 'old',
+  });
+  const tools = createXhyTools(runtime);
+  const read = tools.find(tool => tool.name === 'xhy_read');
+  const auth = tools.find(tool => tool.name === 'xhy_auth');
+  const mcp = createMcpServer({ runtime, desktopApproval: false });
+  const call = (id, name, args) => mcp.handleMessage({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
+  const [jobs, verify] = await Promise.all([
+    read.execute({ op: 'job.listV2', shId: '721', params: {} }),
+    call(1, 'xhy_auth', { action: 'verify', shId: '722' }),
+  ]);
+  assert.equal(jobs.identity.version, '6.0');
+  assert.equal(jobs.data[0].name, '职务');
+  assert.equal(verify.result.isError, false);
+  assert.equal(JSON.parse(verify.result.content[0].text).identity.version, '6.0');
+  assert.doesNotMatch(JSON.stringify([jobs, verify]), /secret-/);
+  assert.equal(seen.filter(s => s === 'public').length, 1);
+  assert.equal(seen.length, 6);
+  assert.equal((await auth.execute({ action: 'verify', shId: '721' })).valid, true);
+  assert.equal((await call(2, 'xhy_read', { op: 'job.listV2', shId: '722', params: {} })).result.isError, false);
+  assert.equal(seen.length, 8);
+});
+
+test('C2 C3 C4 C6: failed version discovery and repeated 496 preserve login and never ask for SMS', async t => {
+  const temp = makeTempEnv();
+  t.after(() => fs.rmSync(temp.dir, { recursive: true, force: true }));
+  const target = { shId: '723', adminId: '17', branchId: '0' };
+  const page = '<script src="/console-vue/v2/app.js"></script>';
+  let html, next = 496, prompts = 0, calls;
+  const runtime = createRuntime({
+    ...temp, protectFn: temp.fakeProtect,
+    promptMobile() { prompts++; throw new Error('unexpected login'); },
+    async fetcher(url, init) {
+      calls++;
+      if (url.endsWith('/console/')) {
+        if (html == null) throw new Error('private network detail');
+        return new Response(html);
+      }
+      if (init.headers['X-CONSOLE-VERSION'] === 'v1') return Response.json({ errno: 496 });
+      return Response.json({ errno: next, data: { userId: '18' } });
+    },
+  });
+  const original = runtime.credStore.saveAdminSession({ ...target, chamberName: '版本协会', token: 'private', version: 'v1' });
+  const click = () => runtime.authService.openAdmin(target);
+  for (html of [null, '<p>missing</p>', page + '<script src="/console-vue/v3/app.js"></script>']) {
+    calls = 0;
+    await assert.rejects(click(), e => e.code === 'CONSOLE_VERSION_FETCH_FAILED' && !e.message.includes('private'));
+    assert.equal(calls, 2);
+  }
+  html = page;
+  for (const [errno, code] of [[496, 'VERSION_REQUIRED'], [403, 'API_ERROR'], [0, 'ASSOCIATION_MISMATCH']]) {
+    next = errno;
+    calls = 0;
+    await assert.rejects(click(), { code });
+    assert.equal(calls, 3);
+    assert.deepEqual(runtime.credStore.resolveAdminSession(target).session, original);
+  }
+  assert.equal(prompts, 0);
+  next = 556;
+  await assert.rejects(click(), /unexpected login/);
+  assert.equal(prompts, 1);
+  assert.throws(() => runtime.credStore.resolveAdminSession(target), { code: 'SESSION_EXPIRED' });
+});
+
+test('C2 C4 C5 C13: a rejected write resumes once after verification with one snapshot and unchanged payload', async t => {
+  const temp = makeTempEnv();
+  t.after(() => fs.rmSync(temp.dir, { recursive: true, force: true }));
+  const original = { shId: '724', adminId: '17', branchId: '0', token: 'initial-token', version: 'v1' };
+  const requests = [];
+  let mode = 'success', accepted = 0;
+  const runtime = createRuntime({
+    ...temp, protectFn: temp.fakeProtect,
+    async fetcher(url, init) {
+      if (url.endsWith('/console/')) return new Response('<script src="/console-vue/v2/a.js"></script>');
+      if (url.includes('/activity_user/report')) return Response.json({ errno: 0, data: { remark: '旧' } });
+      if (url.includes('/getAdminByUserId')) {
+        if (mode === 'replaced') runtime.credStore.saveAdminSession({ ...original, token: 'replacement', version: 'v3' });
+        return Response.json({ errno: 0, data: { userId: '17', shId: '724' } });
+      }
+      requests.push([url, init.method, init.body, init.headers.Authorization]);
+      if (mode === 'network') throw new Error('unavailable');
+      if (init.headers['X-CONSOLE-VERSION'] === 'v1') return Response.json({ errno: 496 });
+      accepted++;
+      return Response.json({ errno: 0, data: { ok: true } });
+    },
+  });
+  runtime.credStore.saveAdminSession(original);
+  const write = () => runtime.http.executeWrite({
+    op: 'activity_user.updateNote', shId: '724', params: { id: '42', remark: '新' },
+    snapshot: { op: 'activity_user.report', params: { id: '42' } }, idempotencyKey: mode,
+  });
+  const result = await write();
+  assert.equal(result.ok, true);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[0], requests[1]);
+  assert.equal(accepted, 1);
+  assert.equal(runtime.ledger.listSnapshots().length, 1);
+  assert.equal(runtime.ledger.getSnapshot(result.snapshotId).beforeData.remark, '旧');
+  await assert.rejects(write(), { code: 'DUPLICATE_WRITE_BLOCKED' });
+  mode = 'network';
+  await assert.rejects(write(), { code: 'TRANSPORT_UNKNOWN' });
+  assert.equal(requests.length, 3);
+  mode = 'replaced';
+  runtime.credStore.saveAdminSession(original);
+  await assert.rejects(write(), { code: 'SESSION_CHANGED' });
+  assert.equal(requests.length, 4);
+  assert.equal(accepted, 1);
+  assert.equal(runtime.credStore.resolveAdminSession({ shId: '724' }).session.version, 'v3');
+});
+
+test('C2 C4 C5 C6: only console requests with a confirmed filter rejection can resume', async t => {
+  const temp = makeTempEnv();
+  t.after(() => fs.rmSync(temp.dir, { recursive: true, force: true }));
+  const seen = [];
+  let status = 200;
+  const runtime = createRuntime({
+    ...temp, protectFn: temp.fakeProtect,
+    async fetcher(url, init) {
+      const pathname = new URL(url).pathname;
+      const version = init.headers['X-CONSOLE-VERSION'];
+      seen.push([pathname, version]);
+      if (pathname === '/console/') return new Response('<script src="/console-vue/6.1/app.js"></script>');
+      if (version === '6.1') {
+        assert.equal(init.headers.Authorization, 'Bearer fake-super');
+        return Response.json({ errno: 0, data: {} });
+      }
+      return Response.json({ errno: 496 }, { status });
+    },
+  });
+  const dispatch = (service, routePath) => runtime.http.dispatchRaw({
+    service, routePath, method: 'GET', params: { shId: '725' },
+    session: { token: 'fake-super', shId: '725' }, consoleVersion: 'old',
+  });
+  await assert.rejects(dispatch('mms', '/mms/my/userInfo'), { code: 'VERSION_REQUIRED' });
+  await assert.rejects(dispatch('super', '/superAdmin/chamber/list'), { code: 'VERSION_REQUIRED' });
+  status = 503;
+  await assert.rejects(dispatch('super-admin-path', '/field/list'), { code: 'VERSION_REQUIRED' });
+  assert.equal(seen.length, 3);
+  status = 200;
+  await dispatch('super-admin-path', '/field/list');
+  await dispatch('super-admin-path', '/field/list');
+  assert.deepEqual(seen.slice(3), [
+    ['/admin/field/list', 'old'], ['/console/', undefined],
+    ['/admin/field/list', '6.1'], ['/admin/field/list', '6.1'],
+  ]);
+});
+
+test('C2 C3 C6: only confirmed expiration starts login, without sending SMS on a network failure', async t => {
+  const temp = makeTempEnv();
+  t.after(() => fs.rmSync(temp.dir, { recursive: true, force: true }));
+  let expired = false;
+  let prompts = 0;
+  const runtime = createRuntime({
+    ...temp, protectFn: temp.fakeProtect,
+    async fetcher() {
+      if (!expired) throw new Error('network unavailable');
+      return Response.json({ errno: 556 });
+    },
+    promptSuper() { prompts++; throw new Error('cancelled'); },
+  });
+  const target = { shId: '812', branchId: '0', adminId: '7' };
+  runtime.credStore.saveAdminSession({ ...target, chamberName: '窗口协会', token: 'fixture', loginMobile: '13900000000', currentIdentity: { branchId: 0 } });
+  await assert.rejects(runtime.authService.openAdmin(target), { code: 'TRANSPORT_UNKNOWN' });
+  assert.equal(prompts, 0);
+  expired = true;
+  await assert.rejects(runtime.authService.openAdmin(target), /cancelled/);
+  assert.equal(prompts, 1);
+  assert.throws(() => runtime.credStore.resolveAdminSession(target), { code: 'SESSION_EXPIRED' });
+});
+
+test('C2 C6: repeat login leaves the mobile file alone and merges intervening desktop writes under lock', async t => {
+  const { dir, credRoot, fakeProtect } = makeTempEnv();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const calls = [];
+  const store = createCredentialStore({ credRoot, protectFn(action, ...args) {
+    calls.push(action);
+    return fakeProtect(action, ...args);
+  } });
+  const desktop = createCredentialStore({ credRoot, protectFn: fakeProtect });
+  const target = { shId: '751', branchId: '8', adminId: '22' };
+  const session = { ...target, loginMobile: '13900000011', token: 'fixture-first', currentIdentity: { branchId: '8' } };
+  const mobileFile = path.join(credRoot, 'chamber-mobiles.dpapi');
+  store.saveAdminSession(session);
+  const before = fs.statSync(mobileFile, { bigint: true });
+  const sameNumber = await store.prepareAdminSave(target);
+  calls.length = 0;
+  const saved = store.saveAdminSession({ ...structuredClone(session), token: 'fixture-second' }, sameNumber);
+  saved.currentIdentity.branchId = '0';
+  assert.equal(store.resolveAdminSession(target).session.token, 'fixture-second');
+  assert.deepEqual(calls, ['protect']);
+  const after = fs.statSync(mobileFile, { bigint: true });
+  assert.equal(after.ino, before.ino);
+  assert.equal(after.mtimeNs, before.mtimeNs);
+
+  const prepared = await store.prepareAdminSave(target);
+  desktop.saveAdminSession({ ...session, token: 'fixture-desktop' });
+  desktop.saveChamberMobile('752', '13900000022');
+  const latest = store.saveAdminSession({ ...session, token: 'fixture-third', loginMobile: '13900000033' }, prepared);
+  assert.equal(latest.usageCount, 4);
+  assert.equal(desktop.resolveMobileForChamber({ shId: '752' }).mobile, '13900000022');
+  assert.equal(desktop.resolveAdminSession(target).session.loginMobile, '13900000033');
+  assert.equal(store.expireAdminSession(session), false);
+  assert.equal(store.resolveAdminSession(target).session.token, 'fixture-third');
+});
+
+test('C2 C6: if the changed mobile cannot be encrypted neither file is replaced', async t => {
+  const { dir, credRoot, fakeProtect } = makeTempEnv();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const session = { shId: '751', branchId: '8', adminId: '22', loginMobile: '13900000011', token: 'fixture-first' };
+  const primary = createCredentialStore({ credRoot, protectFn: fakeProtect });
+  primary.saveAdminSession(session);
+  let writes = 0;
+  const failing = createCredentialStore({ credRoot, protectFn(action, ...args) {
+    if (action === 'protect' && ++writes === 2) throw new Error('fixture encryption failure');
+    return fakeProtect(action, ...args);
+  } });
+  const prepared = await failing.prepareAdminSave(session);
+  assert.throws(() => failing.saveAdminSession({ ...session, token: 'fixture-replacement', loginMobile: '13900000022' }, prepared), /encryption failure/);
+  assert.equal(primary.resolveAdminSession(session).session.token, session.token);
+  assert.equal(primary.resolveMobileForChamber({ shId: session.shId }).mobile, session.loginMobile);
+  assert.equal(primary.saveAdminSession(session).usageCount, 2);
+});
+
 test('C2, C3, C4, C6: login from the directory confirms a masked default, waits for a human, and saves the exact identity', { timeout: 10000 }, async () => {
   const temp = makeTempEnv();
   const defaultMobile = '19900001001';
@@ -2027,6 +2403,11 @@ test('C2, C3, C4, C6: login from the directory confirms a masked default, waits 
   let smsRequested;
   let markSliderDone;
   let smsLookups = 0;
+  let switchDuringVerify = false;
+  let currentBranch = '0';
+  let captures = 0;
+  let closed = 0;
+  let focused = 0;
   const gotToSlider = new Promise(resolve => { smsRequested = resolve; });
   const sliderDone = new Promise(resolve => { markSliderDone = resolve; });
   const selections = [];
@@ -2046,6 +2427,7 @@ test('C2, C3, C4, C6: login from the directory confirms a masked default, waits 
         return Response.json({ errno: 0, data: '123456' });
       }
       assert.ok(pathname.endsWith('/chamber_admin/getAdminByUserId'));
+      if (switchDuringVerify) currentBranch = '5';
       return Response.json({ errno: 0, data: {} });
     },
     async launchBrowser() {
@@ -2069,31 +2451,39 @@ test('C2, C3, C4, C6: login from the directory confirms a masked default, waits 
         getByText: () => ({ async click() { smsRequested(); } }),
         getByRole: () => ({ async click() { submitted = true; } }),
       };
-      const page = {
+      const page = Object.assign(new EventEmitter(), {
         async goto() {},
+        async bringToFront() { focused++; },
         locator: () => form,
         getByPlaceholder: () => ({ filter() { return this; }, async count() { return 1; } }),
         getByText: () => ({ waitFor: () => sliderDone }),
         url: () => `https://www.shanghuiyi.com/console/#/${submitted ? 'home' : 'login'}`,
         isClosed: () => false,
-        async evaluate(readPage) {
+        async evaluate(readPage, keys) {
+          captures++;
           const storage = {
             _XHY_AUTHORIZATION_: 'fixture-login-token', shId: selected.id,
             _XHY_ADMIN_ID_: '8123', shortName: selected.name,
-            currentIdentity: JSON.stringify({ branchId: '0' }),
+            currentIdentity: JSON.stringify({ branchId: captures === 1 ? '9' : currentBranch }),
           };
-          return runInNewContext('(' + readPage + ')()', {
+          return runInNewContext('(' + readPage + ')(keys)', {
+            keys,
             localStorage: { getItem: key => storage[key] ?? null },
             document: { scripts: [{ src: '/console-vue/5.11.0.1202.2331/app.js' }] },
             navigator: { userAgent: 'fixture-agent' },
           });
         },
-      };
-      return {
-        async newContext() { return { async newPage() { return page; }, async cookies() { return []; } }; },
+      });
+      return Object.assign(new EventEmitter(), {
+        async newContext() {
+          return Object.assign(new EventEmitter(), {
+            async newPage() { return page; }, pages: () => [page], async cookies() { return []; },
+            async newCDPSession() { return { async send() { return { bounds: {} }; }, async detach() {} }; },
+          });
+        },
         isConnected: () => true,
-        async close() {},
-      };
+        async close() { closed++; },
+      });
     },
   });
   runtime.credStore.saveSuperSession({ token: 'fixture-super' });
@@ -2111,10 +2501,15 @@ test('C2, C3, C4, C6: login from the directory confirms a masked default, waits 
   const loggedIn = await pending;
   assert.equal(loggedIn.status, 200);
   assert.equal(loggedIn.data.identity.shId, '701');
+  assert.equal(loggedIn.data.identity.branchId, '0');
+  assert.ok(captures >= 5);
   assert.equal(loggedIn.data.maskedMobile, '199****1001');
   assert.equal(runtime.credStore.resolveMobileForChamber({ shId: '701' }).mobile, defaultMobile);
   assert.equal(runtime.credStore.listWorkbenchAdmin({ directory: runtime.credStore.loadChamberDirectory().entries }).items[0].unlogged, undefined);
   assert.doesNotMatch(JSON.stringify(loggedIn), /fixture-login-|123456|19900001001/);
+  assert.equal(closed, 0);
+  assert.equal((await workbenchRequest(handler, '/auth/open-admin', loggedIn.data.identity)).data.status, 'focused');
+  assert.equal(focused, 1);
 
   target = associations[1];
   assert.doesNotMatch(JSON.stringify(await login()), /19900001002/);
@@ -2127,6 +2522,28 @@ test('C2, C3, C4, C6: login from the directory confirms a masked default, waits 
   assert.equal((await login()).data.code, 'USER_CANCELLED');
   assert.equal(selections.length, 3);
   assert.equal(smsLookups, 1);
+  assert.equal(closed, 2);
+  target = associations[0];
+  const card = { chamber: target.name, ...loggedIn.data.identity };
+  assert.equal(runtime.credStore.expireAdminSession(runtime.credStore.resolveAdminSession(card).session), true);
+  const clickCard = () => workbenchRequest(handler, '/auth/open-admin', card);
+  const [renewed, repeated] = await Promise.all([clickCard(), clickCard()]);
+  assert.equal(renewed.status, 200);
+  assert.equal(renewed.data.status, 'logged_in');
+  assert.equal(renewed.data.identity.expired, false);
+  assert.equal(renewed.data.identity.adminId, card.adminId);
+  assert.equal(renewed.data.identity.branchId, card.branchId);
+  assert.deepEqual(repeated, renewed);
+  assert.equal((await clickCard()).data.status, 'focused');
+  assert.equal(smsLookups, 2);
+  assert.deepEqual(selections.at(-1), ['701', defaultMobile]);
+  switchDuringVerify = true;
+  const switched = await workbenchRequest(handler, '/auth/login-admin', card);
+  assert.equal(switched.status, 400);
+  assert.match(switched.data.error, /身份在核验期间变化/);
+  assert.equal(runtime.credStore.resolveAdminSession({ shId: target.id }).session.usageCount, 2);
+  await runtime.authService.closeAdminWindows();
+  assert.equal(closed, 5);
 });
 
 test('C4: conflicting association name and ID wait for a human choice before reads or writes', async () => {
@@ -2901,7 +3318,7 @@ function draftContext({ viewport }) {
       return {
         async setContent() {},
         async evaluate() {
-          return { textLength: 100, scrollWidth: viewport.width, clientWidth: viewport.width, scrollHeight: 1500 };
+          return { textLength: 100, footerCredit: true, scrollWidth: viewport.width, clientWidth: viewport.width, scrollHeight: 1500 };
         },
         async screenshot({ path: file }) { fs.writeFileSync(file, 'preview-image'); },
       };
@@ -3011,7 +3428,7 @@ test('C4, C5, C6, C10, C11: only the last locally rendered and reviewed artwork 
   const html = '<section><!--xhy-art:hero--><!--xhy-art:hero--><article x-for="(item, i) in dataSources.news"><b x-if="i === 0">{{ item.title }}</b>{{ xhy$formatTime(item.publishTime) }}{{ item.token }}</article></section>';
   fs.writeFileSync(htmlFile, html);
   const target = { shId: '991', siteId: '91' };
-  const params = { ...target, modules: [{ htmlFile, artwork: { hero: { svgFile } }, xhyDataSources: [{ key: 'news', url: '/pcWeb/infoApp/article/list?categorySns=11' }] }] };
+  const params = { ...target, keepFooter: true, modules: [{ htmlFile, artwork: { hero: { svgFile } }, xhyDataSources: [{ key: 'news', url: '/pcWeb/infoApp/article/list?categorySns=11' }] }] };
   const previewArgs = { name: 'workflow.site.local_preview', params };
   const apply = args => tool.execute({ name: 'site.compose_apply', params: { ...target, visualReview: '窄屏标题已分行，插画完整。', ...args } });
   assert.equal((await apply(params)).code, 'LOCAL_PREVIEW_REQUIRED');
@@ -3094,7 +3511,7 @@ test('C4, C5, C6, C10, C11: only the last locally rendered and reviewed artwork 
   }
 });
 
-test('C1, C4, C5, C6: website workflows inspect, update public settings/nav, and capture scoped preview screenshots', async () => {
+test('C1, C4, C5, C6, C18: website workflows inspect, update public settings/nav, and capture scoped preview screenshots', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   const state = {
     global: {
@@ -3114,8 +3531,20 @@ test('C1, C4, C5, C6: website workflows inspect, update public settings/nav, and
   const httpLog = [];
   const approvals = [];
 
+  // C18: use the same footer resource for the saved settings and subsequent previews.
+  let savedFooter = '';
+  class FooterCOS {
+    async putObject({ Body }, done) {
+      for await (const chunk of Body) savedFooter += chunk.toString();
+      done(null, { statusCode: 200 });
+    }
+  }
   const mockFetcher = async (url, init) => {
     const parsed = new URL(url);
+    if (parsed.pathname === '/shy/989/fullInput/footer.txt') return new Response(savedFooter);
+    if (parsed.pathname === '/resource/cos/authV2') return Response.json({ errno: 0, data: {
+      key: 'shy/989/fullInput/footer.txt', credentials: { tmpSecretId: 'sid', tmpSecretKey: 'key', sessionToken: 'session' },
+    } });
     if (parsed.pathname === '/logo.png') return new Response('png', { headers: { 'content-type': 'image/png' } });
     httpLog.push({ method: init.method, path: parsed.pathname, query: Object.fromEntries(parsed.searchParams), body: init.body });
     if (parsed.pathname === '/admin/infoApp/web/domainSites') {
@@ -3193,6 +3622,7 @@ test('C1, C4, C5, C6: website workflows inspect, update public settings/nav, and
               const isHome = currentUrl.includes('/?siteId=1133');
               return {
                 title: isHome ? '测试协会官网' : '内页',
+                footerCredit: isHome,
                 textLength: 420,
                 scrollWidth: viewport.width === 390 ? 412 : viewport.width,
                 clientWidth: viewport.width,
@@ -3218,7 +3648,7 @@ test('C1, C4, C5, C6: website workflows inspect, update public settings/nav, and
     async close() {},
   });
 
-  const rt = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: mockFetcher, launchBrowser: fakeBrowser });
+  const rt = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: mockFetcher, launchBrowser: fakeBrowser, COS: FooterCOS });
   rt.credStore.saveAdminSession({ shId: '989', branchId: '0', adminId: '5001', chamberName: '测试协会', adminName: '管理员', token: 'tok-site', version: '5.10.0' });
   const tools = createXhyTools({
     ...rt,
@@ -3288,11 +3718,19 @@ test('C1, C4, C5, C6: website workflows inspect, update public settings/nav, and
   );
   const initFoot = await reviewedSiteWrite(wfTool, {
     name: 'workflow.site.public_update',
-    params: { chamber: '测试协会', siteId: '1133', section: 'foot', initialize: true, patch: { copyright: '测试协会版权所有' } },
+    params: { chamber: '测试协会', siteId: '1133', section: 'foot', initialize: true, patch: {
+      html: '<div class="xhy-contact">测试协会 · <!--xhy-support--></div>', copyright: '测试协会版权所有',
+    } },
   }, exec);
   assert.equal(initFoot.ok, true);
   assert.equal(initFoot.initializedFromNull, true);
   assert.equal(initFoot.verified, true);
+  assert.equal(state.foot.botType, 5);
+  assert.equal(state.foot.showTechnicalSupport, '0');
+  assert.equal(state.foot.customerContent, 'https://console.shanghuiyidisk.com/shy/989/fullInput/footer.txt');
+  assert.equal(state.foot.html, undefined);
+  assert.match(savedFooter, /测试协会 · 本站由<a href="https:\/\/www\.xiehuiyi\.com\/"[^>]*>协会易<\/a>提供技术支持<\/div>$/);
+  assert.equal(savedFooter.match(/提供技术支持/g).length, 1);
   assert.equal(approvals.length, 0);
 
   // C1: navigation update uses the bundled saveNavBars contract and verifies readback.
@@ -3327,6 +3765,8 @@ test('C1, C4, C5, C6: website workflows inspect, update public settings/nav, and
   assert.ok(prev.screenshots.every(s => fs.existsSync(s.path)));
   assert.ok(prev.issues.some(i => i.includes('断图')));
   assert.ok(prev.issues.some(i => i.includes('水平溢出')));
+  assert.ok(prev.issues.some(i => i.includes('技术支持') && !i.includes('[home@')));
+  assert.ok(!prev.issues.some(i => i.includes('技术支持') && i.includes('[home@')));
 });
 
 test('C1, C4, C6: custom module (showType=100) validates template/datasources, uploads fullInput to COS, clamps container width, and verifies readback', async () => {
@@ -3754,7 +4194,7 @@ test('C1: xhy_read pickFields projects single objects and isolates pipeline step
   assert.deepEqual(piped.pipeline[1].data.list, [{ userName: '张三' }]);
 });
 
-test('C1, C4, C5, C6, C11: site inspect design projection, preview P0/P1 audit, compose_apply preflight/batch/restore', async () => {
+test('C1, C4, C5, C6, C10, C11, C18: site inspect design projection, preview P0/P1 audit, compose_apply preflight/batch/restore', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   const state = {
     global: {
@@ -3875,6 +4315,12 @@ test('C1, C4, C5, C6, C11: site inspect design projection, preview P0/P1 audit, 
       state.head = rest;
       return new Response(JSON.stringify({ errno: 0, data: true }), { status: 200 });
     }
+    if (parsed.pathname === '/admin/infoApp/web/updateFootSetting') {
+      writeOps.push('updateFootSetting');
+      const { shId, siteId, ...rest } = JSON.parse(init.body);
+      state.foot = rest;
+      return Response.json({ errno: 0, data: true });
+    }
     if (parsed.pathname === '/admin/infoApp/web/saveNavBars') {
       writeOps.push('saveNavBars');
       const nav = JSON.parse(new URLSearchParams(init.body).get('navBars'));
@@ -3968,6 +4414,9 @@ test('C1, C4, C5, C6, C11: site inspect design projection, preview P0/P1 audit, 
   assertLosslessJson(designInspected);
   assert.equal(designInspected.view, 'design');
   assert.equal(designInspected.visualContext.head.isNull, true);
+  // C18: the design pass uses the actual site footer, independently of home modules.
+  assert.match(designInspected.guide.footer, /botType=5/);
+  assert.equal(designInspected.visualContext.foot.address, '北京');
   assert.equal(designInspected.coverage.sampledLeaves, 15);
   assert.ok(JSON.stringify(designInspected).length < 10000, String(JSON.stringify(designInspected).length));
   const newsRoot = designInspected.categoryTree.find(c => c.sn === '13');
@@ -4057,6 +4506,26 @@ test('C1, C4, C5, C6, C11: site inspect design projection, preview P0/P1 audit, 
   const draftDir = path.join(stateDir, 'drafts');
   fs.mkdirSync(draftDir, { recursive: true });
   const heroFile = path.join(draftDir, '01-hero.html');
+  // C10, C18: a full build needs its own design. Changed footer files require a fresh review.
+  const footerFile = path.join(draftDir, 'foot.html');
+  const footTarget = { chamber: '中国工业清洗协会', siteId: '1166' };
+  const missingFooter = await wfTool.execute({ name: 'workflow.site.local_preview', params: {
+    ...footTarget, modules: [{ html: '<div>首页</div>' }],
+  } }, exec);
+  assert.equal(missingFooter.errors[0].code, 'FOOTER_DESIGN_REQUIRED');
+  fs.writeFileSync(footerFile, '<div class="xhy-base">北京</div>');
+  const footPreview = await wfTool.execute({ name: 'workflow.site.local_preview', params: {
+    ...footTarget, section: 'foot', patch: { htmlFile: footerFile },
+  } }, exec);
+  const footerPage = fs.readFileSync(footPreview.htmlPath, 'utf8');
+  assert.match(footerPage, /本站由<a href="https:\/\/www\.xiehuiyi\.com\/"[^>]*>协会易<\/a>提供技术支持/);
+  assert.match(footerPage, /京ICP备1号/);
+  fs.writeFileSync(footerFile, '<div class="xhy-base" style="background:#0B4F8A;color:white">北京 · <!--xhy-support--></div>');
+  const changedFoot = await wfTool.execute({ name: 'workflow.site.public_update', params: {
+    ...footTarget, localPreviewId: footPreview.localPreviewId, visualReview: '已检查页脚',
+  } }, exec);
+  assert.equal(changedFoot.code, 'LOCAL_PREVIEW_REQUIRED');
+  assert.equal(cosPutCount, 0);
   fs.writeFileSync(heroFile, '<section class="xhy-hero"><style>.xhy-hero a{color:var(--xhy-brand)}.xhy-hero .nav-item{padding:4px}</style><a href="/article/13_1301_0_0.html" x-for="(item, idx) in xhyDataSources.news">{{ item.title }}</a></section>', 'utf8');
 
   const applied = await reviewedSiteWrite(wfTool, {
@@ -4068,6 +4537,7 @@ test('C1, C4, C5, C6, C11: site inspect design projection, preview P0/P1 audit, 
       sharedCss: ':root { --xhy-brand: #0B4F8A; }',
       publicSettings: {
         head: { initialize: true, patch: { navType: 2, headHeight: 110, logoHeight: 80 } },
+        foot: { patch: { htmlFile: footerFile } },
         global: { patch: { themeColor: '#0B4F8A' } },
       },
       navigation: [{ categorySn: '13', children: [{ categorySn: '1301' }, { categorySn: '1302' }] }],
@@ -4093,7 +4563,13 @@ test('C1, C4, C5, C6, C11: site inspect design projection, preview P0/P1 audit, 
   assertLosslessJson(applied);
   assert.equal(applied.ok, true);
   assert.equal(applied.verified, true);
-  assert.equal(cosPutCount, 2);
+  assert.equal(cosPutCount, 3);
+  assert.equal(applied.publicResults.foot.verified, true);
+  assert.equal(state.foot.botType, 5);
+  assert.equal(state.foot.showTechnicalSupport, '0');
+  assert.match(state.foot.customerContent, /^https:\/\/console\.shanghuiyidisk\.com\/shy\/995\/fullInput\/.+\.txt$/);
+  assert.equal(state.foot.mobile, '010-12345678');
+  assert.equal(state.foot.recordNo, '京ICP备1号');
   assert.equal(state.head.logoHeight, 80);
   assert.equal(applied.moduleResults.length, 2);
   assert.deepEqual(applied.deletedModuleIds, ['202', '201', '203']);
@@ -4108,6 +4584,8 @@ test('C1, C4, C5, C6, C11: site inspect design projection, preview P0/P1 audit, 
   assert.equal(restored.ok, true);
   assert.equal(restored.compositeRestore, true);
   assert.deepEqual(restored.skippedNullSections, ['head']);
+  assert.equal(state.foot.botType, 1);
+  assert.equal(state.foot.showTechnicalSupport, '1');
   assert.equal(restored.restoredModuleCount, 3);
   assert.equal(restored.deletedModuleCount, 2);
   assert.equal(state.modules.length, 3);
@@ -4251,6 +4729,7 @@ test('C1, C4, C5: compose_apply guards empty modules replace_all, preserves keep
       siteId: '1166',
       mode: 'replace_all',
       keepModuleIds: ['101', '203'],
+      keepFooter: true,
       modules: [
         { slotKey: 'hero-new', widthType: 1, moduleWidth: '100%', html: '<section class="xhy-h">新首屏</section>' },
         { slotKey: 'old-updated', id: '204', widthType: 2, moduleWidth: '100%', html: '<section class="xhy-u">原位置更新</section>' },
@@ -5321,6 +5800,7 @@ test('C1, C4, C5, C10: design view exposes native moduleSelection and compose_ap
       chamber: '中国工业清洗协会',
       siteId: '1170',
       mode: 'replace_all',
+      keepFooter: true,
       modules: [
         { slotKey: 'banner', showType: 1, settings: { title: '首页轮播', widthType: 1 } },
         { slotKey: 'row-box', showType: 0, settings: { title: '双栏容器' } },
@@ -5676,6 +6156,8 @@ test('C1, C4, C5, C10, C13: colloquial support queries resolve accurate operatio
     ['怎么关闭活动报名', 'signUp.updateSignInfo', []],
     ['帮我删除一个活动收费项', 'signUp.updateFeeOnline', ['fee.deleteFee', 'form.deletePage', 'supplyDemand.delete']],
     ['帮我修改官网页头Logo大小', 'workflow.site.local_preview', ['infoApp.web.updateHeadSetting']],
+    // C18: locate the public footer workflow rather than a home module.
+    ['帮我设计官网自定义页脚', 'workflow.site.local_preview', ['infoApp.web.addModule', 'infoApp.web.updateFootSetting']],
     ['把这篇文章发到官网首页轮播', 'infoApp.web.addArticleToViewCarousel', ['infoApp.web.addModule']],
     ['把这篇文章从小程序首页轮播撤下来', 'infoApp.homeSlide.online', ['infoApp.web.addModule', 'infoApp.homeSlide.add']],
     ['帮我改一下这个专家的手机号', 'expert.updateSingleFieldAns', ['workflow.member.reconcile']],

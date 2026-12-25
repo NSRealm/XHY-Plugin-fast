@@ -171,9 +171,12 @@ async function draftMarkup(plan, { http, fetcher, isCustomHtmlUrl }, notes, prob
   const contact = foot.showContact === false ? [] : [foot.address, foot.mobile, foot.email];
   const codes = ['qrCode', 'minaCode', 'videoQrCode', 'tikTokQrCode'].filter(k => foot[k])
     .map(k => `<figure><img src="${escape(foot[k])}" width="100" height="100" alt=""><figcaption>${escape(foot[k + 'Title'])}</figcaption></figure>`).join('');
-  const footer = foot.botType === 5
-    ? renderTemplate(await source(foot.customerContent), {})
-    : codes + [...contact, foot.copyright, foot.recordNo, foot.policeNo].filter(Boolean).map(escape).join('　');
+  const customFoot = foot.botType === 5;
+  const legal = [foot.zhCopyright, foot.copyright, foot.recordNo, foot.policeNo].filter(Boolean).map(escape).join('　');
+  const footer = customFoot
+    ? renderTemplate(plan.changes.foot?.footerHtml ?? await source(foot.customerContent), {}, { footer: true })
+      + (legal ? `<div style="text-align:center;padding:12px">${legal}</div>` : '')
+    : codes + [...contact.filter(Boolean).map(escape), legal].filter(Boolean).join('　');
   let spacing = 10;
   try { spacing = Math.max(0, Number(JSON.parse(global.moduleStyle).verticalSpacing) || 0); } catch {}
   const shell = `${global.globalBgImg ? `<img class="draft-bg" src="${escape(global.globalBgImg)}" alt="">` : ''}<header>${head.bgImg ? `<img class="draft-bg" src="${escape(head.bgImg)}" alt="">` : ''}<div>${logo}${name}</div></header>
@@ -194,7 +197,7 @@ body>.draft-bg{position:fixed;z-index:-1}
 body>nav{background:${color(global.themeColor, '#255468')};color:white}
 body>nav>ul{list-style:none;flex-wrap:wrap;column-gap:clamp(16px,3vw,48px);font-size:${px(head.navFontSize,16)}px;min-height:48px}
 body>main,.draft-container{display:flex;align-items:flex-start;justify-content:center;flex-wrap:wrap;row-gap:${spacing}px}
-body>footer{background:${color(foot.bgColor, '#f3f5f7')};text-align:center;padding:24px 12px;font-size:14px}
+body>footer{font-size:14px;${customFoot ? `background:white;border-top:3px solid ${color(global.themeColor, '#255468')}` : `background:${color(foot.bgColor, '#f3f5f7')};text-align:center;padding:24px 12px`}}
 body>footer>figure{display:inline-block;margin:10px;vertical-align:middle}
 .draft-native{text-align:center;padding:24px;background:#eef1f2;color:#566571}
 @media(max-width:640px){body>nav>ul{overflow:auto;flex-wrap:nowrap;white-space:nowrap;font-size:14px;gap:12px;padding:0 12px;min-height:42px}}
@@ -254,7 +257,7 @@ async function captureDraft(plan, options, localPreviewId) {
         const page = await context.newPage();
         await page.setContent(html, { waitUntil: 'load' });
         const dom = await page.evaluate(evaluatePageAuditInBrowser);
-        const audit = classifyPageAudit({ pageSpec: { key: 'local', kind: 'draft' }, width, dom });
+        const audit = classifyPageAudit({ pageSpec: { key: 'local', kind: 'draft' }, width, dom, requireCredit: Boolean(plan.changes.foot?.footerHtml) });
         p0.push(...audit.taggedP0);
         p1.push(...audit.taggedP1);
         const shot = async view => {

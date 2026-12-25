@@ -3,9 +3,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  cacheSavedAdmin,
+  dpapiBatch,
   dpapiProtect,
   invalidateDpapiCache,
   localCredRoot,
+  parseLosslessJson,
+  prepareDpapiBatch,
   readDpapiJsonBatchCached,
   readDpapiJsonCached,
 } from './dpapi.mjs';
@@ -47,10 +51,14 @@ function withFileLock(lockFile, dir, protectFn, fn, { shared = false } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   if (shared) {
     protectFn('acl', '', dir);
-    if (process.platform === 'win32') return withWindowsSharedLock(lockFile, fn);
   } else {
     try { protectFn('acl', '', dir); } catch {}
   }
+  return withPreparedLock(lockFile, fn, shared);
+}
+
+function withPreparedLock(lockFile, fn, shared = false) {
+  if (shared && process.platform === 'win32') return withWindowsSharedLock(lockFile, fn);
   const owner = { pid: process.pid, host: os.hostname(), token: crypto.randomUUID(), createdAt: new Date().toISOString() };
   let fd;
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -77,8 +85,7 @@ function withFileLock(lockFile, dir, protectFn, fn, { shared = false } = {}) {
 }
 
 // C2, C6: atomic encrypted write so refreshing one credential never corrupts or leaks others.
-function writeDpapiJsonAtomic(filePath, obj, protectFn) {
-  const cipher = protectFn('protect', Buffer.from(JSON.stringify(obj), 'utf8').toString('base64'));
+function writeCipherAtomic(filePath, cipher) {
   const tmp = `${filePath}.${crypto.randomUUID()}.tmp`;
   try {
     fs.writeFileSync(tmp, cipher, { flag: 'wx', mode: 0o600 });
@@ -89,11 +96,19 @@ function writeDpapiJsonAtomic(filePath, obj, protectFn) {
   }
 }
 
+function encodeJson(obj) {
+  return Buffer.from(JSON.stringify(obj), 'utf8').toString('base64');
+}
+
+function writeDpapiJsonAtomic(filePath, obj, protectFn) {
+  writeCipherAtomic(filePath, protectFn('protect', encodeJson(obj)));
+}
+
 export const DEFAULT_CONSOLE_VERSION = '5.11.0.1202.2331';
 const ADMIN_FILENAME = /^\d+_\d+_\d+\.dpapi$/;
 const ADMIN_KEY = /^\d+_\d+_\d+$/;
 
-function adminSessionKey(session) {
+export function adminSessionKey(session) {
   const ids = [session?.shId, session?.branchId ?? '0', session?.adminId];
   if (ids.some(id => (typeof id === 'number' && !Number.isSafeInteger(id)) || !/^\d+$/.test(String(id ?? '')))) return null;
   return ids.join('_');
@@ -217,6 +232,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
   const directoryFile = path.join(credRoot, 'workbench-association-directory.dpapi');
   const defaultMobileFile = path.join(credRoot, 'login-mobile.dpapi');
   const chamberMobilesFile = path.join(credRoot, 'chamber-mobiles.dpapi');
+  const mobilesLock = path.join(credRoot, 'chamber-mobiles.lock');
 
   function adminRecordNames(directory) {
     try { return fs.readdirSync(directory).filter(name => ADMIN_FILENAME.test(name)); }
@@ -381,29 +397,61 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     return valid[0];
   }
 
-  function withAdminRecordLock(key, fn) {
-    fs.mkdirSync(chamberDir, { recursive: true });
-    protectFn('acl', '', chamberDir);
-    return withFileLock(path.join(chamberRecords, key + '.lock'), chamberRecords, protectFn, fn, { shared: true });
+  function readFresh(file) {
+    invalidateDpapiCache(file);
+    return readDpapiJsonCached(file, protectFn);
   }
 
-  function loadCurrentAdminRecord(key) {
+  // C2, C6: prepare only existing ciphertext and directory permissions. No new credential
+  // goes to the helper before identity verification. Recheck the actual bytes under lock.
+  function prepareAdminRecords(key, { mobile = false, background = false } = {}) {
+    const dirs = mobile ? [credRoot, chamberDir, chamberRecords] : [chamberDir, chamberRecords];
+    fs.mkdirSync(chamberRecords, { recursive: true });
+    const ops = dirs.map(directory => ({ action: 'acl', directory }));
+    const files = [path.join(chamberRecords, key + '.dpapi')];
+    if (mobile) files.push(chamberMobilesFile);
+    const snapshots = new Map();
+    for (const file of files) {
+      let input;
+      try { input = fs.readFileSync(file, 'utf8').trim(); }
+      catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+      snapshots.set(file, { input, index: ops.length });
+      ops.push({ action: 'unprotect', input });
+    }
+    function prepared(results) {
+      function read(file) {
+        const old = snapshots.get(file);
+        if (!old || fs.readFileSync(file, 'utf8').trim() !== old.input) return readFresh(file);
+        try { return parseLosslessJson(Buffer.from(results[old.index], 'base64').toString('utf8')); }
+        catch { throw new Error('本机登录记录格式无效，未覆盖原文件。'); }
+      }
+      return { key, mobile, read };
+    }
+    return background ? prepareDpapiBatch(ops, protectFn).then(prepared) : prepared(dpapiBatch(ops, protectFn));
+  }
+
+  function withAdminRecordLock(key, fn) {
+    return withPreparedLock(path.join(chamberRecords, key + '.lock'), fn, true);
+  }
+
+  function loadCurrentAdminRecord(key, read) {
     const file = currentAdminFile(key);
     if (!file) return null;
-    invalidateDpapiCache(file);
-    const current = normalizeAdminSession(readDpapiJsonCached(file, protectFn));
+    const current = normalizeAdminSession(read(file));
     return adminSessionKey(current) === key ? current : null;
   }
 
-  function saveAdminSession(session) {
+  function saveAdminSession(session, prepared) {
     assertAdminSessionUsable(session);
     const normalized = normalizeAdminSession({
       ...session, schema: 1, expired: false, savedAt: session.savedAt || new Date().toISOString(),
     });
     if (!normalized) throw new Error('协会会话缺少有效的身份或 Authorization。');
     const key = adminSessionKey(normalized);
-    const value = withAdminRecordLock(key, () => {
-      const previous = loadCurrentAdminRecord(key);
+    const mobile = /^1\d{10}$/.test(String(normalized.loginMobile || ''));
+    if (prepared?.key !== key || prepared.mobile !== mobile) prepared = prepareAdminRecords(key, { mobile });
+    return withAdminRecordLock(key, () => {
+      const previous = loadCurrentAdminRecord(key, prepared.read);
       const count = Number.isSafeInteger(previous?.usageCount) && previous.usageCount >= 0 ? previous.usageCount : 0;
       const lastUsedAt = Date.parse(previous?.lastUsedAt) > Date.parse(normalized.savedAt) ? previous.lastUsedAt : normalized.savedAt;
       const saved = {
@@ -411,21 +459,49 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
         usageCount: Math.min(Number.MAX_SAFE_INTEGER, count + 1),
         lastUsedAt,
       };
-      writeDpapiJsonAtomic(path.join(chamberRecords, key + '.dpapi'), saved, protectFn);
+      const file = path.join(chamberRecords, key + '.dpapi');
+      const wroteBoth = mobile && withPreparedLock(mobilesLock, () => {
+        const updated = updatedMobiles(saved.shId, saved.loginMobile, prepared.read);
+        if (!updated) return false;
+        const [record, phones] = dpapiBatch([
+          { action: 'protect', input: encodeJson(saved) },
+          { action: 'protect', input: encodeJson(updated) },
+        ], protectFn);
+        writeCipherAtomic(file, record);
+        writeCipherAtomic(chamberMobilesFile, phones);
+        return true;
+      });
+      if (!wroteBoth) writeDpapiJsonAtomic(file, saved, protectFn);
+      cacheSavedAdmin(file, saved);
       return saved;
     });
-    if (/^1\d{10}$/.test(String(value.loginMobile || ''))) {
-      saveChamberMobile(value.shId, value.loginMobile);
-    }
-    return value;
+  }
+
+  // C2, C4: a version check must not count as another login or overwrite a concurrent desktop login.
+  function updateAdminVersion(session, version) {
+    const key = adminSessionKey(session);
+    if (!key || !session.token || requiresAdminReauth(session) || !fs.existsSync(chamberDir)) return false;
+    const prepared = prepareAdminRecords(key);
+    return withAdminRecordLock(key, () => {
+      const current = loadCurrentAdminRecord(key, prepared.read);
+      if (!current || current.expired || current.reauthRequired || current.token !== session.token) return false;
+      if (current.version === version) return true;
+      if (current.version !== session.version) return false;
+      const file = path.join(chamberRecords, key + '.dpapi');
+      const updated = { ...current, version };
+      writeDpapiJsonAtomic(file, updated, protectFn);
+      cacheSavedAdmin(file, updated);
+      return true;
+    });
   }
 
   // C2: a stale request can only expire the matching credential and cannot recreate a removed identity.
   function expireAdminSession(session) {
     const key = adminSessionKey(session);
     if (!key || !session.token || requiresAdminReauth(session) || !fs.existsSync(chamberDir)) return false;
+    const prepared = prepareAdminRecords(key);
     return withAdminRecordLock(key, () => {
-      const current = loadCurrentAdminRecord(key);
+      const current = loadCurrentAdminRecord(key, prepared.read);
       if (!current || current.reauthRequired || current.token !== session.token) return false;
       writeDpapiJsonAtomic(path.join(chamberRecords, key + '.dpapi'), {
         ...current, expired: true, lastCheckedAt: new Date().toISOString(), lastCheckStatus: 'expired',
@@ -526,14 +602,21 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     } catch { return {}; }
   }
 
+  // C2: never overwrite another association's mobile or re-encrypt an unchanged binding.
+  function updatedMobiles(shId, mobile, read) {
+    const map = fs.existsSync(chamberMobilesFile) ? read(chamberMobilesFile)?.map : {};
+    if (!map || typeof map !== 'object' || Array.isArray(map)) throw new Error('无法读取协会手机号记录，未覆盖原文件。');
+    if (map[shId] === String(mobile)) return null;
+    return { schema: 1, map: { ...map, [shId]: String(mobile) } };
+  }
+
   function saveChamberMobile(shId, mobile) {
     if (!/^\d+$/.test(String(shId || '')) || !/^1\d{10}$/.test(String(mobile || ''))) {
       throw new Error('协会 shId 与 11 位手机号均须有效。');
     }
-    withFileLock(path.join(credRoot, 'chamber-mobiles.lock'), credRoot, protectFn, () => {
-      const map = loadChamberMobiles();
-      map[String(shId)] = String(mobile);
-      writeDpapiJsonAtomic(chamberMobilesFile, { schema: 1, map }, protectFn);
+    withFileLock(mobilesLock, credRoot, protectFn, () => {
+      const updated = updatedMobiles(shId, mobile, readFresh);
+      if (updated) writeDpapiJsonAtomic(chamberMobilesFile, updated, protectFn);
     });
     return maskMobile(mobile);
   }
@@ -670,7 +753,9 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     listWorkbenchAdmin,
     resolveAssociation,
     resolveAdminSession,
+    prepareAdminSave: async session => prepareAdminRecords(adminSessionKey(session), { mobile: true, background: true }),
     saveAdminSession,
+    updateAdminVersion,
     expireAdminSession,
     loadSuperSession,
     saveSuperSession,

@@ -83,6 +83,7 @@ function compactUsage(evidence) {
 function detail(entry) {
   const { id, summary, kind, domain, effect, verified, sig, tips, discoveryOnly, discoveryReason, supersededBy, authOnly } = entry;
   const hints = [];
+  if (id === 'workflow.site.local_preview') hints.push('建站按全站风格单独设计自定义页脚，传 publicSettings.foot.patch.htmlFile 或 html。用 <!--xhy-support--> 放置协会易技术支持链接。仅替换首页模块并保留原页脚时传 keepFooter:true。');
   if (entry.evidence?.routeStatus) hints.push('当前后端源码未找到相同服务、方法和路径，不能据此确认接口可用或只读。');
   if (entry.evidence?.runtimePath) hints.push('读写以具体路径匹配到的操作为准。');
   const fu = entry.evidence?.frontendUsage;
@@ -162,7 +163,8 @@ const SYNONYMS = [
   ['自主绘图', ['local_preview', 'SVG', 'artwork']],
   ['自定义模块', ['自定义动态模块', 'showType', '100', 'custom_module_save', 'site']],
   ['页头', ['顶部', 'headSetting', 'updateHeadSetting', 'public_update']],
-  ['页尾', ['底部', 'footSetting', 'updateFootSetting', 'public_update']],
+  ['页尾', ['页脚', '底部', 'footSetting', 'updateFootSetting', 'public_update']],
+  ['页脚', ['页尾', '底部', 'footSetting', 'updateFootSetting', 'local_preview', 'public_update']],
   ['预览图', ['截图', '预览', '验收', 'preview', 'site']],
   ['证书部署', ['ssl', 'https', 'addHttps', 'deploy']],
   ['部署', ['deploy', 'ssl']],
@@ -252,7 +254,7 @@ const CONCEPT_PATTERNS = [
   ['__entity_article', /文章|新闻动态|资讯|公告|稿件/],
   ['__entity_activity_signup', /报名名单|参会者|报名人员|签到|签过到|签退|自主报名|自己报名|按公司汇总.*报名|按企业.*报名/],
   ['__entity_activity', /活动|参会|年会|论坛/],
-  ['__entity_web_site', /官网|站点|页头|页尾|导航|logo|配色|自定义模块/i],
+  ['__entity_web_site', /官网|站点|页头|页尾|页脚|导航|logo|配色|自定义模块/i],
   ['__entity_branch', /转会|转分会|换分会|调分会|分支归属|调到.*分会|转去.*分会|转到.*分会|分会|专委会/],
   ['__entity_member', /在册会员|会员名单|会员列表|会员总数|几位会员/],
   ['__entity_expert', /专家库|专家资料|新录.*专家|专家抽签|专家抽取|专家手机号/],

@@ -207,8 +207,8 @@ export function taskRoute(query, readIntent) {
     return { ids: ['signUp.updateSignInfo', 'activity.online', 'activity._id_.detailV3'], readOnly: false, note };
   }
   // C10: colloquial website visual/layout edits must start with local preview before writing to backend.
-  if (!removing && /官网/.test(pos) && /修改|调整|改|更换|设置/.test(pos)
-      && /页头|页尾|logo|标志|顶部|底部|导航|配色|主题|背景|首页布局/i.test(pos)
+  if (!removing && /官网|页脚/.test(pos) && /修改|调整|改|更换|设置|设计|自定义/.test(pos)
+      && /页头|页尾|页脚|logo|标志|顶部|底部|导航|配色|主题|背景|首页布局/i.test(pos)
       && !/轮播|文章|栏目|域名|证书|ssl/i.test(q)
       && !/^(?:更新官网全局配置|修改官网(?:顶部|底部|页头|页尾)配置)$/.test(q)) {
     const note = '官网公共配置和页面修改须先调用 workflow.site.local_preview 本地预览截图并看图精修，确认后再由 workflow.site.public_update / compose_apply 写入后台，不可直接 xhy_write 底层 infoApp.web.*。';

@@ -135,7 +135,8 @@ export async function processHttp(
           ledger.finishWrite(key, { status: 'completed', snapshotId: snapshot.snapshotId });
           return response;
         } catch (error) {
-          const definiteReject = ['API_ERROR', 'SESSION_EXPIRED', 'VERSION_REQUIRED'].includes(error.code);
+          const definiteReject = ['API_ERROR', 'SESSION_EXPIRED', 'VERSION_REQUIRED', 'CONSOLE_VERSION_FETCH_FAILED',
+            'SESSION_CHANGED', 'ASSOCIATION_MISMATCH'].includes(error.code);
           ledger.finishWrite(key, { status: definiteReject ? 'failed' : 'unknown' });
           throw error;
         } finally {

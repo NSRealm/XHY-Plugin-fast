@@ -134,7 +134,7 @@ export const PUBLIC_DEFAULTS = Object.freeze({
     pcWebShowSearch: false,
   }),
   foot: Object.freeze({
-    botType: 1,
+    botType: 5,
     minaCode: '',
     minaCodeTitle: '',
     qrCode: '',
@@ -173,6 +173,7 @@ const PUBLIC_OP_MAP = {
 
 // C1: self-contained website building methodology delivered on demand so work machines need no external skill docs.
 export const SITE_BUILD_GUIDE = Object.freeze({
+  footer: '按官网风格单独设计自定义页脚（默认 botType=5），保留公开联系方式和二维码。整页传 publicSettings.foot.patch.htmlFile 或 html，单改用 section="foot" 和 patch，未初始化时在 patch 同级加 initialize:true。用 <!--xhy-support--> 放置“本站由协会易提供技术支持”（https://www.xiehuiyi.com/），未写自动补。版权和备案由系统显示。仅换模块保留页脚用 keepFooter:true。',
   entryModes: {
     freeDesignDefault: '未指定参考对象时，依据目标协会定位、受众任务、真实栏目与可用素材自主设计，不主动搜索其他协会官网或查询其他协会后台。',
     referenceDesign: '用户明确指定参考网站/截图/设计稿时，先区分忠实复刻（保留布局与真实多图轮播等交互）与仅参考风格；文章搬运来源不自动成为设计参考。',
@@ -365,7 +366,7 @@ function normalizePublicPatch(section, patch) {
   return out;
 }
 
-export function buildPublicUpdatePayload(section, current, patch, target, { initialize = false } = {}) {
+export function buildPublicUpdatePayload(section, current, patch, target, { initialize = false, footerHtml } = {}) {
   const fields = PUBLIC_FIELDS[section];
   if (!fields) throw new Error(`不支持的公共配置分区：${section}`);
   const normalized = normalizePublicPatch(section, patch);
@@ -413,7 +414,7 @@ export function buildPublicUpdatePayload(section, current, patch, target, { init
       if (Object.hasOwn(normalized, key)) normalized[key] = merged[key];
     }
   }
-  if (section === 'foot' && merged.botType === 5 && !isCustomHtmlUrl(merged.customerContent, target.shId)) {
+  if (section === 'foot' && merged.botType === 5 && !footerHtml && !isCustomHtmlUrl(merged.customerContent, target.shId)) {
     throw new Error('自定义页尾（botType=5）的 customerContent 须为当前协会的 fullInput .txt 资源地址。');
   }
 
@@ -433,7 +434,7 @@ export function buildPublicUpdatePayload(section, current, patch, target, { init
       continue;
     }
     if ((!Object.hasOwn(base, key) || base[key] === null || base[key] === undefined) && !Object.hasOwn(normalized, key)) {
-      const fallback = PUBLIC_DEFAULTS[section]?.[key];
+      const fallback = section === 'foot' && key === 'botType' ? 1 : PUBLIC_DEFAULTS[section]?.[key];
       if (fallback !== undefined) merged[key] = fallback;
     }
     if (!isValidPublicField(section, key, merged[key])) {
@@ -612,6 +613,38 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
     }
     return url;
   }
+  // C4, C10, C18: bind the exact footer markup to the review before uploading it.
+  async function prepareFooter(patch, target) {
+    const { html, htmlFile, customerContent, ...fields } = patch;
+    if (fields.botType !== undefined && fields.botType !== 5) throw new Error('自定义页脚请使用 botType=5。');
+    if ([html, htmlFile, customerContent].filter(v => v !== undefined).length !== 1) {
+      throw new Error('请根据全站风格单独设计页脚，传 publicSettings.foot.patch.html 或 htmlFile，已有自定义稿可传 customerContent 地址。');
+    }
+    let source = html;
+    if (htmlFile !== undefined) source = readSafeHtmlFile(htmlFile, { credRoot });
+    if (customerContent !== undefined) {
+      if (!isCustomHtmlUrl(customerContent, target.shId)) throw new Error('自定义页脚须使用当前协会的 fullInput .txt 资源地址。');
+      const response = await fetcher(customerContent, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(10000) });
+      if (!response.ok) throw new Error('读取当前协会自定义页脚失败。');
+      source = await response.text();
+    }
+    if (typeof source !== 'string' || !source.trim() || /^https?:\/\/\S+$/i.test(source.trim())) {
+      throw new Error('请提供自定义页脚的 HTML 正文。');
+    }
+    const credit = '本站由<a href="https://www.xiehuiyi.com/" target="_blank" rel="noopener noreferrer">协会易</a>提供技术支持';
+    const footerHtml = source.includes('<!--xhy-support-->')
+      ? source.replaceAll('<!--xhy-support-->', credit)
+      : source.includes('提供技术支持') ? source : source + '<div style="padding:12px;text-align:center;font-size:14px">' + credit + '</div>';
+    const template = validateCustomModuleTemplate(footerHtml);
+    if (!template.ok) throw new Error(template.message);
+    const scope = validateScopedCss(footerHtml);
+    if (!scope.ok) throw new Error(scope.issues.join('；'));
+    return {
+      footerHtml,
+      patch: { ...fields, botType: 5, showTechnicalSupport: '0', customerContent: source === footerHtml && customerContent ? customerContent : '' },
+    };
+  }
+
   async function resolveSite(params, chooseAssociation) {
     const sitesRes = await http.executeRead({
       op: 'infoApp.web.domainSites',
@@ -859,11 +892,16 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
             nativeFirst: '文字列表（含日期块）用自定义100+xhyDataSources。原生优先：容器(0)/轮播(1)/图文(4)/图文轮播(5)/会刊(8)/广告图(9)/风采轮播(10)/快捷入口(11)。',
             showTypes: '存量：2日期块/3文字/19富文本。2/3/4须传moduleHeight；容器配slotKey/parentSlotKey。',
           },
+          footer: SITE_BUILD_GUIDE.footer,
           visualDesign: {
             ...SITE_BUILD_GUIDE.visualDesign,
+            typography: '标题与正文拉开字号和字重，首屏文字≥13px，正文最多三级。日期和数字用 tabular-nums 对齐。',
+            colorAndBrand: '根据协会正式 Logo 和素材提取主色，统一底色、文字和强调色。保留正式名称、党建、公告、入会和备案等信息。',
+            antiClutter: '避免装饰编号、假 LIVE、无意义英文、卡片嵌套与按钮墙。用留白、细线和低饱和行业纹样分层。',
+            motionAndImagery: '图片适配容器比例，人像勿拉伸，叠字加遮罩。CSS/SVG 动效明确过渡属性，140–240ms 缓出，尊重减少动态效果偏好。',
             openingAndRhythm: '门户突出焦点要闻和公告；产业服务突出资质、标准、培训入口；品牌展示用通栏大构图。按栏目有图率选版式，避免重复平铺。',
           },
-          visualChecklist: SITE_BUILD_GUIDE.visualChecklist,
+          visualChecklist: ['首屏重点突出，避免重复白卡。', '标题层次清晰，文字对比充足。', '检查更多和详情链接的三级路径、栏目及页脚署名。', '查看桌面和390px首页、内页和页脚，无断图、变形、遮挡或溢出。'],
         }
         : undefined;
 
@@ -1028,6 +1066,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
       : null;
 
     const pagesToVisit = explicitPages || [{ key: 'home', kind: 'home', url: previewUrls.defaultPreviewUrl }];
+    const foot = await http.executeRead({ op: PUBLIC_OP_MAP.foot.readOp, ...target, params: { shId: target.shId, siteId } });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const screenshotDir = path.join(ledger.stateDir, 'site-previews', `${target.shId}-${siteId}-${stamp}`);
     fs.mkdirSync(screenshotDir, { recursive: true });
@@ -1141,6 +1180,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
 
         const audit = classifyPageAudit({
           pageSpec,
+          requireCredit: foot.data?.botType === 5,
           width,
           httpStatus,
           loadError,
@@ -1328,7 +1368,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
     const previewOnly = action === 'local_preview';
     const revision = previewOnly ? reviews.begin(target, siteId, request.previousDraftId) : reviews.lookup(target, siteId, request.localPreviewId);
     const keys = ['section', 'navBars', 'initialize', 'patch', 'mode', 'modules', 'publicSettings', 'navigation',
-      'sharedCss', 'allowClearAllModules', 'keepModuleIds', 'moduleOrder', 'moduleStatusChanges',
+      'sharedCss', 'allowClearAllModules', 'keepModuleIds', 'keepFooter', 'moduleOrder', 'moduleStatusChanges',
       'id', 'parentId', 'widthType', 'moduleWidth',
       'html', 'htmlFile', 'artwork', 'xhyDataSources', 'previewData'];
     const provided = Object.fromEntries(keys.filter(k => Object.hasOwn(request, k)).map(k => [k, request[k]]));
@@ -1505,6 +1545,13 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
     }
 
     const plannedPublic = new Map();
+    const fullBuild = mode === 'replace_all' && rawModules.length > 0 && bound.keepFooter !== true;
+    if (fullBuild && !rawPublic?.foot) {
+      preflightErrors.push({ field: 'publicSettings.foot', code: 'FOOTER_DESIGN_REQUIRED', message: SITE_BUILD_GUIDE.footer });
+    }
+    if (bound.keepFooter === true && rawPublic?.foot) {
+      preflightErrors.push({ field: 'keepFooter', message: '保留原页脚时请省略 publicSettings.foot，修改页脚时请去掉 keepFooter。' });
+    }
     if (hasPublic) {
       for (const [section, rawSpec] of Object.entries(rawPublic)) {
         if (!['global', 'head', 'foot'].includes(section)) {
@@ -1516,12 +1563,21 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
           continue;
         }
         const hasPatchKey = Object.hasOwn(rawSpec, 'patch');
-        const patch = hasPatchKey ? rawSpec.patch : rawSpec;
+        let patch = hasPatchKey ? rawSpec.patch : rawSpec;
         const initialize = hasPatchKey ? rawSpec.initialize === true : false;
         try {
-          const built = buildPublicUpdatePayload(section, currentPublic[section], patch, { shId: target.shId, siteId }, { initialize });
+          let footerHtml;
+          if (section === 'foot' && patch) {
+            const custom = patch.botType === 5 || patch.html !== undefined || patch.htmlFile !== undefined ||
+              (patch.botType === undefined && (fullBuild || initialize || patch.customerContent !== undefined));
+            if (custom) ({ patch, footerHtml } = await prepareFooter(patch, target));
+            else if (patch.botType !== undefined) patch = { ...patch, showTechnicalSupport: '1' };
+          }
+          const built = buildPublicUpdatePayload(section, currentPublic[section], patch, { shId: target.shId, siteId }, { initialize, footerHtml });
+          if (footerHtml) built.footerHtml = footerHtml;
           plannedPublic.set(section, built);
         } catch (err) {
+          if (err.code === 'SECRET_PATH_BLOCKED') throw err;
           preflightErrors.push({ field: `publicSettings.${section}`, code: err.code || 'PUBLIC_PREFLIGHT_ERROR', message: err.message });
         }
       }
@@ -1963,9 +2019,17 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
     const denied = reviews.consume(plan, bound.localPreviewId, bound.visualReview);
     if (denied) return denied;
     const context = { bound, identity, target, siteId, previewUrls };
-    if (kind === 'public_update') return writePublic({ ...context, siteParams, currentReceipts, plannedPublic, desiredNavTree });
     if (kind === 'custom_module_save') return writeModule({ ...context, preparedModules, chooseAssociation });
-    const adminCtx = await http.resolveConfirmedContext({ service: 'admin', ...target }, chooseAssociation);
+    const footer = plannedPublic.get('foot');
+    const uploadFooter = footer?.footerHtml && !footer.params.customerContent;
+    const adminCtx = kind === 'compose_apply' || uploadFooter
+      ? await http.resolveConfirmedContext({ service: 'admin', ...target }, chooseAssociation) : null;
+    if (uploadFooter) {
+      const url = await uploadFullInputHtml(adminCtx, footer.footerHtml);
+      footer.params.customerContent = url;
+      footer.expectedPatch.customerContent = url;
+    }
+    if (kind === 'public_update') return writePublic({ ...context, siteParams, currentReceipts, plannedPublic, desiredNavTree });
 
     const baselineSnapshot = ledger.saveSnapshot({
       target: adminCtx.target,
@@ -2229,6 +2293,10 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
       }
 
       const finalModRes = await loadAllSiteModules(target, siteId);
+      if (footer?.footerHtml) {
+        const after = await http.executeRead({ op: PUBLIC_OP_MAP.foot.readOp, ...target, params: siteParams });
+        publicResults.foot.verified = Object.entries(footer.expectedPatch).every(([key, value]) => after.data?.[key] === value);
+      }
       const finalNavRes = desiredNavTree !== null
         ? await http.executeRead({ op: 'infoApp.web.navBars', ...target, params: siteParams })
         : null;
@@ -2304,7 +2372,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
             ? '后端最终模块顺序与 moduleOrder 预期顺序不一致，请检查后台模块列表。'
             : '部分模块最终顺序与声明顺序不一致（通常发生在更新与新增混排时），请通过 workflow.site.local_preview 与 workflow.site.compose_apply 传入 moduleOrder 调整排序。',
         } : {}),
-        verified: modulesVerified && navVerified && statusVerified && (!plannedModuleOrder.length || orderVerified),
+        verified: publicResults.foot?.verified !== false && modulesVerified && navVerified && statusVerified && (!plannedModuleOrder.length || orderVerified),
         previewUrls,
       };
     } catch (err) {

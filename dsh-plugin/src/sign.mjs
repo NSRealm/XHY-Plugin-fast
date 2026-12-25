@@ -138,6 +138,13 @@ function buildMultipartBody(fields, files) {
   return { boundary, body: Buffer.concat(chunks) };
 }
 
+export function signRequestParams(scopedParams, urlParams) {
+  const signData = urlParams && !Array.isArray(scopedParams)
+    ? Object.fromEntries(Object.entries(scopedParams).filter(([name]) => !Object.hasOwn(urlParams, name)))
+    : scopedParams;
+  return signParams(signData);
+}
+
 export function buildSignedRequest({ service = 'admin', authKind, method = 'GET', encoding, routePath, params = {}, urlParams, files, multipartFieldsOnly, session, consoleVersion, expectedShId }) {
   safePath(routePath);
   const upperMethod = String(method).toUpperCase();
@@ -196,10 +203,7 @@ export function buildSignedRequest({ service = 'admin', authKind, method = 'GET'
     if (cookies.length) headers.Cookie = cookies.map(c => `${c.name}=${c.value}`).join('; ');
   }
 
-  const signData = urlParams && !Array.isArray(scopedParams)
-    ? Object.fromEntries(Object.entries(scopedParams).filter(([name]) => !Object.hasOwn(urlParams, name)))
-    : scopedParams;
-  Object.assign(headers, signParams(signData));
+  Object.assign(headers, signRequestParams(scopedParams, urlParams));
   let body;
   if (enc === 'json') {
     if (urlParams) url.search = encodeParams(urlParams);

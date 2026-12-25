@@ -40,15 +40,7 @@ export function createRuntime({ credRoot, stateDir, catalogFile, fetcher, protec
     promptMobile,
     onSuperUpdated: () => { void chamberDirectory.sync(); },
     launchBrowser,
-    verifyAdminOnline: s => http.dispatchRaw({
-      service: 'admin',
-      method: 'GET',
-      encoding: 'query',
-      routePath: '/chamber_admin/getAdminByUserId',
-      params: { userId: s.adminId },
-      session: s,
-      onExpired: () => {},
-    }),
+    verifyAdminOnline: http.verifyAdminOnline,
     verifyMmsOnline: async s => {
       const { data } = await http.dispatchRaw({
         service: 'mms',
@@ -76,6 +68,7 @@ export function apply(ctx, config = {}) {
     catalogFile: config?.catalogFile,
   });
   let openWorkbenchSession;
+  ctx.effect?.(() => runtime.authService.closeAdminWindows, 'xhy-admin: association browser windows');
   const apiHandler = createApiHandler({ ...runtime, openWorkbenchSession: request => {
     if (!openWorkbenchSession) throw new Error('当前 Harness 无法开启协会易会话。');
     return openWorkbenchSession(request);

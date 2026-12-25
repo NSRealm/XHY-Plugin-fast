@@ -1,7 +1,8 @@
 import { createRequire } from 'node:module';
 import { promptMobileDialog, promptSuperCredentialDialog, parseLosslessJson } from './dpapi.mjs';
 import { ADMIN_ORIGIN, MMS_ORIGIN, signParams } from './sign.mjs';
-import { maskMobile, normalizeMmsSession, publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
+import { adminSessionKey, maskMobile, normalizeMmsSession, publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
+import { captureAdminPage, createAdminWindows } from './admin-windows.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -46,36 +47,6 @@ export async function fetchSuperSmsCode(mobile, superSession, { fetcher = fetch,
     throw new Error('接口未返回有效数字验证码，请确认滑块已通过且短信已发送。');
   }
   return data.data;
-}
-
-async function captureAdminPage(page) {
-  if (new URL(page.url()).origin !== ADMIN_ORIGIN || /#\/login(?:[/?]|$)/.test(page.url())) return null;
-  return page.evaluate(() => {
-    const get = k => localStorage.getItem(k);
-    const parse = k => { try { return JSON.parse(get(k)); } catch { return null; } };
-    const token = get('_XHY_AUTHORIZATION_');
-    const shId = get('shId');
-    const adminId = get('_XHY_ADMIN_ID_');
-    if (!token || !shId || !adminId) return null;
-    const currentIdentity = parse('currentIdentity');
-    if (!currentIdentity) return null;
-    const asset = Array.from(document.scripts).map(s => s.src).find(s => s.includes('/console-vue/')) || '';
-    const version = asset.match(/\/console-vue\/([^/]+)\//)?.[1];
-    if (!version) return null;
-    return {
-      schema: 1,
-      token,
-      shId: String(shId),
-      adminId: String(adminId),
-      version,
-      chamberName: get('shortName') || get('name') || '',
-      adminName: get('username') || '',
-      branchId: String(currentIdentity.branchId ?? get('branchId') ?? '0'),
-      currentIdentity,
-      identityList: parse('identityList') || [],
-      userAgent: navigator.userAgent,
-    };
-  });
 }
 
 async function captureMmsPage(page) {
@@ -142,6 +113,44 @@ export function createAuthService({
     return chromium.launch({ channel: 'msedge', headless: false });
   }
 
+  const windows = createAdminWindows(openVisibleEdge);
+  const opening = new Map();
+
+  async function openAdmin({ chamber, shId, branchId, adminId } = {}) {
+    const target = { chamber, shId, branchId, adminId };
+    let session;
+    try {
+      ({ session } = credStore.resolveAdminSession(target));
+    } catch (error) {
+      if (!['SESSION_EXPIRED', 'SESSION_REAUTH_REQUIRED'].includes(error.code)) throw error;
+      ({ session } = credStore.resolveAdminSession({ ...target, allowExpired: true }));
+    }
+    const key = adminSessionKey(session);
+    if (!opening.has(key)) {
+      opening.set(key, showAdmin(session).finally(() => opening.delete(key)));
+    }
+    return opening.get(key);
+  }
+
+  // C2, C3, C4: a failed network check is not evidence of expiration and must not trigger SMS.
+  async function showAdmin(session) {
+    const { chamberName, shId, branchId, adminId, loginMobile } = session;
+    const relogin = () => loginAdmin({ chamber: chamberName, shId, branchId, adminId, mobile: loginMobile });
+    if (session.expired || session.reauthRequired) return relogin();
+    // C2, C4: an open tab can still contain an identity after its server session has expired.
+    try {
+      await verifyAdminOnline(session);
+    } catch (error) {
+      if (error.code !== 'SESSION_EXPIRED') throw error;
+      if (!credStore.expireAdminSession(session)) throw new Error('本机登录状态已变化，请刷新后再打开后台。');
+      return relogin();
+    }
+    if (await windows.focus(session)) return { status: 'focused', identity: publicAdminIdentity(session) };
+    if (!session.currentIdentity || typeof session.currentIdentity !== 'object' || Array.isArray(session.currentIdentity)) return relogin();
+    if (!await windows.restore(session)) return relogin();
+    return { status: 'opened', identity: publicAdminIdentity(session) };
+  }
+
   // C2, C3, C4, C6: visible login page -> autofill chamber & mobile -> click get code -> pause for human slider -> fetch SMS via super-admin -> autofill & save.
   async function loginAdmin({ chamber, shId, branchId, adminId, mobile, confirmDefaultMobile = false, verificationTimeoutMs = 5 * 60 * 1000, loginTimeoutMs = 10 * 60 * 1000 } = {}) {
     let targetChamber = chamber ? String(chamber).trim() : '';
@@ -164,10 +173,8 @@ export function createAuthService({
     }
     let superSession = ensureSuperSession();
 
-    const browser = await openVisibleEdge();
+    const { browser, context, page, retain, close } = await windows.launch();
     try {
-      const context = await browser.newContext();
-      const page = await context.newPage();
       await page.goto(`${ADMIN_ORIGIN}/console/#/login`, { waitUntil: 'domcontentloaded', timeout: 60000 });
 
       if (!await page.getByPlaceholder('请输入验证码', { exact: true }).filter({ visible: true }).count()) {
@@ -204,7 +211,7 @@ export function createAuthService({
         throw new Error('登录表单中的协会名或手机号已变化，已中止自动填码。');
       }
 
-      let code;
+      let code, superSavedAt;
       try {
         try {
           code = await fetchSuperSmsCode(resolvedMobile.mobile, superSession, {
@@ -219,6 +226,7 @@ export function createAuthService({
             onExpired: s => credStore.expireSuperSession(s),
           });
         }
+        superSavedAt = superSession.savedAt;
         // C6: browser action failures may include the input value in their call log.
         try {
           await codeInput.fill(code, { timeout: 30000 });
@@ -231,42 +239,66 @@ export function createAuthService({
         superSession = null;
       }
 
-      const deadline = Date.now() + loginTimeoutMs;
+      const deadline = performance.now() + loginTimeoutMs;
       let previous = '';
-      let stable = 0;
-      while (Date.now() < deadline) {
+      let stableSince = 0;
+      let samples = 0;
+      let preparation;
+      let preparedKey;
+      while (performance.now() < deadline) {
         if (!browser.isConnected() || page.isClosed()) throw new Error('登录窗口已关闭，未保存会话。');
         let candidate = null;
         try { candidate = await captureAdminPage(page); } catch {}
+        const observed = performance.now();
+        if (observed >= deadline) break;
         if (candidate) {
           const key = JSON.stringify(candidate);
-          stable = key === previous ? stable + 1 : 0;
-          previous = key;
-          if (stable >= 2) {
-            // C4: reject mismatch if caller targeted a specific shId/branchId/adminId.
-            if (targetShId && candidate.shId !== targetShId) throw new Error(`登录后的协会 shId(${candidate.shId}) 与目标(${targetShId})不符，未保存。`);
-            if (branchId !== undefined && branchId !== '' && candidate.branchId !== String(branchId)) throw new Error('登录后的分会身份与目标不符，未保存。');
-            if (adminId !== undefined && adminId !== '' && candidate.adminId !== String(adminId)) throw new Error('登录后的管理员身份与目标不符，未保存。');
+          if (key !== previous) {
+            stableSince = observed;
+            samples = 0;
+            previous = key;
+          }
+          samples++;
+          const wrongChamber = targetShId && candidate.shId !== targetShId;
+          const wrongBranch = branchId !== undefined && branchId !== '' && candidate.branchId !== String(branchId);
+          const wrongAdmin = adminId !== undefined && adminId !== '' && candidate.adminId !== String(adminId);
+          const identityKey = adminSessionKey(candidate);
+          if (!wrongChamber && !wrongBranch && !wrongAdmin && identityKey && preparedKey !== identityKey) {
+            preparedKey = identityKey;
+            const { shId, branchId, adminId } = candidate;
+            preparation = credStore.prepareAdminSave({ shId, branchId, adminId })
+              .then(records => ({ records }), error => ({ error }));
+          }
+          // C2, C4: like the desktop login, require at least three identical observations over 800 ms.
+          if (samples >= 3 && observed - stableSince >= 800) {
+            if (wrongChamber) throw new Error(`登录后的协会 shId(${candidate.shId}) 与目标(${targetShId})不符，未保存。`);
+            if (wrongBranch) throw new Error('登录后的分会身份与目标不符，未保存。');
+            if (wrongAdmin) throw new Error('登录后的管理员身份与目标不符，未保存。');
             candidate.cookies = await context.cookies(`${ADMIN_ORIGIN}/admin/`);
-            if (verifyAdminOnline) await verifyAdminOnline(candidate);
+            if (verifyAdminOnline) await verifyAdminOnline(candidate, { persistVersion: false });
+            const prepared = await preparation;
+            if (prepared?.error) throw prepared.error;
+            if (!browser.isConnected() || page.isClosed()) throw new Error('登录窗口已关闭，未保存会话。');
             const after = await captureAdminPage(page);
             if (!after || JSON.stringify(after) !== key) throw new Error('身份在核验期间变化，未保存。');
             candidate.loginMobile = resolvedMobile.mobile;
             candidate.savedAt = new Date().toISOString();
             candidate.lastVerifiedAt = candidate.lastCheckedAt = candidate.savedAt;
             candidate.lastCheckStatus = 'valid';
-            const saved = credStore.saveAdminSession(candidate);
-            return { status: 'logged_in', identity: publicAdminIdentity(saved), mobileSource: resolvedMobile.source, maskedMobile: maskMobile(resolvedMobile.mobile) };
+            const saved = credStore.saveAdminSession(candidate, prepared?.records);
+            retain(saved);
+            return { status: 'logged_in', identity: publicAdminIdentity(saved), superSavedAt, mobileSource: resolvedMobile.source, maskedMobile: maskMobile(resolvedMobile.mobile) };
           }
         } else {
           previous = '';
-          stable = 0;
+          samples = 0;
         }
-        await new Promise(r => setTimeout(r, 900));
+        await new Promise(r => setTimeout(r, Math.min(200, Math.max(0, deadline - performance.now()))));
       }
       throw new Error('等待登录完成超时，未保存新会话。');
-    } finally {
-      await browser.close();
+    } catch (error) {
+      await close().catch(() => {});
+      throw error;
     }
   }
 
@@ -367,5 +399,5 @@ export function createAuthService({
     }
   }
 
-  return { promptSuper, updateSuperSession, loginAdmin, loginMms, ensureSuperSession };
+  return { promptSuper, updateSuperSession, loginAdmin, openAdmin, loginMms, ensureSuperSession, closeAdminWindows: windows.closeAll };
 }

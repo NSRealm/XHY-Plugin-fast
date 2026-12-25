@@ -87,6 +87,10 @@ export function createApiHandler({ catalog, credStore, authService, ledger, cham
         });
         return sendJson(res, 200, result);
       }
+      if (req.method === 'POST' && p === '/auth/open-admin') {
+        const { chamber, shId, branchId, adminId } = await readBody(req);
+        return sendJson(res, 200, await authService.openAdmin({ chamber, shId, branchId, adminId }));
+      }
       if (req.method === 'POST' && p === '/auth/login-admin') {
         const { chamber, shId, branchId, adminId, mobile } = await readBody(req);
         const result = await authService.loginAdmin({ chamber, shId, branchId, adminId, mobile });

@@ -3,7 +3,8 @@ import { uploadBytes } from './cos.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseLosslessJson, redact } from './dpapi.mjs';
-import { buildSignedRequest, safePath, scopeAdminParams, scopeMmsParams } from './sign.mjs';
+import { buildSignedRequest, safePath, scopeAdminParams, scopeMmsParams, signRequestParams } from './sign.mjs';
+import { createConsoleVersionLookup } from './console-version.mjs';
 import { DEFAULT_CONSOLE_VERSION, publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
 import { catalogRequestPath, pathMatchesEntry } from './catalog.mjs';
@@ -161,6 +162,9 @@ function resolveUrlParams(spec, query, params, ctx) {
 }
 
 export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = fetch, onEvent = () => {} }) {
+  const lookupVersion = createConsoleVersionLookup(fetcher);
+  let superVersion;
+
   // C4: unify outer target association with params.shId for super-admin endpoints before approval and network dispatch.
   function resolveExecutionContext({ service, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, params }) {
     if (service === 'super' || service === 'super-admin-path') {
@@ -230,12 +234,26 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
     }
   }
 
-  async function dispatchRaw({ service, authKind, method, encoding, routePath, params, urlParams, files, multipartFieldsOnly, session, consoleVersion, expectedShId, onExpired, timeoutMs = 45000, signal, internalUnredacted = false, associationOnly }) {
+  function adminProbe(session) {
+    return {
+      service: 'admin', method: 'GET', encoding: 'query', routePath: '/chamber_admin/getAdminByUserId',
+      params: { userId: session.adminId }, session,
+    };
+  }
+
+  function verifyAdminOnline(session, { onExpired = () => {}, persistVersion = true, signal, target } = {}) {
+    return dispatchRaw({ ...adminProbe(session), onExpired, persistVersion, signal, target });
+  }
+
+  async function dispatchRaw(options) {
+    const { service, authKind, session, params, consoleVersion, expectedShId, onExpired, timeoutMs, signal, associationOnly } = options;
     // C4: a contract with association-wide scope must not answer a branch-scoped request.
     if (associationOnly && String(session.branchId) !== '0') {
       throw Object.assign(new Error('该接口只核实了总会查询范围，请选择总会会话。'), { code: 'ASSOCIATION_SCOPE_REQUIRED' });
     }
-    const req = buildSignedRequest({ service, authKind, method, encoding, routePath, params, urlParams, files, multipartFieldsOnly, session, consoleVersion, expectedShId });
+    const superPath = (authKind || service) === 'super-admin-path';
+    const req = buildSignedRequest(superPath && superVersion && superVersion.from === consoleVersion
+      ? { ...options, consoleVersion: superVersion.to } : options);
     const requestUrl = new URL(req.url);
     if (req.init.method === 'GET' && /^\/admin\/+activityLive\/+getDataByType\/*$/i.test(requestUrl.pathname)) {
       const type = requestUrl.searchParams.get('type');
@@ -261,6 +279,50 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
         }
       }
     }
+    try {
+      return await sendOnce(req, options);
+    } catch (error) {
+      if (error.code !== 'VERSION_REQUIRED' || error.httpStatus !== 200 ||
+          !req.init.headers['X-CONSOLE-VERSION'] || !requestUrl.pathname.startsWith('/admin/')) throw error;
+    }
+
+    // C2, C5, C13: only the /admin filter's explicit rejection precedes business execution.
+    // Keep the same signed payload, write reservation, snapshot and approval across the single retry.
+    signal?.throwIfAborted();
+    const version = await lookupVersion();
+    signal?.throwIfAborted();
+    const retry = () => {
+      const headers = { ...req.init.headers, ...signRequestParams(req.scopedParams, options.urlParams), 'X-CONSOLE-VERSION': version };
+      return sendOnce({ ...req, init: { ...req.init, headers } }, options);
+    };
+    if (superPath) {
+      const response = await retry();
+      superVersion = { from: consoleVersion, to: version };
+      return response;
+    }
+
+    // C2, C4: check the original tenant, branch and admin before continuing with a business request.
+    const probe = adminProbe({ ...session, version });
+    const verifyingSelf = req.init.method === 'GET' && requestUrl.pathname === '/admin' + probe.routePath &&
+      requestUrl.searchParams.get('userId') === String(session.adminId);
+    const verified = verifyingSelf ? await retry()
+      : await sendOnce(buildSignedRequest(probe), { ...probe, onExpired, timeoutMs, signal });
+    const admin = verified.data;
+    if ((admin?.userId != null && String(admin.userId) !== String(session.adminId)) ||
+        (admin?.shId != null && !['0', String(session.shId)].includes(String(admin.shId))) ||
+        (Array.isArray(admin?.identityList) && !admin.identityList.some(item => String(item?.branchId) === String(session.branchId)))) {
+      throw Object.assign(new Error('更新版本时管理员身份与所选协会或分会不一致，已停止。'), { code: 'ASSOCIATION_MISMATCH' });
+    }
+    signal?.throwIfAborted();
+    if (options.persistVersion !== false && !credStore.updateAdminVersion(session, version)) {
+      throw Object.assign(new Error('本机登录状态已变化，请刷新会话后重试。'), { code: 'SESSION_CHANGED' });
+    }
+    session.version = version;
+    if (options.target) options.target.version = version;
+    return verifyingSelf ? verified : retry();
+  }
+
+  async function sendOnce(req, { service, authKind, session, routePath, params, onExpired, timeoutMs = 45000, signal, internalUnredacted }) {
     const secrets = sessionSecrets(session);
     let res;
     try {
@@ -295,8 +357,10 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
       err.code = String(authKind || service).startsWith('super') ? 'SUPER_EXPIRED' : 'SESSION_EXPIRED';
       throw err;
     }
-    if (Number(data.errno) === 496) {
-      throw Object.assign(new Error('服务端要求更新前端版本号，请重新登录目标协会刷新凭证。'), { code: 'VERSION_REQUIRED' });
+    if (data.errno === 496 || data.errno === '496') {
+      throw Object.assign(new Error('后台版本不兼容，已停止请求并保留原登录凭证。请稍后重试。'), {
+        code: 'VERSION_REQUIRED', httpStatus: res.status,
+      });
     }
     if (!res.ok || !Object.hasOwn(data, 'errno') || Number(data.errno) !== 0) {
       const msg = redact(String(data.errmsg || data.message || '接口返回错误'), secrets, params);
@@ -1003,7 +1067,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
       const liveSpec = resolveOperationSpec({ op: liveOp });
       assertNotInternalSecretPath(liveSpec.routePath);
       const liveUrlParams = resolveUrlParams(liveSpec, undefined, liveParams, ctx);
-      return dispatchRaw({ ...liveSpec, params: liveParams, urlParams: liveUrlParams, ...ctx });
+      return dispatchRaw({ ...liveSpec, params: liveParams, urlParams: liveUrlParams, ...ctx, signal });
     };
     const reservation = await verifyTarget({ spec, params, ctx, ledger, catalog, request, fetchLive });
     let dispatched = false;
@@ -1058,6 +1122,8 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
               consoleVersion: ctx.consoleVersion,
               expectedShId: ctx.expectedShId,
               onExpired: ctx.onExpired,
+              target: ctx.target,
+              signal,
               associationOnly: snapSpec.associationOnly,
             });
             beforeData = snapRes.data ?? null;
@@ -1069,7 +1135,9 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
               path: snapSpec.routePath,
               params: snapParams,
             };
-          } catch {
+          } catch (error) {
+            if (['VERSION_REQUIRED', 'CONSOLE_VERSION_FETCH_FAILED', 'SESSION_CHANGED', 'ASSOCIATION_MISMATCH',
+              'SESSION_EXPIRED', 'SUPER_EXPIRED'].includes(error.code) || signal?.aborted) throw error;
             beforeData = undefined;
           }
         }
@@ -1145,7 +1213,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
         }
         if (writeObjKeys.length) ledger.bumpMutationEpoch(writeObjKeys);
         dispatched = true;
-        const res = await dispatchRaw({ ...spec, params, urlParams, files, ...ctx });
+        const res = await dispatchRaw({ ...spec, params, urlParams, files, ...ctx, signal });
         ledger.finishWrite(key, { status: 'completed', snapshotId: capturedSnapshot?.snapshotId || null });
         if (writeObjKeys.length) ledger.bumpMutationEpoch(writeObjKeys);
         if (reservation) ledger.commitWriteReceipt({ ...reservation, invalidate });
@@ -1199,5 +1267,5 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
     }
   }
 
-  return { executeRead, executeReadDataset, executeWrite, dispatchRaw, resolveExecutionContext, resolveConfirmedContext };
+  return { executeRead, executeReadDataset, executeWrite, dispatchRaw, verifyAdminOnline, resolveExecutionContext, resolveConfirmedContext };
 }

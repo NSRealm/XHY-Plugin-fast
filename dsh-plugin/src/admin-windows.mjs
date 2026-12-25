@@ -1,0 +1,201 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { ADMIN_ORIGIN } from './sign.mjs';
+import { adminSessionKey } from './credentials.mjs';
+
+const STORAGE_KEYS = ['name', 'shortName', 'username', 'mobile', 'logo', 'address', 'branchName', 'branchType', 'haveBranch', '_ClientId_'];
+
+export async function captureAdminPage(page) {
+  const url = new URL(page.url());
+  if (url.origin !== ADMIN_ORIGIN || !url.pathname.startsWith('/console/') || /^#\/login(?:[/?]|$)/.test(url.hash)) return null;
+  return page.evaluate(keys => {
+    const get = k => localStorage.getItem(k);
+    const parse = k => { try { return JSON.parse(get(k)); } catch { return null; } };
+    const token = get('_XHY_AUTHORIZATION_');
+    const shId = get('shId');
+    const adminId = get('_XHY_ADMIN_ID_');
+    if (!token || !shId || !adminId) return null;
+    const currentIdentity = parse('currentIdentity');
+    if (!currentIdentity || typeof currentIdentity !== 'object' || Array.isArray(currentIdentity)) return null;
+    if (get('branchId') != null && currentIdentity.branchId != null && String(currentIdentity.branchId) !== get('branchId')) return null;
+    const asset = Array.from(document.scripts).map(s => s.src).find(s => s.includes('/console-vue/')) || '';
+    const version = asset.match(/\/console-vue\/([^/]+)\//)?.[1];
+    if (!version) return null;
+    return {
+      schema: 1,
+      token,
+      shId: String(shId),
+      adminId: String(adminId),
+      version,
+      chamberName: get('shortName') || get('name') || '',
+      fullChamberName: get('name') || '',
+      browserStorage: Object.fromEntries(keys.map(k => [k, get(k)]).filter(([, v]) => v != null)),
+      adminName: get('username') || '',
+      branchId: String(currentIdentity.branchId ?? get('branchId') ?? '0'),
+      currentIdentity,
+      identityList: parse('identityList') || [],
+      userAgent: navigator.userAgent,
+    };
+  }, STORAGE_KEYS);
+}
+
+// C2, C6: restore only the console's login fields in an isolated, in-memory context.
+function storageState(session) {
+  const values = {
+    name: session.fullChamberName || session.chamberName || '',
+    shortName: session.chamberName || '',
+    username: session.adminName || '',
+    mobile: session.loginMobile || '',
+    branchName: session.currentIdentity.branchName || '',
+  };
+  for (const key of STORAGE_KEYS) {
+    if (typeof session.browserStorage?.[key] === 'string') values[key] = session.browserStorage[key];
+  }
+  Object.assign(values, {
+    _XHY_AUTHORIZATION_: session.token, _XHY_ADMIN_ID_: session.adminId,
+    shId: session.shId, branchId: session.branchId,
+    currentIdentity: JSON.stringify(session.currentIdentity),
+    identityList: JSON.stringify(session.identityList || []),
+  });
+  const cookies = (session.cookies || []).filter(c =>
+    ['www.shanghuiyi.com', '.www.shanghuiyi.com', '.shanghuiyi.com'].includes(c.domain)
+    && (c.expires === -1 || c.expires > Date.now() / 1000));
+  const localStorage = Object.entries(values).map(([name, value]) => ({ name, value: String(value) }));
+  return { cookies, origins: [{ origin: ADMIN_ORIGIN, localStorage }] };
+}
+
+async function matches(page, session) {
+  const live = await captureAdminPage(page);
+  return live?.token === session.token && adminSessionKey(live) === adminSessionKey(session);
+}
+
+// C1, C4: Windows can accept bringToFront for the tab while leaving its window behind Harness.
+// Only raise the browser identified by its own connection. Preserve the user's topmost setting.
+async function raiseWindow(browser) {
+  if (process.platform !== 'win32' || !browser.newBrowserCDPSession) return;
+  const connection = await browser.newBrowserCDPSession();
+  try {
+    const { processInfo } = await connection.send('SystemInfo.getProcessInfo');
+    const pid = processInfo.find(p => p.type === 'browser')?.id;
+    if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error();
+    const script = `
+$ErrorActionPreference = 'Stop'
+$p = Get-Process -Id ${pid}
+if ($p.ProcessName -ne 'msedge' -or $p.HasExited) { exit 1 }
+$h = $p.MainWindowHandle
+if ($h -eq [IntPtr]::Zero) { exit 1 }
+Add-Type -TypeDefinition 'using System;
+using System.Runtime.InteropServices;
+public static class AdminWindow {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int index);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
+}'
+if ($p.HasExited) { exit 1 }
+if (![AdminWindow]::SetForegroundWindow($h) -and !([AdminWindow]::GetWindowLong($h, -20) -band 8)) {
+  try {
+    if (![AdminWindow]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 19)) { throw 'raise' }
+  } finally {
+    if (![AdminWindow]::SetWindowPos($h, [IntPtr](-2), 0, 0, 0, 0, 19)) { throw 'restore' }
+  }
+}`;
+    await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 10000 });
+  } finally {
+    await connection.detach().catch(() => {});
+  }
+}
+
+async function activate(browser, context, page) {
+  const cdp = await context.newCDPSession(page);
+  try {
+    const { windowId, bounds } = await cdp.send('Browser.getWindowForTarget');
+    if (bounds.windowState === 'minimized') {
+      await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+    }
+    await page.bringToFront();
+    await raiseWindow(browser);
+  } finally {
+    await cdp.detach().catch(() => {});
+  }
+}
+
+export function createAdminWindows(launchBrowser) {
+  const windows = new Set();
+  let disposed = false;
+
+  async function launch(session) {
+    if (disposed) throw new Error('协会易工作台已关闭。');
+    const browser = await launchBrowser();
+    const entry = { browser, close };
+    windows.add(entry);
+    function close() {
+      entry.key = null;
+      return entry.closing ??= Promise.resolve().then(() => browser.close()).finally(() => windows.delete(entry));
+    }
+    browser.once('disconnected', () => windows.delete(entry));
+    try {
+      if (disposed) throw new Error();
+      const context = await browser.newContext({ viewport: null, ...(session && { storageState: storageState(session) }) });
+      const page = await context.newPage();
+      const watch = tab => tab.once('close', () => {
+        if (!context.pages().length) void close().catch(() => {});
+      });
+      watch(page);
+      context.on('page', watch);
+      if (!session) await raiseWindow(browser).catch(() => {});
+      function retain(identity) {
+        if (!windows.has(entry) || entry.closing || page.isClosed()) throw new Error('协会后台窗口已关闭。');
+        entry.context = context;
+        entry.key = adminSessionKey(identity);
+      }
+      return { browser, context, page, retain, close };
+    } catch {
+      await close().catch(() => {});
+      throw new Error('无法创建独立的协会后台窗口，请检查浏览器后重试。');
+    }
+  }
+
+  async function focus(session) {
+    for (const entry of [...windows].reverse()) {
+      if (entry.key !== adminSessionKey(session) || !entry.browser.isConnected()) continue;
+      for (const page of entry.context.pages()) {
+        try {
+          if (page.isClosed() || !await matches(page, session)) continue;
+          await activate(entry.browser, entry.context, page);
+          return true;
+        } catch {
+          if (!page.isClosed() && entry.browser.isConnected()) throw new Error('无法切回协会后台，请检查原窗口后重试。');
+        }
+      }
+    }
+    return false;
+  }
+
+  async function restore(session) {
+    const win = await launch(session);
+    try {
+      await win.page.goto(ADMIN_ORIGIN + '/console/#/dashboard/home', { waitUntil: 'domcontentloaded', timeout: 60000 });
+      await win.page.locator('.home .left-sidebar, .sign-box').first().waitFor({ state: 'visible', timeout: 30000 });
+      const url = new URL(win.page.url());
+      if (url.origin === ADMIN_ORIGIN && url.pathname.startsWith('/console/') && /^#\/login(?:[/?]|$)/.test(url.hash)) {
+        void win.close().catch(() => {});
+        return false;
+      }
+      if (!await matches(win.page, session)) throw new Error();
+      win.retain(session);
+    } catch {
+      await win.close().catch(() => {});
+      throw new Error('未能在后台确认所选协会和管理员身份，请刷新会话并核对所选协会。');
+    }
+    await raiseWindow(win.browser).catch(() => {});
+    return true;
+  }
+
+  async function closeAll() {
+    disposed = true;
+    await Promise.allSettled([...windows].map(entry => entry.close()));
+    windows.clear();
+  }
+
+  return { launch, focus, restore, closeAll };
+}

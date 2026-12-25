@@ -179,18 +179,36 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function SessionCard({ session, disabled, opening, onLogin, onOpenSession }) {
+    // C2, C4: directory placeholders have no administrator yet. All saved cards require the full identity.
+    function applyLogin(list, identity, { firstPage = false, newlyLoggedIn = false } = {}) {
+      if (!list?.items) return list;
+      const matches = card => card.shId === identity.shId && (card.unlogged ||
+        (card.branchId === identity.branchId && card.adminId === identity.adminId));
+      const items = list.items.map(card => matches(card) ? identity : card);
+      if (firstPage && !items.includes(identity)) {
+        items.unshift(identity);
+        if (items.length > SESSION_PAGE_SIZE) items.pop();
+      }
+      return { ...list, items, savedTotal: list.savedTotal + (newlyLoggedIn ? 1 : 0) };
+    }
+
+    function SessionCard({ session, disabled, opening, onOpenSession, onOpenAdmin }) {
       const { chamberName, shId, adminName, expired, reauthRequired, unlogged } = session;
       const name = chamberName || `协会 ${shId}`;
-      const details = [adminName, chamberName && `协会 ${shId}`].filter(Boolean).join(' · ');
+      const branch = session.branchId && session.branchId !== '0' ? `分会 ${session.branchId}` : '';
+      const details = [adminName, chamberName && `协会 ${shId}`, branch].filter(Boolean).join(' · ');
       const needsLogin = expired || reauthRequired;
       const canOpen = !needsLogin && !unlogged;
       const status = unlogged ? '未登录' : reauthRequired ? '需重新登录' : expired ? '已过期' : '有效';
-      const action = unlogged ? '登录' : needsLogin ? '重新登录' : '刷新登录';
+      const action = unlogged ? '登录' : needsLogin ? '重新登录' : '打开或切回';
       const tone = unlogged ? undefined : needsLogin ? 'warning' : 'success';
       return h('li', { className: 'xhy-workbench-card xhy-workbench-row xhy-workbench-session', 'data-can-open': canOpen || undefined },
         h('span', { className: 'xhy-workbench-avatar', 'aria-hidden': true }, Array.from(name)[0]),
-        h('h3', null, name),
+        h('h3', null, h('button', {
+          type: 'button', className: 'xhy-workbench-session-name', disabled,
+          title: `点击${action}协会后台`, 'aria-label': `${action}${name}后台${details ? `（${details}）` : ''}`,
+          onClick: () => void onOpenAdmin(session),
+        }, name)),
         details && h('p', { className: 'xhy-workbench-muted xhy-workbench-session-details' }, details),
         h('div', { className: 'xhy-workbench-session-actions' },
           canOpen && h('button', {
@@ -198,10 +216,6 @@ window.__ModuleLoader__.load({
             disabled, onClick: () => void onOpenSession(session),
           }, opening ? '开启中…' : '开启会话'),
           h(Badge, { tone }, status),
-          h('button', {
-            type: 'button', className: 'xhy-workbench-button', 'data-variant': unlogged || needsLogin ? 'accent' : undefined,
-            disabled, onClick: () => void onLogin(session),
-          }, action),
         ),
       );
     }
@@ -262,7 +276,7 @@ window.__ModuleLoader__.load({
         try {
           const data = await api('/overview');
           if (version === refreshVersion.current) {
-            setOverview(data);
+            setOverview({ ...data, revision: version });
             setDirectory(data.directory);
             setSessionOffset(0);
           }
@@ -313,6 +327,7 @@ window.__ModuleLoader__.load({
 
       const sessionKeyword = sessionQuery.trim();
       const needsSessionPage = Boolean(sessionKeyword) || sessionOffset > 0;
+      const revision = overview?.revision;
       useEffect(() => {
         if (view !== 'sessions' || !needsSessionPage) return;
         const controller = new AbortController();
@@ -324,13 +339,13 @@ window.__ModuleLoader__.load({
           } catch (e) {
             result = { error: `搜索会话失败：${e.message}` };
           }
-          if (!controller.signal.aborted) setSessionMatches({ keyword: sessionKeyword, offset: sessionOffset, overview, result });
+          if (!controller.signal.aborted) setSessionMatches({ keyword: sessionKeyword, offset: sessionOffset, revision, result });
         }, sessionKeyword ? 180 : 0);
         return () => {
           clearTimeout(timer);
           controller.abort();
         };
-      }, [view, needsSessionPage, sessionKeyword, sessionOffset, overview]);
+      }, [view, needsSessionPage, sessionKeyword, sessionOffset, revision]);
 
       function showView(next) {
         setView(next);
@@ -351,11 +366,23 @@ window.__ModuleLoader__.load({
         authInFlight.current = true;
         setAuthStatus({ pending: true, tone: 'accent', text: pending });
         try {
-          await api(route, { method: 'POST', ...options });
-          await refresh();
-          setAuthStatus({ tone: 'success', text: success });
+          const result = await api(route, { method: 'POST', ...options });
+          if (result.identity && ['logged_in', 'opened', 'focused'].includes(result.status)) {
+            const newlyLoggedIn = route === '/auth/login-directory';
+            setOverview(current => current && ({
+              ...current, admin: applyLogin(current.admin, result.identity, { firstPage: result.status === 'logged_in', newlyLoggedIn }),
+            }));
+            setSessionMatches(current => current && ({
+              ...current, result: applyLogin(current.result, result.identity, { newlyLoggedIn }),
+            }));
+            if (result.status === 'logged_in' && (result.superSavedAt !== overview?.super?.savedAt || overview?.super?.expired)) void refresh();
+          } else {
+            await refresh();
+          }
+          setAuthStatus({ tone: 'success', text: typeof success === 'function' ? success(result) : success });
         } catch (e) {
           setAuthStatus({ tone: 'danger', text: `${failure}：${e.message}` });
+          if (route === '/auth/open-admin') void refresh();
         } finally {
           authInFlight.current = false;
         }
@@ -379,15 +406,21 @@ window.__ModuleLoader__.load({
         }
       }
 
-      function onLogin({ chamberName, shId, branchId, adminId, unlogged }) {
-        const route = unlogged ? '/auth/login-directory' : '/auth/login-admin';
+      function onOpenAdmin({ chamberName, shId, branchId, adminId, unlogged, expired, reauthRequired }) {
+        const route = unlogged ? '/auth/login-directory' : '/auth/open-admin';
+        const name = chamberName || shId;
         return runAuth(route, {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ chamber: chamberName, shId, branchId, adminId }),
         }, {
-          pending: `正在准备「${chamberName || shId}」的登录，请按界面提示操作。`,
-          success: '协会会话已更新。',
-          failure: '协会登录未完成',
+          pending: unlogged || expired || reauthRequired
+            ? `正在为「${name}」登录，请按提示操作并亲手完成滑块验证。`
+            : `正在打开「${name}」后台。若登录已过期，请在浏览器中完成滑块验证。`,
+          success: result => {
+            if (result.status === 'logged_in') return '协会会话已更新，后台窗口已保留。';
+            return result.status === 'focused' ? '已显示原后台窗口。' : '已打开协会后台。';
+          },
+          failure: unlogged ? '协会登录未完成' : '打开后台失败',
         });
       }
 
@@ -411,7 +444,7 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const matchesCurrentQuery = sessionMatches?.keyword === sessionKeyword && sessionMatches.offset === sessionOffset && sessionMatches.overview === overview;
+      const matchesCurrentQuery = sessionMatches?.keyword === sessionKeyword && sessionMatches.offset === sessionOffset && sessionMatches.revision === revision;
       const savedSessions = needsSessionPage ? (matchesCurrentQuery ? sessionMatches.result : null) : overview?.admin;
       const sessions = savedSessions?.items?.slice(0, SESSION_PAGE_SIZE) || [];
       const sessionTotal = overview?.admin?.savedTotal ?? overview?.admin?.total;
@@ -481,7 +514,7 @@ window.__ModuleLoader__.load({
           sessions.length > 0 && h('ul', { className: 'xhy-workbench-list' }, sessions.map(session =>
             h(SessionCard, {
               key: session.unlogged ? `directory-${session.shId}` : `${session.shId}_${session.branchId}_${session.adminId}`,
-              session, disabled: authenticating || Boolean(openingSession), opening: openingSession === session, onLogin, onOpenSession,
+              session, disabled: authenticating || Boolean(openingSession), opening: openingSession === session, onOpenSession, onOpenAdmin,
             }),
           )),
         ),
@@ -700,19 +733,44 @@ window.__ModuleLoader__.load({
       .xhy-workbench-list { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
       .xhy-workbench-row { display: grid; gap: 8px; padding: 10px 12px; }
       .xhy-workbench-session {
+        position: relative;
+        isolation: isolate;
         grid-template-columns: auto minmax(0, 1fr) auto;
         grid-template-areas: "avatar name actions" "avatar details details";
         align-items: center;
         gap: 2px 8px;
       }
       .xhy-workbench-session h3 { grid-area: name; }
+      .xhy-workbench-session-name {
+        background: none;
+        border: 0;
+        padding: 0;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+        overflow-wrap: anywhere;
+      }
+      .xhy-workbench-session-name::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        border-radius: 11px;
+      }
+      .xhy-workbench-session-name:enabled { cursor: pointer; }
+      .xhy-workbench-session-name:enabled:hover { color: var(--xhy-accent); }
+      .xhy-workbench-session-name:enabled:hover::after { box-shadow: 0 0 0 1px var(--xhy-accent); }
+      .xhy-workbench-session-name:focus-visible { outline: none; }
+      .xhy-workbench-session-name:focus-visible::after { outline: 2px solid var(--xhy-accent); }
+      .xhy-workbench-session-actions button { position: relative; z-index: 2; }
       .xhy-workbench-session-details { grid-area: details; }
-      .xhy-workbench-session-actions { grid-area: actions; display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
-      @container (max-width: 330px) {
+      .xhy-workbench-session-actions { grid-area: actions; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+      @container (max-width: 280px) {
         .xhy-workbench-session[data-can-open] {
           grid-template-columns: auto minmax(0, 1fr);
           grid-template-areas: "avatar name" "avatar details" "actions actions";
         }
+        .xhy-workbench-session[data-can-open] .xhy-workbench-session-actions { margin-top: 6px; }
       }
       .xhy-workbench-avatar {
         grid-area: avatar;

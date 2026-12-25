@@ -67,7 +67,7 @@ function evaluate(node, scope) {
   throw new Error('本地无法解析此表达式');
 }
 
-export function renderTemplate(html, sources) {
+export function renderTemplate(html, sources, { footer = false } = {}) {
   const parsed = new Map();
   function expr(raw, scope) {
     const key = raw.trim();
@@ -100,7 +100,8 @@ export function renderTemplate(html, sources) {
       for (const a of n.attrs) {
         if (a === condition || /^(on|srcdoc|srcset|loading|ping|action|formaction)/i.test(a.name)) continue;
         const value = interpolate(a.value, scope);
-        if (a.name === 'href' && !value.startsWith('#')) continue;
+        if (a.name === 'href' && !value.startsWith('#') &&
+            !(footer && n.tagName === 'a' && value === 'https://www.xiehuiyi.com/')) continue;
         if (a.name === 'src' && !value) continue;
         copy.attrs.push({ ...a, value });
       }

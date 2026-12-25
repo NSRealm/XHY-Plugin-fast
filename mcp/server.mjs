@@ -487,7 +487,7 @@ export function createMcpServer({
           pending.reject(new Error('Transport closed'));
         }
         pendingClientRequests.clear();
-        resolve();
+        resolve(runtime.authService?.closeAdminWindows?.());
       });
     });
 

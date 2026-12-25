@@ -528,7 +528,10 @@ export function buildDesignProjection({
         ...(footSetting.bgColor ? { bgColor: footSetting.bgColor } : {}),
         ...(footSetting.recordNo ? { recordNo: footSetting.recordNo } : {}),
         hasContact: Boolean(footSetting.mobile || footSetting.email || footSetting.address),
-        hasQrCode: Boolean(footSetting.qrCode || footSetting.minaCode),
+        hasQrCode: Boolean(footSetting.qrCode || footSetting.minaCode || footSetting.videoQrCode || footSetting.tikTokQrCode),
+        ...Object.fromEntries(['customerContent', 'showContact', ...(footSetting.showContact === false ? [] : ['mobile', 'fax', 'address', 'email']), 'qrCode', 'qrCodeTitle',
+          'minaCode', 'minaCodeTitle', 'videoQrCode', 'videoQrCodeTitle', 'tikTokQrCode', 'tikTokQrCodeTitle']
+          .filter(key => footSetting[key] || footSetting[key] === false).map(key => [key, footSetting[key]])),
       },
     slides: { total: slides?.total ?? 0, covers: slideCovers },
   };
@@ -597,12 +600,20 @@ export function evaluatePageAuditInBrowser() {
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   };
-  const countTopVisible = selector => {
+  const topVisible = selector => {
     const visible = Array.from(document.querySelectorAll(selector)).filter(isVisible);
-    return visible.filter(el => !visible.some(other => other !== el && other.contains(el))).length;
+    return visible.filter(el => !visible.some(other => other !== el && other.contains(el)));
   };
-  const headerCount = countTopVisible('header, .header, .nav-top-wrap, .mobile-nav-bar, .web-header, .site-header, .page-header');
-  const footerCount = countTopVisible('footer, .footer, .web-footer, .site-footer, .page-footer');
+  const headerCount = topVisible('header, .header, .nav-top-wrap, .mobile-nav-bar, .web-header, .site-header, .page-header').length;
+  const footers = topVisible('footer, .footer, .web-footer, .site-footer, .page-footer');
+  const footerCount = footers.length;
+  // C18: check the rendered link and line on both desktop and narrow screens.
+  const footerText = footers.map(el => el.innerText).join('').replace(/\s/g, '');
+  const creditLinks = footers.flatMap(el => Array.from(el.querySelectorAll('a'))).filter(a =>
+    a.innerText?.trim() === '协会易' && a.href === 'https://www.xiehuiyi.com/' &&
+    a.parentElement.innerText.replace(/\s/g, '').includes('本站由协会易提供技术支持') &&
+    a.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && isVisible(a) && getComputedStyle(a).pointerEvents !== 'none');
+  const footerCredit = footerText.split('本站由协会易提供技术支持').length === 2 && creditLinks.length === 1;
 
   const clientWidth = document.documentElement?.clientWidth || window.innerWidth;
   const scrollWidth = document.documentElement?.scrollWidth || window.innerWidth;
@@ -712,11 +723,12 @@ export function evaluatePageAuditInBrowser() {
     smallTextSamples,
     headerCount,
     footerCount,
+    footerCredit,
     links,
   };
 }
 
-export function classifyPageAudit({ pageSpec, width, httpStatus, loadError, dom, consoleErrors = [], failedRequests = [], apiFailures = [] }) {
+export function classifyPageAudit({ pageSpec, width, httpStatus, loadError, dom, requireCredit = false, consoleErrors = [], failedRequests = [], apiFailures = [] }) {
   const overflowPx = Math.max(0, Number(dom.scrollWidth || 0) - Number(dom.clientWidth || 0));
   const p0 = [];
   const p1 = [];
@@ -732,6 +744,7 @@ export function classifyPageAudit({ pageSpec, width, httpStatus, loadError, dom,
   }
   if (dom.headerCount > 1) p0.push(`检测到 ${dom.headerCount} 个可见页头区域（请确认是否重复）`);
   if (dom.footerCount > 1) p0.push(`检测到 ${dom.footerCount} 个可见页尾区域（请确认是否重复）`);
+  if (requireCredit && !dom.footerCredit) p0.push('页脚须显示一次“本站由协会易提供技术支持”，协会易须链接到 https://www.xiehuiyi.com/。可用 <!--xhy-support--> 定位署名。');
   for (const af of apiFailures) {
     p0.push(af.emptyList
       ? `数据源返回空列表: ${af.url}`

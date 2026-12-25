@@ -305,13 +305,13 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     },
     {
       name: 'xhy_auth',
-      description: '管理本机协会后台、超管与 MMS 申请人会话凭证（绝不输出令牌或密码）。支持按关键词过滤会话(status)、在线核验(verify)、超管弹窗更新(prompt_super)、协会/MMS 可见窗口重登(login_admin/login_mms，滑块由人工亲手完成，通过后自动超管取码并保存)。',
+      description: '管理本机协会后台、超管与 MMS 申请人会话凭证（绝不输出令牌或密码）。支持按关键词过滤会话(status)、在线核验(verify)、超管弹窗更新(prompt_super)、用已保存会话打开或切回协会后台(open_admin)、协会/MMS 可见窗口重登(login_admin/login_mms，滑块由人工亲手完成，通过后自动超管取码并保存)。',
       parameters: {
         type: 'object',
         additionalProperties: false,
         required: ['action'],
         properties: {
-          action: { type: 'string', enum: ['status', 'verify', 'prompt_super', 'login_admin', 'login_mms', 'save_mobile'] },
+          action: { type: 'string', enum: ['status', 'verify', 'prompt_super', 'open_admin', 'login_admin', 'login_mms', 'save_mobile'] },
           query: { type: 'string', description: 'status 时按协会名或 shId 模糊过滤，避免上下文灌水' },
           shId: { type: 'string' },
           chamber: { type: 'string', description: 'login_admin 时必填协会全称' },
@@ -341,8 +341,9 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
           return out;
         }
         if (a.action === 'verify') {
-          const res = await http.executeRead({ op: 'chamber_admin.getAdminByUserId', chamber: a.chamber, shId: a.shId, branchId: a.branchId, adminId: a.adminId, params: {} }, associationPicker(exec), defaultAssociation(exec));
-          return { ok: true, valid: true, identity: res.identity };
+          const ctx = await http.resolveConfirmedContext({ service: 'admin', chamber: a.chamber, shId: a.shId, branchId: a.branchId, adminId: a.adminId }, associationPicker(exec), defaultAssociation(exec));
+          await http.verifyAdminOnline(ctx.session, { onExpired: ctx.onExpired, target: ctx.target, signal: exec?.signal });
+          return { ok: true, valid: true, identity: ctx.target };
         }
         if (a.action === 'prompt_super') {
           const saved = authService.updateSuperSession();
@@ -351,6 +352,9 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
         if (a.action === 'save_mobile') {
           if (a.shId) return { ok: true, shId: a.shId, maskedMobile: credStore.saveChamberMobile(a.shId, a.mobile) };
           return { ok: true, maskedMobile: credStore.saveDefaultMobile(a.mobile) };
+        }
+        if (a.action === 'open_admin') {
+          return authService.openAdmin(withDefaultAssociation(a, defaultAssociation(exec), 'admin'));
         }
         if (a.action === 'login_admin') {
           const { chamber, shId, branchId, adminId, mobile } = withDefaultAssociation(a, defaultAssociation(exec), 'admin');
