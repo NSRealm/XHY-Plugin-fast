@@ -40,7 +40,7 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
       - name: C1 C2 C6 C19 C23 原生窗口、钥匙串和 Chrome
         id: native
-        run: node --test tests/apple-desktop.test.mjs
+        run: node --test tests/apple-desktop.mjs
       - name: C1 C9 从官方安装包启动 Harness 并打开右侧工作台
         if: ${{ !cancelled() && steps.native.outcome != 'skipped' }}
         env:
@@ -57,6 +57,10 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
           package="$(npm pack --ignore-scripts --silent)"
           node tests/harness-apple.mjs "$app" "$PWD/$package"
+      - name: C6 T1 观察临时钥匙串项目的系统授权窗口（不批准访问）
+        if: ${{ !cancelled() && steps.native.outcome != 'skipped' }}
+        timeout-minutes: 3
+        run: swift tests/keychain-authorization.swift
 
   macos:
     if: ${{ !inputs.desktop }}

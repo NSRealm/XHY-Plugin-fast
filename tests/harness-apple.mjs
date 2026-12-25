@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -78,4 +79,19 @@ await desktop(async page => {
   await panel.getByRole('button', { name: '搜索接口', exact: true }).click();
   await panel.locator('li').first().waitFor({ timeout: 10000 });
   console.log('C1 C21: opened workbench, refreshed empty profile, searched member list and saw results');
+  // C2 C6 T1: verify the desktop button opens its native prompt. Never enter or save a credential.
+  const frontmost = () => execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e',
+    "ObjC.import('AppKit'); ObjC.unwrap($.NSWorkspace.sharedWorkspace.frontmostApplication.executableURL.path)"],
+    { encoding: 'utf8' }).trim();
+  await page.bringToFront();
+  assert.ok(frontmost() !== '/usr/bin/osascript');
+  await panel.getByRole('button', { name: '更新超管凭证' }).click({ timeout: 6000 });
+  for (let i = 0; i < 25; i++) {
+    await sleep(250);
+    if (frontmost() === '/usr/bin/osascript') {
+      console.log('C2 C6: the desktop workbench opened its native super credential prompt');
+      return;
+    }
+  }
+  throw Error('C2: no native prompt after clicking the workbench button');
 });
