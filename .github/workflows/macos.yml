@@ -10,12 +10,56 @@ on:
           - macos-latest
           - macos-15
           - macos-15-intel
+      desktop:
+        description: Apple Silicon 桌面验收（仅使用隔离测试数据）
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
+  desktop:
+    if: inputs.desktop
+    runs-on: ${{ inputs.macos }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: C1 C6 验证独立的 Apple Silicon 环境
+        run: |
+          test "$(uname -m)" = arm64
+          sw_vers
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: C1 C2 C6 C19 C23 原生窗口、钥匙串和 Chrome
+        id: native
+        run: node --test tests/apple-desktop.test.mjs
+      - name: C1 C9 从官方安装包启动 Harness 并打开右侧工作台
+        if: ${{ !cancelled() && steps.native.outcome != 'skipped' }}
+        env:
+          DSH_HOME: ${{ runner.temp }}/xhy-harness
+        run: |
+          image="$RUNNER_TEMP/desktop.dmg"
+          mount="$RUNNER_TEMP/image"
+          curl --proto '=https' --proto-redir '=https' --retry 2 -fsSL -o "$image" https://download.deepseek.com/desktop/dsh-latest-macos-arm64.dmg
+          hdiutil attach "$image" -mountpoint "$mount" -nobrowse -readonly
+          app="$RUNNER_TEMP/DeepSeek Harness.app"
+          ditto "$mount/DeepSeek Harness.app" "$app"
+          hdiutil detach "$mount"
+          codesign --verify --deep --strict "$app"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
+          package="$(npm pack --ignore-scripts --silent)"
+          node tests/harness-apple.mjs "$app" "$PWD/$package"
+
   macos:
+    if: ${{ !inputs.desktop }}
     runs-on: ${{ inputs.macos }}
     timeout-minutes: 15
     steps:
