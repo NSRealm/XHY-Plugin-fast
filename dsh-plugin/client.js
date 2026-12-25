@@ -414,8 +414,8 @@ window.__ModuleLoader__.load({
           body: JSON.stringify({ chamber: chamberName, shId, branchId, adminId }),
         }, {
           pending: unlogged || expired || reauthRequired
-            ? `正在为「${name}」登录，请按提示操作并亲手完成滑块验证。`
-            : `正在打开「${name}」后台。若登录已过期，请在浏览器中完成滑块验证。`,
+            ? `正在为「${name}」登录，将自动尝试滑块验证；未通过时请在浏览器中完成。`
+            : `正在打开「${name}」后台。若登录已过期，将自动尝试滑块验证；未通过时请在浏览器中完成。`,
           success: result => {
             if (result.status === 'logged_in') return '协会会话已更新，后台窗口已保留。';
             return result.status === 'focused' ? '已显示原后台窗口。' : '已打开协会后台。';

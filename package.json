@@ -1,6 +1,6 @@
 {
   "name": "shanghuiyi-admin-tools",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "type": "module",
   "description": "协会易 DeepSeek Harness 插件与通用 MCP Server",
   "repository": {
@@ -58,7 +58,7 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "test": "node --test tests/constraints.test.mjs tests/processes.test.mjs",
+    "test": "node --test tests/constraints.test.mjs tests/processes.test.mjs tests/slider-login.test.mjs",
     "discovery:build": "node scripts/generate-catalog.mjs",
     "discovery:check": "node scripts/generate-catalog.mjs --check",
     "discovery:eval": "node scripts/evaluate-discovery.mjs",

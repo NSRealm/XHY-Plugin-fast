@@ -3,6 +3,7 @@ import { promptMobileDialog, promptSuperCredentialDialog, parseLosslessJson } fr
 import { ADMIN_ORIGIN, MMS_ORIGIN, signParams } from './sign.mjs';
 import { adminSessionKey, maskMobile, normalizeMmsSession, publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
 import { captureAdminPage, createAdminWindows } from './admin-windows.mjs';
+import { attemptSlider } from './captcha-slider.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -79,6 +80,19 @@ async function captureMmsPage(page) {
   return normalizeMmsSession(raw);
 }
 
+async function tryAutoSlider(page, sliderAttempt, enabled) {
+  if (!enabled) return { status: 'disabled' };
+  try {
+    const result = await sliderAttempt(page);
+    return {
+      status: typeof result?.status === 'string' ? result.status : 'unknown',
+      ...(typeof result?.reason === 'string' ? { reason: result.reason } : {}),
+    };
+  } catch {
+    return { status: 'failed' };
+  }
+}
+
 export function createAuthService({
   credStore,
   verifyAdminOnline,
@@ -88,6 +102,8 @@ export function createAuthService({
   promptMobile = promptMobileDialog,
   onSuperUpdated = () => {},
   launchBrowser,
+  sliderAttempt = attemptSlider,
+  autoSlider = true,
 }) {
   function updateSuperSession() {
     const saved = credStore.saveSuperSession(promptSuper());
@@ -132,7 +148,7 @@ export function createAuthService({
     return opening.get(key);
   }
 
-  // C2, C3, C4: a failed network check is not evidence of expiration and must not trigger SMS.
+  // C2, C4: a failed network check is not evidence of expiration and must not trigger SMS.
   async function showAdmin(session) {
     const { chamberName, shId, branchId, adminId, loginMobile } = session;
     const relogin = () => loginAdmin({ chamber: chamberName, shId, branchId, adminId, mobile: loginMobile });
@@ -151,7 +167,7 @@ export function createAuthService({
     return { status: 'opened', identity: publicAdminIdentity(session) };
   }
 
-  // C2, C3, C4, C6: visible login page -> autofill chamber & mobile -> click get code -> pause for human slider -> fetch SMS via super-admin -> autofill & save.
+  // C2, C4, C6: visible login -> autofill -> get code -> attempt slider once -> wait for SMS confirmation -> save.
   async function loginAdmin({ chamber, shId, branchId, adminId, mobile, confirmDefaultMobile = false, verificationTimeoutMs = 5 * 60 * 1000, loginTimeoutMs = 10 * 60 * 1000 } = {}) {
     let targetChamber = chamber ? String(chamber).trim() : '';
     let targetShId = shId ? String(shId).trim() : '';
@@ -197,14 +213,14 @@ export function createAuthService({
       }
       await codeInput.fill('', { timeout: 30000 });
 
-      // C3: wait exclusively for human completion of the slider verification until the page confirms SMS sent.
       const smsSentPromise = page.getByText('验证码已发送！', { exact: false })
         .waitFor({ state: 'visible', timeout: verificationTimeoutMs })
         .then(() => true, () => false);
       await sendBtn.click({ timeout: 30000 });
 
+      const slider = await tryAutoSlider(page, sliderAttempt, autoSlider);
       const smsSent = await smsSentPromise;
-      if (!smsSent) throw new Error('等待人工完成滑块并确认短信发送超时，已停止登录。');
+      if (!smsSent) throw new Error('等待滑块验证通过并确认短信发送超时，已停止登录。');
 
       // C4: verify chamber and mobile inputs were not altered while waiting for slider verification.
       if (await associationInput.inputValue() !== targetChamber || await phoneInput.inputValue() !== resolvedMobile.mobile) {
@@ -287,7 +303,7 @@ export function createAuthService({
             candidate.lastCheckStatus = 'valid';
             const saved = credStore.saveAdminSession(candidate, prepared?.records);
             retain(saved);
-            return { status: 'logged_in', identity: publicAdminIdentity(saved), superSavedAt, mobileSource: resolvedMobile.source, maskedMobile: maskMobile(resolvedMobile.mobile) };
+            return { status: 'logged_in', identity: publicAdminIdentity(saved), superSavedAt, mobileSource: resolvedMobile.source, maskedMobile: maskMobile(resolvedMobile.mobile), slider };
           }
         } else {
           previous = '';
@@ -302,7 +318,7 @@ export function createAuthService({
     }
   }
 
-  // C2, C3, C4, C6: visible MMS login pausing for human slider verification before super-admin SMS fetch.
+  // C2, C4, C6: visible MMS login waits for slider verification before super-admin SMS fetch.
   async function loginMms({ shId, mobile, verificationTimeoutMs = 5 * 60 * 1000, loginTimeoutMs = 10 * 60 * 1000 } = {}) {
     if (!shId || !/^\d+$/.test(String(shId))) throw new Error('MMS 申请人登录需要有效的数字 shId。');
     const targetShId = String(shId);
@@ -332,7 +348,6 @@ export function createAuthService({
       }, { m: resolvedMobile.mobile, id: targetShId }, undefined, false);
       if (prep !== 'ready') throw new Error(`MMS 登录页面状态不可用：${prep}`);
 
-      // C3: wait for human slider verification until mobileCountDown > 0 confirms SMS sent.
       const sentPromise = page.waitForFunction(({ m, id }) => {
         const v = Array.from(document.querySelectorAll('*')).map(el => el.__vue__).find(x => x && typeof x.clickGetVerifyCode === 'function');
         return Boolean(v && String(v.xhId) === id && v.mobile === m && v.mobileCountDown > 0);

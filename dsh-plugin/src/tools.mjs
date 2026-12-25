@@ -305,7 +305,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     },
     {
       name: 'xhy_auth',
-      description: '管理本机协会后台、超管与 MMS 申请人会话凭证（绝不输出令牌或密码）。支持按关键词过滤会话(status)、在线核验(verify)、超管弹窗更新(prompt_super)、用已保存会话打开或切回协会后台(open_admin)、协会/MMS 可见窗口重登(login_admin/login_mms，滑块由人工亲手完成，通过后自动超管取码并保存)。',
+      description: '管理本机协会后台、超管与 MMS 申请人会话凭证（绝不输出令牌或密码）。支持按关键词过滤会话(status)、在线核验(verify)、超管弹窗更新(prompt_super)、用已保存会话打开或切回协会后台(open_admin)、协会/MMS 可见窗口重登(login_admin/login_mms；login_admin 自动尝试滑块，未通过时人工完成，通过后自动超管取码并保存)。',
       parameters: {
         type: 'object',
         additionalProperties: false,

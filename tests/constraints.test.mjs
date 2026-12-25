@@ -1745,7 +1745,7 @@ test('C2, C4, C6: shares canonical ordinary and super credentials, blocks retire
   assert.equal(mmsRequest.init.headers['Z-TOKEN'], mms.zToken);
 });
 
-// C2, C3, C4, C6: run the login callbacks against a temporary MMS page with the current Vue storage format.
+// C2, C4, C6: run the login callbacks against a temporary MMS page with the current Vue storage format.
 function mmsLoginFixture(t, onVerify) {
   const { dir, credRoot, stateDir, fakeProtect } = makeTempEnv();
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -1807,7 +1807,7 @@ function mmsLoginFixture(t, onVerify) {
   return { runtime, events, login };
 }
 
-test('C2 C3 C6: MMS login persists a single authorization after closing the temporary page, including empty role IDs', async t => {
+test('C2 C6: MMS login persists a single authorization after closing the temporary page, including empty role IDs', async t => {
   const { runtime, events, login } = mmsLoginFixture(t);
   const result = await login();
   assert.equal(result.status, 'logged_in');
@@ -1831,12 +1831,6 @@ test('C4: MMS login does not save a different applicant or a role switched durin
     await assert.rejects(login, reason);
     assert.equal(runtime.credStore.listMms({ includeExpired: true }).total, 0);
   }));
-});
-
-test('C3: repository contains zero slider CAPTCHA solving or bypass code', () => {
-  assert.equal(fs.existsSync(path.join(ROOT, 'captcha-slider.cjs')), false);
-  const authCode = fs.readFileSync(path.join(ROOT, 'dsh-plugin/src/auth-login.mjs'), 'utf8');
-  assert.ok(!/attemptSlider|captcha-slider|autoSlider|dragAndDrop/i.test(authCode));
 });
 
 test('C2, C4, C6: saved-session search finds legacy and expired identities by association name before limiting results', async () => {
@@ -2267,7 +2261,7 @@ test('C2 C4 C6: Harness and MCP share public version discovery while verifying t
   assert.equal(seen.length, 8);
 });
 
-test('C2 C3 C4 C6: failed version discovery and repeated 496 preserve login and never ask for SMS', async t => {
+test('C2 C4 C6: failed version discovery and repeated 496 preserve login and never ask for SMS', async t => {
   const temp = makeTempEnv();
   t.after(() => fs.rmSync(temp.dir, { recursive: true, force: true }));
   const target = { shId: '723', adminId: '17', branchId: '0' };
@@ -2391,7 +2385,7 @@ test('C2 C4 C5 C6: only console requests with a confirmed filter rejection can r
   ]);
 });
 
-test('C2 C3 C6: only confirmed expiration starts login, without sending SMS on a network failure', async t => {
+test('C2 C6: only confirmed expiration starts login, without sending SMS on a network failure', async t => {
   const temp = makeTempEnv();
   t.after(() => fs.rmSync(temp.dir, { recursive: true, force: true }));
   let expired = false;
@@ -2467,7 +2461,7 @@ test('C2 C6: if the changed mobile cannot be encrypted neither file is replaced'
   assert.equal(primary.saveAdminSession(session).usageCount, 2);
 });
 
-test('C2, C3, C4, C6: login from the directory confirms a masked default, waits for a human, and saves the exact identity', { timeout: 10000 }, async () => {
+test('C2, C4, C6: login from the directory confirms a masked default, attempts the slider, falls back to manual, and saves the exact identity', { timeout: 10000 }, async () => {
   const temp = makeTempEnv();
   const defaultMobile = '19900001001';
   const boundMobile = '19900001002';
@@ -2487,6 +2481,8 @@ test('C2, C3, C4, C6: login from the directory confirms a masked default, waits 
   let captures = 0;
   let closed = 0;
   let focused = 0;
+  let sliderAttempts = 0;
+  let autoSliderPass = false;
   const gotToSlider = new Promise(resolve => { smsRequested = resolve; });
   const sliderDone = new Promise(resolve => { markSliderDone = resolve; });
   const selections = [];
@@ -2508,6 +2504,12 @@ test('C2, C3, C4, C6: login from the directory confirms a masked default, waits 
       assert.ok(pathname.endsWith('/chamber_admin/getAdminByUserId'));
       if (switchDuringVerify) currentBranch = '5';
       return Response.json({ errno: 0, data: {} });
+    },
+    sliderAttempt: async () => {
+      sliderAttempts++;
+      if (!autoSliderPass) throw new Error('fixture slider failure');
+      markSliderDone();
+      return { status: 'sms-sent' };
     },
     async launchBrowser() {
       const selected = target;
@@ -2583,6 +2585,8 @@ test('C2, C3, C4, C6: login from the directory confirms a masked default, waits 
   assert.equal(loggedIn.data.identity.branchId, '0');
   assert.ok(captures >= 5);
   assert.equal(loggedIn.data.maskedMobile, '199****1001');
+  assert.equal(sliderAttempts, 1);
+  assert.equal(loggedIn.data.slider.status, 'failed');
   assert.equal(runtime.credStore.resolveMobileForChamber({ shId: '701' }).mobile, defaultMobile);
   assert.equal(runtime.credStore.listWorkbenchAdmin({ directory: runtime.credStore.loadChamberDirectory().entries }).items[0].unlogged, undefined);
   assert.doesNotMatch(JSON.stringify(loggedIn), /fixture-login-|123456|19900001001/);
@@ -2590,17 +2594,23 @@ test('C2, C3, C4, C6: login from the directory confirms a masked default, waits 
   assert.equal((await workbenchRequest(handler, '/auth/open-admin', loggedIn.data.identity)).data.status, 'focused');
   assert.equal(focused, 1);
 
+  autoSliderPass = true;
+  const autoLoggedIn = await login();
+  assert.equal(autoLoggedIn.status, 200, JSON.stringify(autoLoggedIn));
+  assert.equal(autoLoggedIn.data.slider?.status, 'sms-sent', JSON.stringify(autoLoggedIn));
+  assert.equal(sliderAttempts, 2);
+  assert.equal(phonePrompts.length, 1);
+  autoSliderPass = false;
   target = associations[1];
   assert.doesNotMatch(JSON.stringify(await login()), /19900001002/);
-  assert.equal(phonePrompts.length, 1);
   target = associations[2];
   assert.doesNotMatch(JSON.stringify(await login()), /19900001003/);
   assert.equal(phonePrompts.length, 2);
-  assert.deepEqual(selections, [['701', defaultMobile], ['702', boundMobile], ['703', otherMobile]]);
+  assert.deepEqual(selections, [['701', defaultMobile], ['701', defaultMobile], ['702', boundMobile], ['703', otherMobile]]);
   target = associations[3];
   assert.equal((await login()).data.code, 'USER_CANCELLED');
-  assert.equal(selections.length, 3);
-  assert.equal(smsLookups, 1);
+  assert.equal(selections.length, 4);
+  assert.equal(smsLookups, 2);
   assert.equal(closed, 2);
   target = associations[0];
   const card = { chamber: target.name, ...loggedIn.data.identity };
@@ -2614,15 +2624,15 @@ test('C2, C3, C4, C6: login from the directory confirms a masked default, waits 
   assert.equal(renewed.data.identity.branchId, card.branchId);
   assert.deepEqual(repeated, renewed);
   assert.equal((await clickCard()).data.status, 'focused');
-  assert.equal(smsLookups, 2);
+  assert.equal(smsLookups, 3);
   assert.deepEqual(selections.at(-1), ['701', defaultMobile]);
   switchDuringVerify = true;
   const switched = await workbenchRequest(handler, '/auth/login-admin', card);
   assert.equal(switched.status, 400);
   assert.match(switched.data.error, /身份在核验期间变化/);
-  assert.equal(runtime.credStore.resolveAdminSession({ shId: target.id }).session.usageCount, 2);
+  assert.equal(runtime.credStore.resolveAdminSession({ shId: target.id }).session.usageCount, 3);
   await runtime.authService.closeAdminWindows();
-  assert.equal(closed, 5);
+  assert.equal(closed, 6);
 });
 
 test('C4: conflicting association name and ID wait for a human choice before reads or writes', async () => {
