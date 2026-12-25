@@ -1,13 +1,22 @@
 name: macOS 兼容性检查
 on:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: macOS 运行环境
+        type: choice
+        default: macos-latest
+        options:
+          - macos-latest
+          - macos-15
+          - macos-15-intel
 
 permissions:
   contents: read
 
 jobs:
   macos:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.macos }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -20,6 +29,10 @@ jobs:
         with:
           python-version: '3.12'
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: C1 记录系统和运行环境
+        run: |
+          sw_vers
+          node -p "process.platform + ' ' + process.arch + ' ' + process.version"
       - name: C1 C2 C6 验证钥匙串、弹窗脚本和插件回归
         run: npm test
       - name: C1 C9 检查双平台安装包和 MCP 命令
@@ -28,3 +41,14 @@ jobs:
           target="$(mktemp -d)"
           npm install --prefix "$target" --ignore-scripts --no-audit --no-fund "./$archive"
           "$target/node_modules/.bin/xhy-mcp" --version
+          cd "$target"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { createRuntime } from 'shanghuiyi-admin-tools';
+          import { createMcpServer } from 'shanghuiyi-admin-tools/mcp';
+          const runtime = createRuntime({ credRoot: './credentials', stateDir: './state' });
+          const server = createMcpServer({ runtime });
+          assert.ok(runtime.catalog.total > 0);
+          assert.ok(server.tools.some(tool => tool.name === 'xhy_find'));
+          console.log(runtime.catalog.total, 'catalog operations,', server.tools.length, 'MCP tools');
+          JS
