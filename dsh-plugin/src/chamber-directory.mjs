@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 
 const PAGE_SIZE = 1000;
-const MAX_ENTRIES = 10000;
 
 function credentialScope(session) {
   return createHash('sha256').update(session.token).digest('hex');
@@ -14,7 +13,8 @@ function invalidDirectory() {
 async function readSuperDirectory(http, session, signal, onExpired) {
   const entries = new Map();
   let expected;
-  for (let page = 1; page <= 200; page++) {
+  // C21: each non-final page must add unique associations toward the server's total.
+  for (let page = 1; ; page++) {
     signal.throwIfAborted();
     const response = await http.dispatchRaw({
       service: 'super', method: 'GET', routePath: '/superAdmin/chamber/list',
@@ -23,7 +23,7 @@ async function readSuperDirectory(http, session, signal, onExpired) {
     });
     const { total, list } = response.data ?? {};
     const count = typeof total === 'string' && /^\d+$/.test(total) ? Number(total) : total;
-    if (!Array.isArray(list) || !Number.isSafeInteger(count) || count < 0 || count > MAX_ENTRIES) {
+    if (!Array.isArray(list) || !Number.isSafeInteger(count) || count < 0) {
       throw invalidDirectory();
     }
     expected ??= count;
@@ -39,7 +39,6 @@ async function readSuperDirectory(http, session, signal, onExpired) {
     if (entries.size === expected) return [...entries.values()];
     if (!list.length || entries.size > expected) throw invalidDirectory();
   }
-  throw invalidDirectory();
 }
 
 export function createChamberDirectory({ credStore, http }) {
@@ -78,10 +77,10 @@ export function createChamberDirectory({ credStore, http }) {
     let session;
     try {
       session = credStore.loadSuperSession();
-    } catch {
+    } catch (error) {
       active?.controller.abort();
       active = null;
-      errorMessage = '请先更新超管凭证，再同步协会名单。';
+      errorMessage = error.code === 'KEYCHAIN_UNAVAILABLE' ? error.message : '请先更新超管凭证，再同步协会名单。';
       return Promise.resolve(false);
     }
     const scope = credentialScope(session);

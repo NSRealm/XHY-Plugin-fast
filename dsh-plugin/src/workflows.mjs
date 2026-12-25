@@ -9,11 +9,13 @@ import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { isHostApproved } from './approval.mjs';
 import { redact } from './dpapi.mjs';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
 import { createSiteWorkflows } from './site-workflows.mjs';
 import { createMemberReconcile } from './member-reconcile.mjs';
+import { MAC_PYTHON } from './macos.mjs';
 import { createProcessWorkflows } from './process-workflows.mjs';
 import { createSafeWorkflows } from './safe-workflows.mjs';
 import { createMiniappWorkflows } from './miniapp-workflows.mjs';
@@ -79,7 +81,54 @@ function convertWechatArticlesLocal({ inputFile, outputDir, shId, categoryIds, p
   return { ok: true, count: articles.length, manifestPath, outputDir };
 }
 
-export function createWorkflowService({ http, ledger, catalog, credRoot, fetcher = fetch, COS: injectedCOS, launchBrowser }) {
+// C1, C5: only probe interpreters before migration. Never replay the pipeline on a different interpreter.
+async function findWechatPython(platform, runFile, options, argv, upload) {
+  const windows = platform === 'win32';
+  const candidates = windows
+    ? [['python'], ['py', '-3'], ['python3']]
+    : MAC_PYTHON.map(command => [command]);
+  const help = argv.includes('--help') || argv.includes('-h');
+  const crawl = !argv.includes('--use-existing-articles');
+  const modules = [];
+  if (!help && !argv.some(a => a === '--python' || a.startsWith('--python='))) {
+    if (crawl || upload) modules.push('requests');
+    if (crawl || argv.lastIndexOf('--wrap-135') > argv.lastIndexOf('--no-wrap-135')
+      || (upload && !argv.includes('--no-process-videos') && !argv.includes('--skip-videos'))) modules.push('bs4');
+  }
+  const probe = `import sys
+if sys.version_info[0] != 3 or sys.version_info[1] < ${argv.includes('--push-articles') ? 10 : 7}:
+    sys.exit(1)
+try:
+    ${modules.length ? 'import ' + modules.join(', ') : 'pass'}
+except ImportError:
+    print("missing-dependencies")
+else:
+    print("python3-ready")`;
+  let missingDeps;
+  for (const [command, ...prefix] of candidates) {
+    options.signal?.throwIfAborted();
+    const flags = [...prefix, '-B', '-X', 'utf8'];
+    try {
+      const { stdout } = await runFile(command, [...flags, '-c', probe], { ...options, timeout: 5000 });
+      options.signal?.throwIfAborted();
+      if (stdout.trim() === 'python3-ready') return { command, flags };
+      if (stdout.trim() === 'missing-dependencies') missingDeps ??= [command, ...prefix].join(' ');
+    } catch {
+      options.signal?.throwIfAborted();
+    }
+  }
+  if (missingDeps) {
+    const requirements = path.join(options.cwd, 'wechat-article', 'requirements.txt');
+    throw new Error(`微信文章迁移尚未开始。Python 3 缺少所需依赖，请执行 ${missingDeps} -m pip install -r "${requirements}" 后重试。`);
+  }
+  const check = windows ? 'py -3 --version、python --version 或 python3 --version' : 'python3 --version 或 python --version';
+  throw new Error(`微信文章迁移尚未开始。未找到可用的 Python 3，请安装 Python 3.10 或更高版本，确认终端可运行 ${check}，然后重启 DeepSeek Harness 或 MCP 客户端。`);
+}
+
+export function createWorkflowService({
+  http, ledger, catalog, credRoot, fetcher = fetch, COS: injectedCOS, launchBrowser,
+  platform = process.platform, runFile = promisify(execFile),
+}) {
   const site = createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fetcher, COS: injectedCOS });
   const memberReconcile = createMemberReconcile({ http, ledger });
   const processes = createProcessWorkflows({http, ledger, fetcher, injectedCOS});
@@ -231,14 +280,19 @@ export function createWorkflowService({ http, ledger, catalog, credRoot, fetcher
   async function wechatCrawl({ args = [], ...identity }, chooseAssociation, signal, defaultAssociation) {
     const script = path.join(ROOT_DIR, 'wechat-article', 'scripts', 'run_wechat_mp_article_crawl.py');
     const argv = args.map(String);
-    const env = { ...process.env, PYTHONUTF8: '1' };
+    const env = { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' };
+    const probeEnv = { ...env };
+    for (const key of ['XHY_MEDIA_TOKEN', 'XHY_MEDIA_PORT', 'CATEGORY_PIPELINE_APP_KEY', 'WECHAT_MP_COOKIE', 'WECHAT_MP_TOKEN']) delete probeEnv[key];
+    const options = { cwd: ROOT_DIR, signal, encoding: 'utf8', windowsHide: true };
+    const upload = argv.includes('--push-articles') || argv.includes('--upload-cos');
+    const ids = argv.flatMap((arg, i) => arg === '--shid' ? [argv[i + 1]] : arg.startsWith('--shid=') ? [arg.slice(7)] : []);
+    const shId = ids[0] || identity.shId;
+    if (upload && ids.some(id => !/^\d+$/.test(id) || id !== ids[0])) throw new Error('请指定唯一的目标协会编号。');
+    if (upload && identity.shId && String(identity.shId) !== String(shId)) throw new Error('文章迁移的协会编号不一致。');
+    const { command, flags } = await findWechatPython(platform, runFile, { ...options, env: probeEnv }, argv, upload);
     let server;
     // C4, C6, C12: keep association and COS credentials in the plugin during the Python pipeline.
-    if (argv.includes('--push-articles') || argv.includes('--upload-cos')) {
-      const ids = argv.flatMap((arg, i) => arg === '--shid' ? [argv[i + 1]] : arg.startsWith('--shid=') ? [arg.slice(7)] : []);
-      if (ids.some(id => !/^\d+$/.test(id) || id !== ids[0])) throw new Error('请指定唯一的目标协会编号。');
-      const shId = ids[0] || identity.shId;
-      if (identity.shId && String(identity.shId) !== String(shId)) throw new Error('文章迁移的协会编号不一致。');
+    if (upload) {
       const ctx = await http.resolveConfirmedContext(withDefaultAssociation({ ...identity, shId, service: 'admin' }, defaultAssociation), chooseAssociation);
       if (shId && String(ctx.target.shId) !== String(shId)) throw new Error('文章迁移的协会编号与登录会话不一致。');
       if (!ids.length) argv.push('--shid', String(ctx.target.shId));
@@ -260,13 +314,20 @@ export function createWorkflowService({ http, ledger, catalog, credRoot, fetcher
       env.XHY_MEDIA_PORT = String(server.address().port);
       env.XHY_MEDIA_TOKEN = token;
     }
+    // C6: redact before truncating, including argparse diagnostics for invalid arguments.
+    const secrets = [env.XHY_MEDIA_TOKEN, env.CATEGORY_PIPELINE_APP_KEY, env.WECHAT_MP_COOKIE, env.WECHAT_MP_TOKEN];
+    for (const [i, arg] of argv.entries()) {
+      const match = /^--(?:token|cookie|app-key|video-mp-token)(?:=(.*))?$/.exec(arg);
+      if (match) secrets.push(match[1] ?? argv[i + 1]);
+    }
     try {
-      return await new Promise((resolve, reject) => {
-        execFile('python', [script, ...argv], { cwd: ROOT_DIR, env, signal, encoding: 'utf8', windowsHide: true, timeout: 300000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
-          if (err) reject(new Error('微信文章抓取失败：' + (stderr || '请检查抓取参数和运行记录。').slice(0, 400)));
-          else resolve({ ok: true, output: stdout.slice(-2000) });
-        });
+      const { stdout } = await runFile(command, [...flags, script, ...argv], {
+        ...options, env, timeout: 300000, maxBuffer: 8 * 1024 * 1024,
       });
+      return { ok: true, output: redact(stdout, secrets).slice(-2000) };
+    } catch (error) {
+      signal?.throwIfAborted();
+      throw new Error('微信文章抓取失败：' + redact(error.stderr || '请检查抓取参数和运行记录。', secrets).slice(0, 400));
     } finally {
       server?.close();
     }

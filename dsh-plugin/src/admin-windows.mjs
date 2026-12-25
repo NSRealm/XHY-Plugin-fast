@@ -3,8 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { ADMIN_ORIGIN } from './sign.mjs';
 import { adminSessionKey } from './credentials.mjs';
+import { activateMacChrome } from './macos.mjs';
 
-const STORAGE_KEYS = ['name', 'shortName', 'username', 'mobile', 'logo', 'address', 'branchName', 'branchType', 'haveBranch', '_ClientId_'];
+const STORAGE_KEYS = ['username', 'mobile', 'logo', 'address', 'branchName', 'branchType', 'haveBranch', '_ClientId_'];
 
 export async function captureAdminPage(page) {
   const url = new URL(page.url());
@@ -22,14 +23,15 @@ export async function captureAdminPage(page) {
     const asset = Array.from(document.scripts).map(s => s.src).find(s => s.includes('/console-vue/')) || '';
     const version = asset.match(/\/console-vue\/([^/]+)\//)?.[1];
     if (!version) return null;
+    const chamberName = (get('name') || '').trim();
     return {
       schema: 1,
       token,
       shId: String(shId),
       adminId: String(adminId),
       version,
-      chamberName: get('shortName') || get('name') || '',
-      fullChamberName: get('name') || '',
+      chamberName,
+      fullChamberName: chamberName,
       browserStorage: Object.fromEntries(keys.map(k => [k, get(k)]).filter(([, v]) => v != null)),
       adminName: get('username') || '',
       branchId: String(currentIdentity.branchId ?? get('branchId') ?? '0'),
@@ -43,8 +45,7 @@ export async function captureAdminPage(page) {
 // C2, C6: restore only the console's login fields in an isolated, in-memory context.
 function adminBrowserState(session) {
   const values = {
-    name: session.fullChamberName || session.chamberName || '',
-    shortName: session.chamberName || '',
+    name: session.chamberName || '',
     username: session.adminName || '',
     mobile: session.loginMobile || '',
     branchName: session.currentIdentity.branchName || '',
@@ -74,7 +75,7 @@ function restoreConsoleStorage({ origin, marker, entries }) {
   sessionStorage.setItem(marker, 'complete');
 }
 
-// C19: passing localStorage to newContext makes Edge briefly show a disposable window.
+// C19: restore storage in the dashboard tab without opening a temporary window.
 async function openSavedDashboard({ context, page }, session) {
   const { cookies, entries } = adminBrowserState(session);
   if (cookies.length) await context.addCookies(cookies);
@@ -112,16 +113,17 @@ async function matches(page, session) {
 // C1, C4: Windows can accept bringToFront for the tab while leaving its window behind Harness.
 // Only raise the browser identified by its own connection. Preserve the user's topmost setting.
 async function raiseWindow(browser) {
-  if (process.platform !== 'win32' || !browser.newBrowserCDPSession) return;
+  if (!['win32', 'darwin'].includes(process.platform) || !browser.newBrowserCDPSession) return;
   const connection = await browser.newBrowserCDPSession();
   try {
     const { processInfo } = await connection.send('SystemInfo.getProcessInfo');
     const pid = processInfo.find(p => p.type === 'browser')?.id;
     if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error();
+    if (process.platform === 'darwin') return await activateMacChrome(pid).catch(() => {});
     const script = `
 $ErrorActionPreference = 'Stop'
 $p = Get-Process -Id ${pid}
-if ($p.ProcessName -ne 'msedge' -or $p.HasExited) { exit 1 }
+if ($p.ProcessName -ne 'chrome' -or $p.HasExited) { exit 1 }
 $h = $p.MainWindowHandle
 if ($h -eq [IntPtr]::Zero) { exit 1 }
 Add-Type -TypeDefinition 'using System;

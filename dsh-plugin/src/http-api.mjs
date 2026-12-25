@@ -17,8 +17,7 @@ async function readBody(req) {
 // C6: web console exposes only redacted session metadata, catalog search, snapshots, ledger, and safe super-admin credential update dialog.
 export function createApiHandler({ catalog, credStore, authService, ledger, chamberDirectory, workbenchSettings, workbenchSessions, openWorkbenchSession }) {
   function listSessions(chamberQuery = '', offset = 0) {
-    const directory = credStore.loadChamberDirectory()?.entries;
-    return credStore.listWorkbenchAdmin({ directory, chamberQuery, offset });
+    return credStore.listWorkbenchAdmin({ chamberQuery, offset });
   }
 
   return async function handle(req, res) {
@@ -42,13 +41,16 @@ export function createApiHandler({ catalog, credStore, authService, ledger, cham
       if (req.method === 'POST' && p === '/workbench-session') {
         return sendJson(res, 200, await openWorkbenchSession(await readBody(req)));
       }
-      if (req.method === 'GET' && p === '/overview') {
+      if (p === '/overview' && (req.method === 'GET' || req.method === 'POST')) {
+        const superStatus = credStore.superStatus();
+        // C21: the GET after polling reads the completed directory without starting another sync.
+        if (req.method === 'POST' && superStatus.present && !superStatus.expired) void chamberDirectory.sync();
         return sendJson(res, 200, {
           frontendVersion: catalog.frontendVersion,
           observedAt: catalog.observedAt,
           catalogRelease: catalog.catalogRelease,
           catalogTotal: catalog.total,
-          super: credStore.superStatus(),
+          super: superStatus,
           admin: listSessions(),
           mms: credStore.listMms({ includeExpired: true, limit: 50 }),
           directory: chamberDirectory.status(),

@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { Readable } from 'node:stream';
 import { composeArtwork } from './site-artwork.mjs';
 import { createDraftReviews } from './site-draft.mjs';
+import { launchChrome } from './chrome.mjs';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
 import {
   buildDesignProjection,
@@ -539,28 +540,9 @@ function validatePublicSiteUrl(rawUrl, allowedHosts, siteId) {
   return parsed.href;
 }
 
-// C1: launch headless browser across both Windows and macOS without hardcoding Windows-only Edge.
-async function launchHeadlessBrowser(injectedLaunch) {
-  if (typeof injectedLaunch === 'function') return injectedLaunch({ headless: true });
-  const { chromium } = require('patchright');
-  const channels = process.platform === 'darwin'
-    ? ['chrome', 'msedge', undefined]
-    : process.platform === 'win32'
-      ? ['msedge', 'chrome', undefined]
-      : [undefined, 'chrome', 'msedge'];
-  let lastError;
-  for (const channel of channels) {
-    try {
-      return await chromium.launch(channel ? { channel, headless: true } : { headless: true });
-    } catch (err) {
-      lastError = err;
-    }
-  }
-  throw new Error(`无法启动本机无头浏览器截取官网预览图（已尝试 Edge/Chrome/内置 Chromium）：${lastError?.message || '未知错误'}`);
-}
-
 export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fetcher = fetch, COS: injectedCOS }) {
-  const reviews = createDraftReviews({ http, fetcher, isCustomHtmlUrl, stateDir: ledger.stateDir, launch: () => launchHeadlessBrowser(launchBrowser) });
+  const launchPreview = () => launchChrome({ headless: true }, launchBrowser);
+  const reviews = createDraftReviews({ http, fetcher, isCustomHtmlUrl, stateDir: ledger.stateDir, launch: launchPreview });
   let uploadSeq = 0;
 
   async function uploadFullInputHtml(ctx, htmlText) {
@@ -1076,7 +1058,7 @@ export function createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fet
     const p0Issues = [];
     const p1Issues = [];
     const issues = [];
-    const browser = await launchHeadlessBrowser(launchBrowser);
+    const browser = await launchPreview();
 
     try {
       async function captureSinglePage(pageSpec, width, discoverLinks) {

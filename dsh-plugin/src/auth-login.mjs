@@ -1,11 +1,9 @@
-import { createRequire } from 'node:module';
+import { launchChrome } from './chrome.mjs';
 import { promptMobileDialog, promptSuperCredentialDialog, parseLosslessJson } from './dpapi.mjs';
 import { ADMIN_ORIGIN, MMS_ORIGIN, signParams } from './sign.mjs';
 import { adminSessionKey, maskMobile, normalizeMmsSession, publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
 import { captureAdminPage, createAdminWindows } from './admin-windows.mjs';
 import { attemptSlider } from './captcha-slider.mjs';
-
-const require = createRequire(import.meta.url);
 
 // C2, C6: fetch SMS code via super-admin without ever logging or returning the code.
 export async function fetchSuperSmsCode(mobile, superSession, { fetcher = fetch, timeout = 30000, onExpired = () => {} } = {}) {
@@ -72,7 +70,7 @@ async function captureMmsPage(page) {
       offerId: current.offerId,
       companyId: current.companyId,
       level: current.level,
-      chamberName: current.chamberInfo?.name || current.chamberInfo?.shortName || '',
+      chamberName: current.chamberInfo?.name || '',
       username: user.username || '',
       userAgent: navigator.userAgent,
     };
@@ -123,13 +121,8 @@ export function createAuthService({
     }
   }
 
-  async function openVisibleEdge() {
-    if (launchBrowser) return launchBrowser();
-    const { chromium } = require('patchright');
-    return chromium.launch({ channel: 'msedge', headless: false });
-  }
-
-  const windows = createAdminWindows(openVisibleEdge);
+  const openVisibleChrome = () => launchChrome({ headless: false }, launchBrowser);
+  const windows = createAdminWindows(openVisibleChrome);
   const opening = new Map();
 
   async function openAdmin({ chamber, shId, branchId, adminId } = {}) {
@@ -327,7 +320,7 @@ export function createAuthService({
       resolvedMobile = { mobile: promptMobile(`shId=${targetShId} MMS`), source: 'dialog' };
     }
     let superSession = ensureSuperSession();
-    const browser = await openVisibleEdge();
+    const browser = await openVisibleChrome();
     try {
       const context = await browser.newContext();
       const page = await context.newPage();

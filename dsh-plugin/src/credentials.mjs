@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createMacProtection } from './macos.mjs';
 import {
   cacheSavedAdmin,
   dpapiBatch,
@@ -48,8 +49,8 @@ function isDeadLock(file) {
 }
 
 function withFileLock(lockFile, dir, protectFn, fn, { shared = false } = {}) {
-  fs.mkdirSync(dir, { recursive: true });
-  if (shared) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (shared || process.platform === 'darwin') {
     protectFn('acl', '', dir);
   } else {
     try { protectFn('acl', '', dir); } catch {}
@@ -126,11 +127,18 @@ export function assertAdminSessionUsable(session) {
   }
 }
 
-function normalizeAdminSession(raw) {
+function normalizeAdminSession(raw, directoryName) {
   if (raw?.schema !== 1 || typeof raw.token !== 'string' || !raw.token.trim() || !adminSessionKey(raw)) return null;
-  const { zToken, reauthRequired, ...session } = raw;
+  const { zToken, reauthRequired, shortName, browserStorage, ...session } = raw;
+  // C2, C20: older shared sessions may store the abbreviation in chamberName.
+  const { name, shortName: storedShortName, ...storage } = browserStorage ?? {};
+  const fullName = raw.fullChamberName?.trim() || name?.trim() || directoryName(String(raw.shId));
+  const knownShort = Object.hasOwn(raw, 'fullChamberName') || raw.chamberName === shortName || raw.chamberName === storedShortName;
   const normalized = {
     ...session,
+    ...(fullName && { fullChamberName: fullName }),
+    chamberName: fullName || (knownShort ? '' : raw.chamberName || ''),
+    ...(browserStorage && { browserStorage: storage }),
     shId: String(raw.shId),
     branchId: String(raw.branchId ?? '0'),
     adminId: String(raw.adminId),
@@ -223,7 +231,8 @@ function activeSessionsFirst(a, b) {
   return inactiveA === inactiveB ? (b.savedAt || '').localeCompare(a.savedAt || '') : inactiveA ? 1 : -1;
 }
 
-export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivateDir = null, protectFn = dpapiProtect } = {}) {
+export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivateDir = null,
+  protectFn = process.platform === 'darwin' ? createMacProtection(credRoot) : dpapiProtect } = {}) {
   const chamberDir = path.join(credRoot, 'chamber-sessions');
   const chamberRecords = path.join(chamberDir, 'sessions');
   const ledgerFile = path.join(chamberDir, 'imported-identities.dpapi');
@@ -233,6 +242,15 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
   const defaultMobileFile = path.join(credRoot, 'login-mobile.dpapi');
   const chamberMobilesFile = path.join(credRoot, 'chamber-mobiles.dpapi');
   const mobilesLock = path.join(credRoot, 'chamber-mobiles.lock');
+
+  // C4, C20: use only the same association's cached directory entry, once per batch.
+  function directoryNameLookup(entries) {
+    let names;
+    return shId => {
+      names ??= new Map((entries ?? loadChamberDirectory()?.entries ?? []).map(row => [row.shId, row.chamberName]));
+      return names.get(shId);
+    };
+  }
 
   function adminRecordNames(directory) {
     try { return fs.readdirSync(directory).filter(name => ADMIN_FILENAME.test(name)); }
@@ -256,7 +274,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
   }
 
   // C2: prefer shared sessions/ records. Only consider previously shared per-identity files as a fallback.
-  function listAdminRaw() {
+  function listAdminRaw(directory) {
     const names = new Set(adminRecordNames(chamberRecords));
     const files = [...names].map(name => path.join(chamberRecords, name));
     const flat = adminRecordNames(chamberDir).filter(name => !names.has(name));
@@ -268,8 +286,9 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     }
     const parsed = readDpapiJsonBatchCached(files, protectFn);
     const rows = [];
+    const directoryName = directoryNameLookup(directory);
     for (let i = 0; i < files.length; i++) {
-      const session = normalizeAdminSession(parsed[i]);
+      const session = normalizeAdminSession(parsed[i], directoryName);
       if (!session || path.basename(files[i]) !== adminSessionKey(session) + '.dpapi') continue;
       rows.push({ file: files[i], session });
     }
@@ -290,8 +309,8 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     return { total, items: rows.slice(0, Math.max(1, Math.min(50, limit))).map(publicAdminIdentity) };
   }
 
-  function listWorkbenchAdmin({ directory = [], chamberQuery = '', offset = 0, limit = 30 } = {}) {
-    const sessions = listAdminRaw().map(row => row.session);
+  function listWorkbenchAdmin({ directory = loadChamberDirectory()?.entries ?? [], chamberQuery = '', offset = 0, limit = 30 } = {}) {
+    const sessions = listAdminRaw(directory).map(row => row.session);
     const savedChambers = new Set(sessions.map(session => session.shId));
     const saved = filterByChamberName(sessions, chamberQuery).sort(activeSessionsFirst).map(publicAdminIdentity);
     const unlogged = filterByChamberName(directory.filter(entry => !savedChambers.has(entry.shId)), chamberQuery)
@@ -406,7 +425,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
   // goes to the helper before identity verification. Recheck the actual bytes under lock.
   function prepareAdminRecords(key, { mobile = false, background = false } = {}) {
     const dirs = mobile ? [credRoot, chamberDir, chamberRecords] : [chamberDir, chamberRecords];
-    fs.mkdirSync(chamberRecords, { recursive: true });
+    fs.mkdirSync(chamberRecords, { recursive: true, mode: 0o700 });
     const ops = dirs.map(directory => ({ action: 'acl', directory }));
     const files = [path.join(chamberRecords, key + '.dpapi')];
     if (mobile) files.push(chamberMobilesFile);
@@ -437,7 +456,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
   function loadCurrentAdminRecord(key, read) {
     const file = currentAdminFile(key);
     if (!file) return null;
-    const current = normalizeAdminSession(read(file));
+    const current = normalizeAdminSession(read(file), directoryNameLookup());
     return adminSessionKey(current) === key ? current : null;
   }
 
@@ -445,7 +464,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     assertAdminSessionUsable(session);
     const normalized = normalizeAdminSession({
       ...session, schema: 1, expired: false, savedAt: session.savedAt || new Date().toISOString(),
-    });
+    }, directoryNameLookup());
     if (!normalized) throw new Error('协会会话缺少有效的身份或 Authorization。');
     const key = adminSessionKey(normalized);
     const mobile = /^1\d{10}$/.test(String(normalized.loginMobile || ''));
@@ -472,7 +491,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
         return true;
       });
       if (!wroteBoth) writeDpapiJsonAtomic(file, saved, protectFn);
-      cacheSavedAdmin(file, saved);
+      cacheSavedAdmin(file, saved, protectFn);
       return saved;
     });
   }
@@ -490,7 +509,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
       const file = path.join(chamberRecords, key + '.dpapi');
       const updated = { ...current, version };
       writeDpapiJsonAtomic(file, updated, protectFn);
-      cacheSavedAdmin(file, updated);
+      cacheSavedAdmin(file, updated, protectFn);
       return true;
     });
   }
@@ -552,7 +571,8 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
       const session = normalizeSuperSession(readDpapiJsonCached(superFile, protectFn));
       if (session) return { present: true, expired: session.expired, savedAt: session.savedAt || '' };
       return { present: true, expired: true, error: '超管凭证无效' };
-    } catch {
+    } catch (error) {
+      if (error?.code === 'KEYCHAIN_UNAVAILABLE') throw error;
       return { present: true, expired: true, error: '无法解密超管凭证' };
     }
   }
@@ -583,7 +603,10 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     try {
       const d = readDpapiJsonCached(defaultMobileFile, protectFn);
       return /^1\d{10}$/.test(String(d?.mobile || '')) ? String(d.mobile) : null;
-    } catch { return null; }
+    } catch (error) {
+      if (error?.code === 'KEYCHAIN_UNAVAILABLE') throw error;
+      return null;
+    }
   }
 
   function saveDefaultMobile(mobile) {
@@ -599,7 +622,10 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     try {
       const d = readDpapiJsonCached(chamberMobilesFile, protectFn);
       return d && typeof d.map === 'object' ? d.map : {};
-    } catch { return {}; }
+    } catch (error) {
+      if (error?.code === 'KEYCHAIN_UNAVAILABLE') throw error;
+      return {};
+    }
   }
 
   // C2: never overwrite another association's mobile or re-encrypt an unchanged binding.

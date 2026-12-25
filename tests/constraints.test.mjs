@@ -15,12 +15,14 @@ import { isHostApproved } from '../dsh-plugin/src/approval.mjs';
 import { createCatalogIndex } from '../dsh-plugin/src/catalog.mjs';
 import { createCredentialStore } from '../dsh-plugin/src/credentials.mjs';
 import { createAdminWindows } from '../dsh-plugin/src/admin-windows.mjs';
+import { launchChrome } from '../dsh-plugin/src/chrome.mjs';
 import { buildPublicUpdatePayload, PUBLIC_DEFAULTS } from '../dsh-plugin/src/site-workflows.mjs';
 import { buildRecords, readWorkbook, writeXlsxTable } from '../dsh-plugin/src/table-io.mjs';
 import { installCatalogDelivery } from '../dsh-plugin/src/catalog-delivery.mjs';
 import { redact } from '../dsh-plugin/src/dpapi.mjs';
 import { createWriteLedger } from '../dsh-plugin/src/ledger.mjs';
 import { createWorkbenchSessions } from '../dsh-plugin/src/workbench-sessions.mjs';
+import { createWorkflowService } from '../dsh-plugin/src/workflows.mjs';
 import { buildSignedRequest, signParams } from '../dsh-plugin/src/sign.mjs';
 import { createMcpServer } from '../mcp/server.mjs';
 
@@ -1532,7 +1534,7 @@ test('C4, C5, C15: workbench titles use the saved name and local YYMMDD-HHmmss, 
   assert.equal(created, 5);
 });
 
-test('C1, C4, C6, C15: an effective card starts an isolated session in its workspace with only its exact identity as the default', async () => {
+test('C1, C4, C6, C15, C20: an effective card starts an isolated session in its workspace with only its exact identity as the default', async () => {
   const { dir, credRoot, stateDir, fakeProtect } = makeTempEnv();
   const calls = [];
   const config = {
@@ -1548,7 +1550,7 @@ test('C1, C4, C6, C15: an effective card starts an isolated session in its works
   const shId = '9007199254741117';
   const credentials = { token: 'fixture-token' };
   runtime.credStore.saveAdminSession({ ...credentials, shId, branchId: '0', adminId: '11', chamberName: '测试甲协会' });
-  runtime.credStore.saveAdminSession({ ...credentials, shId, branchId: '7', adminId: '12', chamberName: '测试甲协会' });
+  runtime.credStore.saveAdminSession({ ...credentials, shId, branchId: '7', adminId: '12', chamberName: '甲会', fullChamberName: '测试甲协会' });
   runtime.credStore.saveAdminSession({ ...credentials, shId: '202', branchId: '0', adminId: '20', chamberName: '测试乙协会' });
   const expired = runtime.credStore.saveAdminSession({ ...credentials, shId: '303', branchId: '0', adminId: '30', chamberName: '过期测试协会' });
   runtime.credStore.expireAdminSession(expired);
@@ -1659,6 +1661,43 @@ test('C1, C4, C6, C15: an effective card starts an isolated session in its works
   assert.ok(boundWriteRes.snapshotId);
   assert.equal(approvalCalls, 0);
   assert.deepEqual(calls.at(-1), { shId, branchId: 7 });
+});
+
+test('C2, C4, C20: cards and identity lookup use full names from shared sessions or the matching directory entry', async t => {
+  const temp = makeTempEnv();
+  t.after(() => fs.rmSync(temp.dir, { recursive: true, force: true }));
+  const runtime = createRuntime({ ...temp, protectFn: temp.fakeProtect });
+  const store = runtime.credStore;
+  const records = path.join(temp.credRoot, 'chamber-sessions', 'sessions');
+  fs.mkdirSync(records, { recursive: true });
+  const seed = (shId, fields) => {
+    const raw = { schema: 1, shId, branchId: '0', adminId: '3', token: 'fixture', chamberName: '旧简称', ...fields };
+    const file = path.join(records, shId + '_0_3.dpapi');
+    fs.writeFileSync(file, temp.fakeProtect('protect', Buffer.from(JSON.stringify(raw)).toString('base64')));
+    return file;
+  };
+  const file = seed('101', { fullChamberName: '东港物流行业协会', browserStorage: { shortName: '旧简称', logo: 'logo.png' } });
+  seed('102', { expired: true, browserStorage: { name: '西港物流行业协会', shortName: '旧简称' } });
+  seed('103', { fullChamberName: '', browserStorage: { shortName: '旧简称' } });
+  const handler = createApiHandler(runtime);
+  const search = async q => (await workbenchRequest(handler, '/admin-sessions?' + new URLSearchParams({ q }))).data.items;
+  assert.equal((await search('')).find(item => item.shId === '103').chamberName, '');
+  store.saveSuperSession({ token: 'fixture-super' });
+  store.saveChamberDirectory({ schema: 1, entries: [
+    { shId: '104', chamberName: '南港物流行业协会' }, { shId: '103', chamberName: '北港物流行业协会' },
+  ] }, store.loadSuperSession());
+  assert.deepEqual(await search('旧简称'), []);
+  assert.equal((await search('东港 行业'))[0].chamberName, '东港物流行业协会');
+  assert.equal((await search('西港'))[0].expired, true);
+  assert.equal((await search('南港'))[0].unlogged, true);
+  assert.equal((await search('北港'))[0].shId, '103');
+  assert.equal(store.resolveAdminSession({ chamber: '北港物流行业协会', shId: '103' }).session.adminId, '3');
+  const { session } = store.resolveAdminSession({ chamber: '东港物流行业协会', shId: '101' });
+  assert.equal(store.updateAdminVersion(session, 'v2'), true);
+  const saved = Buffer.from(temp.fakeProtect('unprotect', fs.readFileSync(file, 'utf8')), 'base64').toString();
+  assert.doesNotMatch(saved, /shortName|旧简称/);
+  assert.equal(JSON.parse(saved).chamberName, '东港物流行业协会');
+  assert.equal(JSON.parse(saved).browserStorage.logo, 'logo.png');
 });
 
 test('C2, C4, C6: shares canonical ordinary and super credentials, blocks retired identities, and keeps MMS separate', async () => {
@@ -1916,6 +1955,69 @@ test('C4: blocks wrong association, super-admin shId mismatch (0 approvals / 0 n
   assert.deepEqual(loginTarget, { ...selected, mobile: undefined });
 });
 
+test('C2, C6, C21: opening and refreshing reuse saved super credentials without prompting or looping after sync', async t => {
+  const temp = makeTempEnv();
+  t.after(() => fs.rmSync(temp.dir, { recursive: true, force: true }));
+  let prompts = 0;
+  const calls = [];
+  let reply;
+  const runtime = createRuntime({
+    ...temp, protectFn: temp.fakeProtect,
+    promptSuper() { prompts++; throw new Error('unexpected credential prompt'); },
+    fetcher: async (url, init) => {
+      const request = new URL(url);
+      const page = Number(request.searchParams.get('page'));
+      calls.push(page);
+      assert.equal(request.pathname, '/superAdmin/chamber/list');
+      assert.equal(init.headers.Authorization, 'Bearer fixture-existing-super');
+      return reply(page);
+    },
+  });
+  const handler = createApiHandler(runtime);
+  const refresh = async () => (await workbenchRequest(handler, '/overview', {})).data;
+  const read = async () => (await workbenchRequest(handler, '/overview')).data;
+  const finish = async () => {
+    for (let i = 0; i < 20 && runtime.chamberDirectory.status().state === 'syncing'; i++) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    return read();
+  };
+  runtime.credStore.saveAdminSession({ shId: '1', adminId: '7', chamberName: '本地协会', token: 'fixture-admin' });
+  assert.equal((await refresh()).directory.state, 'idle');
+  assert.deepEqual(calls, []);
+  runtime.credStore.saveSuperSession({ token: 'fixture-existing-super' });
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  reply = async page => {
+    await pending;
+    return Response.json({ errno: 0, data: { total: 2, list: [{ id: page, name: page === 1 ? '本地协会' : '新协会' }] } });
+  };
+  const first = await refresh();
+  assert.equal(first.directory.state, 'syncing');
+  assert.equal(first.admin.items[0].chamberName, '本地协会');
+  assert.equal((await refresh()).directory.state, 'syncing');
+  assert.deepEqual(calls, [1]);
+  release();
+  const synced = await finish();
+  assert.equal(synced.directory.state, 'ready');
+  assert.equal(synced.directory.count, 2);
+  assert.deepEqual(synced.admin.items[1], { shId: '2', chamberName: '新协会', unlogged: true });
+  assert.equal((await read()).directory.state, 'ready');
+  assert.deepEqual(calls, [1, 2]);
+  reply = () => Response.json({ errno: 0, data: { total: 1, list: [{ id: 3, name: '新增协会' }] } });
+  await refresh();
+  assert.equal((await finish()).admin.items[1].chamberName, '新增协会');
+  reply = () => Response.json({ errno: 556 });
+  await refresh();
+  const expired = await finish();
+  assert.equal(expired.super.expired, true);
+  assert.equal(expired.directory.state, 'failed');
+  assert.equal((await refresh()).admin.items[1].chamberName, '新增协会');
+  assert.deepEqual(calls, [1, 2, 1, 1]);
+  assert.equal(prompts, 0);
+  assert.doesNotMatch(JSON.stringify([first, synced, expired]), /fixture-existing-super|fixture-admin/);
+});
+
 test('C2, C4, C6: super credential updates sync a paged directory in the background and preserve existing sessions on failure', async () => {
   const temp = makeTempEnv();
   const remotePages = [];
@@ -2009,7 +2111,39 @@ test('C2, C4: a superseded directory response cannot replace the current super a
   ]);
 });
 
-test('C2 C4 C6 C19: saved windows reopen without SMS and never focus another branch or a changed login', async t => {
+test('C1 C6 C23: Chrome is the only browser and missing installations have an actionable, private error', async t => {
+  const temp = makeTempEnv();
+  t.after(() => fs.rmSync(temp.dir, { recursive: true, force: true }));
+  const attempts = [];
+  const missing = async options => {
+    attempts.push(options);
+    throw new Error("browserType.launch: Chromium distribution 'chrome' is not found at private-path");
+  };
+  const runtime = createRuntime({
+    ...temp, protectFn: temp.fakeProtect, launchBrowser: missing,
+    fetcher: async () => Response.json({ errno: 0, data: {} }),
+  });
+  const target = { shId: '812', adminId: '7', branchId: '0', chamber: '窗口协会' };
+  runtime.credStore.saveAdminSession({
+    ...target, chamberName: target.chamber, token: 'fixture-admin', currentIdentity: { branchId: '0' },
+  });
+  runtime.credStore.saveSuperSession({ token: 'fixture-super' });
+  const card = await workbenchRequest(createApiHandler(runtime), '/auth/open-admin', target);
+  assert.equal(card.status, 400);
+  assert.equal(card.data.code, 'CHROME_NOT_FOUND');
+  assert.match(card.data.error, /未找到 Google Chrome.*安装.*重试/);
+  assert.doesNotMatch(card.data.error, /private-path/);
+  const login = { ...target, mobile: '19900001001' };
+  await assert.rejects(runtime.authService.loginAdmin(login), { code: 'CHROME_NOT_FOUND' });
+  await assert.rejects(runtime.authService.loginMms(login), { code: 'CHROME_NOT_FOUND' });
+  await assert.rejects(launchChrome({ headless: true }, missing), { code: 'CHROME_NOT_FOUND' });
+  assert.deepEqual(attempts, [false, false, false, true].map(headless => ({ channel: 'chrome', headless })));
+  assert.equal(runtime.credStore.resolveAdminSession(target).session.adminId, '7');
+  await assert.rejects(launchChrome({ headless: false }, async () => { throw new Error('private-path'); }),
+    err => err.code === 'CHROME_LAUNCH_FAILED' && !err.message.includes('private-path'));
+});
+
+test('C2 C4 C6 C19 C20 C23: saved windows reopen without SMS and never focus another branch or a changed login', async t => {
   const temp = makeTempEnv();
   t.after(() => fs.rmSync(temp.dir, { recursive: true, force: true }));
   const windows = [];
@@ -2026,7 +2160,8 @@ test('C2 C4 C6 C19: saved windows reopen without SMS and never focus another bra
       if (upgraded && init.headers['X-CONSOLE-VERSION'] !== 'new') return Response.json({ errno: 496 });
       return Response.json({ errno: serverExpired ? 556 : 0, data: {} });
     },
-    async launchBrowser() {
+    async launchBrowser(options) {
+      assert.deepEqual(options, { channel: 'chrome', headless: false });
       const browser = new EventEmitter();
       const page = new EventEmitter();
       const context = new EventEmitter();
@@ -2089,6 +2224,8 @@ test('C2 C4 C6 C19: saved windows reopen without SMS and never focus another bra
         assert.deepEqual(win.storage, {});
         inject(url);
         assert.equal(win.storage.superForConsoleAuthorization, undefined);
+        assert.equal(win.storage.name, '窗口协会');
+        assert.equal(win.storage.shortName, undefined);
         assert.equal(win.storage.logo, 'logo.png');
         win.storage.logo = 'updated.png';
         inject(url);
@@ -2461,7 +2598,7 @@ test('C2 C6: if the changed mobile cannot be encrypted neither file is replaced'
   assert.equal(primary.saveAdminSession(session).usageCount, 2);
 });
 
-test('C2, C4, C6: login from the directory confirms a masked default, attempts the slider, falls back to manual, and saves the exact identity', { timeout: 10000 }, async () => {
+test('C2, C4, C6, C20: login from the directory confirms a masked default, attempts the slider, falls back to manual, and saves the exact identity', { timeout: 10000 }, async () => {
   const temp = makeTempEnv();
   const defaultMobile = '19900001001';
   const boundMobile = '19900001002';
@@ -2544,7 +2681,7 @@ test('C2, C4, C6: login from the directory confirms a masked default, attempts t
           captures++;
           const storage = {
             _XHY_AUTHORIZATION_: 'fixture-login-token', shId: selected.id,
-            _XHY_ADMIN_ID_: '8123', shortName: selected.name,
+            _XHY_ADMIN_ID_: '8123', name: selected.name, shortName: '旧简称',
             currentIdentity: JSON.stringify({ branchId: captures === 1 ? '9' : currentBranch }),
           };
           return runInNewContext('(' + readPage + ')(keys)', {
@@ -2582,6 +2719,8 @@ test('C2, C4, C6: login from the directory confirms a masked default, attempts t
   const loggedIn = await pending;
   assert.equal(loggedIn.status, 200);
   assert.equal(loggedIn.data.identity.shId, '701');
+  assert.equal(loggedIn.data.identity.chamberName, target.name);
+  assert.doesNotMatch(JSON.stringify(runtime.credStore.resolveAdminSession({ shId: '701' }).session), /shortName|旧简称/);
   assert.equal(loggedIn.data.identity.branchId, '0');
   assert.ok(captures >= 5);
   assert.equal(loggedIn.data.maskedMobile, '199****1001');
@@ -3438,7 +3577,7 @@ test('C11: preserve, resize and reset the header logo independently of its backg
   assert.throws(() => update({ logoHeight: 141 }), /logoHeight/);
 });
 
-test('C4, C5, C6, C10, C11: only the last locally rendered and reviewed artwork can reach the selected site', async () => {
+test('C4, C5, C6, C10, C11, C23: only the last locally rendered and reviewed artwork can reach the selected site', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   const uploaded = [], writes = [], saved = [];
   let overflow = true;
@@ -3451,8 +3590,9 @@ test('C4, C5, C6, C10, C11: only the last locally rendered and reviewed artwork 
       done(null, { statusCode: 200 });
     }
   }
-  const launchBrowser = async () => ({
+  const launchBrowser = async options => ({
     newContext(opts) {
+      assert.deepEqual(options, { channel: 'chrome', headless: true });
       assert.equal(opts.offline, true);
       assert.equal(opts.javaScriptEnabled, false);
       const ctx = draftContext(opts);
@@ -5916,6 +6056,136 @@ test('C1, C4, C5, C10: design view exposes native moduleSelection and compose_ap
   assert.equal(addCalls[3].showType, 10);
   assert.equal(addCalls[4].showType, 8);
   assert.equal(addCalls[5].showType, 100);
+});
+
+test('C1 C5: WeChat selects one working Python 3 command on Windows and MacBook', async () => {
+  for (const [platform, available, expected] of [
+    ['win32', 'python', ['python']],
+    ['win32', 'py', ['python', 'py']],
+    ['win32', 'python3', ['python', 'py', 'python3']],
+    ['darwin', 'python3', ['python3']],
+    ['darwin', 'python', ['python3', 'python']],
+    ['darwin', '/opt/homebrew/bin/python3', ['python3', 'python', '/opt/homebrew/bin/python3']],
+    ['darwin', '/usr/local/bin/python3', ['python3', 'python', '/opt/homebrew/bin/python3', '/usr/local/bin/python3']],
+  ]) {
+    const calls = [];
+    const runFile = async (cmd, args, options) => {
+      calls.push({ cmd, args, options });
+      if (cmd === available) return { stdout: args.includes('-c') ? 'python3-ready\r\n' : '已完成' };
+      if (cmd === 'python') return { stdout: 'Python 2.7' };
+      if (cmd === 'python3') return { stdout: 'missing-dependencies' };
+      throw Object.assign(Error('unavailable'), { code: 'ENOENT' });
+    };
+    const wf = createWorkflowService({ ledger: {}, platform, runFile });
+    const args = ['--use-existing-links', '--project-dir', '微信 文章 & 图片', '--cookie=fixture-cookie'];
+    const result = await wf.run({ name: 'workflow.wechat.crawl', params: { args } });
+    assert.deepEqual(result, { ok: true, output: '已完成' });
+    const launch = calls.pop();
+    assert.deepEqual(calls.map(c => c.cmd), expected);
+    for (const probe of calls) {
+      assert.ok(probe.args.includes('-c'));
+      assert.equal(probe.args.includes('--cookie=fixture-cookie'), false);
+      assert.equal(probe.options.env.XHY_MEDIA_TOKEN, undefined);
+      assert.equal(probe.options.env.WECHAT_MP_COOKIE, undefined);
+      assert.equal(probe.options.windowsHide, true);
+      assert.ok(probe.options.timeout > 0 && probe.options.timeout < 300000);
+    }
+    assert.equal(launch.cmd, available);
+    assert.deepEqual(launch.args, [...(available === 'py' ? ['-3'] : []), '-B', '-X', 'utf8',
+      path.join(ROOT, 'wechat-article', 'scripts', 'run_wechat_mp_article_crawl.py'), ...args]);
+    assert.deepEqual(calls.at(-1).args.slice(0, -2), launch.args.slice(0, -args.length - 1));
+    assert.equal(launch.options.env.PYTHONUTF8, '1');
+    assert.equal(launch.options.env.PYTHONIOENCODING, 'utf-8');
+    assert.equal(launch.options.cwd, ROOT);
+    assert.equal(launch.options.windowsHide, true);
+    assert.equal(launch.options.timeout, 300000);
+  }
+});
+
+test('C1 C4 C6: missing Python, missing packages and cancellation stop before association or COS access', async () => {
+  let sessions = 0;
+  const http = { resolveConfirmedContext() { sessions++; } };
+  const request = { name: 'wechat.crawl', params: { args: ['--push-articles', '--token', 'fixture-secret'] } };
+  for (const platform of ['win32', 'darwin']) {
+    const runFile = async () => { throw Error('fixture-secret'); };
+    const wf = createWorkflowService({ ledger: {}, platform, http, runFile });
+    await assert.rejects(wf.run(request), err => {
+      assert.match(err.message, /未找到可用的 Python 3.*安装.*重启/);
+      assert.ok(err.message.includes(platform === 'win32' ? 'py -3' : 'python3'));
+      assert.ok(!err.message.includes('fixture-secret'));
+      return true;
+    });
+  }
+  const missing = createWorkflowService({ ledger: {}, platform: 'win32', http,
+    runFile: async cmd => ({ stdout: cmd === 'py' ? 'missing-dependencies' : '' }) });
+  await assert.rejects(missing.run(request), /py -3 -m pip install -r .*requirements\.txt/);
+  const controller = new AbortController();
+  let probes = 0;
+  const cancelled = createWorkflowService({ ledger: {}, http, runFile: async () => {
+    probes++;
+    controller.abort();
+    throw controller.signal.reason;
+  } });
+  await assert.rejects(cancelled.run({ ...request, signal: controller.signal }), { name: 'AbortError' });
+  assert.equal(probes, 1);
+  assert.equal(sessions, 0);
+});
+
+test('C4 C5 C6 C12: WeChat binds COS to the confirmed association and never relaunches after a script error', async () => {
+  const target = { shId: '806', branchId: '0', adminId: '1001' };
+  const session = { token: 'fixture-session' };
+  const calls = [], uploads = [], auth = [];
+  const http = {
+    async resolveConfirmedContext(identity) {
+      assert.deepEqual(identity, { ...target, service: 'admin' });
+      return { target, session };
+    },
+    async dispatchRaw(request) {
+      auth.push(request);
+      return { data: { key: 'shy/' + (auth.length === 1 ? '806' : '807') + '/a.jpg',
+        credentials: { tmpSecretId: 'id', tmpSecretKey: 'key', sessionToken: 'fixture-sts' } } };
+    },
+  };
+  class COS {
+    putObject(req, done) {
+      uploads.push(req.Key);
+      req.Body.resume();
+      done(null, { statusCode: 200 });
+    }
+  }
+  const runFile = async (cmd, args, { env }) => {
+    calls.push(cmd);
+    if (args.includes('-c')) return { stdout: 'python3-ready' };
+    assert.deepEqual(args.slice(-2), ['--shid', '806']);
+    const url = 'http://127.0.0.1:' + env.XHY_MEDIA_PORT + '/a.jpg';
+    const post = authorization => fetch(url, { method: 'POST', headers: { authorization }, body: 'image' });
+    assert.equal((await post('invalid')).status, 403);
+    assert.equal(await (await post(env.XHY_MEDIA_TOKEN)).text(), 'https://file.xiehuiyi.com/shy/806/a.jpg');
+    assert.equal((await post(env.XHY_MEDIA_TOKEN)).status, 502);
+    throw Object.assign(Error('fixture-secret'), { stderr: '迁移中断 ' + env.XHY_MEDIA_TOKEN + ' fixture-secret' });
+  };
+  const wf = createWorkflowService({ ledger: {}, platform: 'win32', http, COS, runFile });
+  await assert.rejects(wf.run({ name: 'wechat.crawl', params: { shId: '806', args: ['--upload-cos', '--shid=807'] } }), /协会编号不一致/);
+  await assert.rejects(wf.run({ name: 'wechat.crawl', params: { args: ['--push-articles', '--shid', '806', '--shid=807'] } }), /唯一的目标协会/);
+  assert.equal(calls.length, 0);
+  await assert.rejects(wf.run({ name: 'wechat.crawl', defaultAssociation: target,
+    params: { args: ['--push-articles', '--app-key=fixture-secret'] } }),
+    { message: '微信文章抓取失败：迁移中断 [REDACTED] [REDACTED]' });
+  assert.deepEqual(calls, ['python', 'python']);
+  assert.deepEqual(uploads, ['shy/806/a.jpg']);
+  assert.equal(auth.length, 2);
+  assert.ok(auth.every(r => r.session === session && r.routePath === '/cos/authV2'));
+});
+
+test('C1: installed Python runs the bundled WeChat entry point on a local Chinese path with spaces', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), '微信 文章-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'wechat_articles.json'), JSON.stringify([{ title: '测试', content: '正文' }]));
+  const workflows = createWorkflowService({ ledger: {} });
+  const tool = createXhyTools({ workflows, catalog: createCatalogIndex() }).find(t => t.name === 'xhy_workflow');
+  const result = await tool.execute({ name: 'workflow.wechat.crawl', params: { args: ['--project-dir', dir, '--use-existing-articles'] } });
+  assert.match(result.output, /微信 文章-/);
+  assert.match(result.output, /article_records: 1/);
 });
 
 test('C4 C5 C6 C12: migrate article media with the selected session and retain only failed links', async () => {

@@ -22,7 +22,7 @@ export function createWriteLedger({ stateDir = path.join(localCredRoot(), 'dsh-s
   const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
 
   function ensureDirs() {
-    fs.mkdirSync(snapshotsDir, { recursive: true });
+    fs.mkdirSync(snapshotsDir, { recursive: true, mode: 0o700 });
   }
 
   function atomicReplace(tmp, dest) {
@@ -47,7 +47,7 @@ export function createWriteLedger({ stateDir = path.join(localCredRoot(), 'dsh-s
     let acquired = false;
     for (let attempt = 0; attempt < 120; attempt++) {
       try {
-        const fd = fs.openSync(objectStateLock, 'wx');
+        const fd = fs.openSync(objectStateLock, 'wx', 0o600);
         fs.writeSync(fd, `${process.pid}:${Date.now()}`);
         fs.closeSync(fd);
         acquired = true;
@@ -92,7 +92,7 @@ export function createWriteLedger({ stateDir = path.join(localCredRoot(), 'dsh-s
   function writeObjectState(state) {
     ensureDirs();
     const tmp = `${objectStateFile}.${crypto.randomUUID()}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(state), 'utf8');
+    fs.writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
     atomicReplace(tmp, objectStateFile);
   }
 
@@ -127,7 +127,7 @@ export function createWriteLedger({ stateDir = path.join(localCredRoot(), 'dsh-s
   function writeLedger(data) {
     ensureDirs();
     const tmp = `${ledgerFile}.${crypto.randomUUID()}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(data), 'utf8');
+    fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
     fs.renameSync(tmp, ledgerFile);
   }
 
@@ -407,7 +407,7 @@ export function createWriteLedger({ stateDir = path.join(localCredRoot(), 'dsh-s
       beforeData,
       restoreHint: restoreHint || (beforeData == null ? '无改前原始数据，已记录操作参数元数据快照' : '使用 beforeData 调用对应的 add/update 接口还原'),
     }, secrets, requestParams);
-    fs.writeFileSync(path.join(snapshotsDir, `${snapshotId}.json`), JSON.stringify(record), 'utf8');
+    fs.writeFileSync(path.join(snapshotsDir, `${snapshotId}.json`), JSON.stringify(record), { mode: 0o600 });
     return record;
   }
 

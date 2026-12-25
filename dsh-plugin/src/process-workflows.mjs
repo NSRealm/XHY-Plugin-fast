@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
 import { redact } from './dpapi.mjs';
+import { findMacPython } from './macos.mjs';
 import { processHttp } from './process-http.mjs';
 import offers from './processes/offer/runner.cjs';
 import offerEngine from './processes/offer/engine.cjs';
@@ -82,7 +83,11 @@ const definitions = {
   },
 };
 const scriptDir = fileURLToPath(new URL('./processes/', import.meta.url));
-const python = process.platform === 'win32' ? 'python' : 'python3';
+let interpreter;
+function documentPython() {
+  if (process.platform === 'darwin') return interpreter ??= findMacPython();
+  return process.platform === 'win32' ? 'python' : 'python3';
+}
 const digest = (data) => createHash('sha256').update(data).digest('hex');
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
 const save = (file, data) => fs.writeFileSync(file, JSON.stringify(data, null, 2), { flag: 'wx', mode: 0o600 });
@@ -90,7 +95,7 @@ const save = (file, data) => fs.writeFileSync(file, JSON.stringify(data, null, 2
 const sessionSecrets = (session) =>
   [session?.token, session?.zToken, ...(session?.cookies || []).map((c) => c?.value)].filter(Boolean);
 function localScript(script, args, { allowExit1 = false } = {}) {
-  const result = spawnSync(python, ['-B', '-X', 'utf8', path.join(scriptDir, script), ...args], {
+  const result = spawnSync(documentPython(), ['-B', '-X', 'utf8', path.join(scriptDir, script), ...args], {
     windowsHide: true,
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
@@ -454,7 +459,8 @@ export function createProcessWorkflows(services) {
         save(file, plan);
         let jobHash;
         if (kind === 'declaration.project') {
-          preview = await project.execute({ planFile: file, runDir, mode: stage, python });
+          preview = await project.execute({ planFile: file, runDir, mode: stage,
+            python: stage === 'preflight' && plan.templates?.length ? documentPython() : undefined });
           preview.ready = preview.ready ?? true;
         } else if (kind === 'declaration.test') {
           preview = await applicant.execute(
@@ -514,7 +520,7 @@ export function createProcessWorkflows(services) {
           ...common,
           repairFile,
           planFile: file,
-          python,
+          python: plan.templates?.length && stage !== 'verify' ? documentPython() : undefined,
           session: deps.session,
           deps,
           retryUploadAuthorization: p.retryUploadAuthorization === true,
@@ -544,7 +550,7 @@ export function createProcessWorkflows(services) {
             recordId: plan.recordId,
             templateId: plan.templateId,
             specFile: file,
-            python,
+            python: documentPython(),
             resume: stage === 'resume',
           },
           deps,

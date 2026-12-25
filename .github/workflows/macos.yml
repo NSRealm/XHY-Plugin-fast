@@ -1,0 +1,30 @@
+name: macOS 兼容性检查
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: C1 C2 C6 验证钥匙串、弹窗脚本和插件回归
+        run: npm test
+      - name: C1 C9 检查双平台安装包和 MCP 命令
+        run: |
+          archive="$(npm pack --silent --ignore-scripts)"
+          target="$(mktemp -d)"
+          npm install --prefix "$target" --ignore-scripts --no-audit --no-fund "./$archive"
+          "$target/node_modules/.bin/xhy-mcp" --version

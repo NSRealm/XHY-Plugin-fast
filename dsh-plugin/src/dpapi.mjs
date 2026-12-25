@@ -3,12 +3,20 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { macDialog } from './macos.mjs';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const PROTECT_SCRIPT = path.join(ROOT_DIR, 'protect.ps1');
 const PROTECT_ARGS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', PROTECT_SCRIPT, '-Action'];
 const PROTECT_OPTIONS = { encoding: 'utf8', windowsHide: true, timeout: 30000, maxBuffer: 16 * 1024 * 1024 };
 const decryptCache = new Map();
+const providers = new WeakMap();
+
+// C2, C6: a new Keychain provider must authorize its own cache, even in the same host.
+function providerId(fn) {
+  if (!providers.has(fn)) providers.set(fn, Symbol());
+  return providers.get(fn);
+}
 
 // C4: preserve 64-bit integer IDs as strings to prevent target/admin ID truncation.
 export function parseLosslessJson(text) {
@@ -111,19 +119,19 @@ function fileStamp(filePath) {
 }
 
 // C2, C6: cache a separate copy of the exact record just committed under the shared identity lock.
-export function cacheSavedAdmin(filePath, saved) {
+export function cacheSavedAdmin(filePath, saved, protectFn = dpapiProtect) {
   const data = parseLosslessJson(JSON.stringify(saved));
-  decryptCache.set(filePath, { stamp: fileStamp(filePath), data });
+  decryptCache.set(filePath, { stamp: fileStamp(filePath), data, provider: providerId(protectFn) });
 }
 
 export function readDpapiJsonCached(filePath, protectFn = dpapiProtect) {
   const stamp = fileStamp(filePath);
   const cached = decryptCache.get(filePath);
-  if (cached && cached.stamp === stamp) return cached.data;
+  if (cached && cached.stamp === stamp && cached.provider === providerId(protectFn)) return cached.data;
   const cipher = fs.readFileSync(filePath, 'utf8').trim();
   const plainB64 = protectFn('unprotect', cipher);
   const data = parseLosslessJson(Buffer.from(plainB64, 'base64').toString('utf8'));
-  decryptCache.set(filePath, { stamp, data });
+  decryptCache.set(filePath, { stamp, data, provider: providerId(protectFn) });
   return data;
 }
 
@@ -134,7 +142,7 @@ export function readDpapiJsonBatchCached(filePaths, protectFn = dpapiProtect) {
     const fp = filePaths[i];
     const stamp = fileStamp(fp);
     const cached = decryptCache.get(fp);
-    if (cached && cached.stamp === stamp) {
+    if (cached && cached.stamp === stamp && cached.provider === providerId(protectFn)) {
       results[i] = cached.data;
     } else {
       pending.push({ index: i, filePath: fp, stamp, cipher: fs.readFileSync(fp, 'utf8').trim() });
@@ -145,7 +153,7 @@ export function readDpapiJsonBatchCached(filePaths, protectFn = dpapiProtect) {
     for (let j = 0; j < pending.length; j++) {
       const p = pending[j];
       const data = parseLosslessJson(Buffer.from(plains[j], 'base64').toString('utf8'));
-      decryptCache.set(p.filePath, { stamp: p.stamp, data });
+      decryptCache.set(p.filePath, { stamp: p.stamp, data, provider: providerId(protectFn) });
       results[p.index] = data;
     }
   }
@@ -157,13 +165,15 @@ export function invalidateDpapiCache(filePath) {
   else decryptCache.clear();
 }
 
-export function localCredRoot(env = process.env) {
-  const base = env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+export function localCredRoot(env = process.env, platform = process.platform, home = os.homedir()) {
+  if (platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'XiehuiyiAdminTools');
+  const base = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
   return path.join(base, 'XiehuiyiAdminTools');
 }
 
 // C2, C6: Windows masked GUI prompt so technical support enters expired super-admin credentials without exposing them to chat or logs.
 export function promptSuperCredentialDialog() {
+  if (process.platform === 'darwin') return macDialog('super');
   if (process.platform !== 'win32') throw new Error('仅支持在 Windows 桌面弹窗输入超管凭证。');
   const script = `
 Add-Type -AssemblyName System.Windows.Forms
@@ -226,9 +236,10 @@ $payload = @{ token = $tbToken.Text.Trim() } | ConvertTo-Json -Compress
 
 // C2, C6: Windows prompt for per-association login mobile when not yet stored locally.
 export function promptMobileDialog(chamberName = '', { shId, defaultMobileHint = '' } = {}) {
-  if (process.platform !== 'win32') throw new Error('仅支持在 Windows 桌面弹窗输入登录手机号。');
   const maskedDefault = /^1\d{2}\*{4}\d{4}$/.test(defaultMobileHint) ? defaultMobileHint : '';
   const association = `${chamberName || '目标协会'}${shId ? `（协会 ${shId}）` : ''}`;
+  if (process.platform === 'darwin') return macDialog('mobile', association, maskedDefault);
+  if (process.platform !== 'win32') throw new Error('仅支持在 Windows 桌面弹窗输入登录手机号。');
   const script = `
 [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
 $options = [Console]::In.ReadToEnd() | ConvertFrom-Json

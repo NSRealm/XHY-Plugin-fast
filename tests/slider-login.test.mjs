@@ -1,13 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
+import { launchChrome } from '../dsh-plugin/src/chrome.mjs';
 import {
   findPuzzleOffset, attemptSlider, challengeFrame, imageHasContent,
   waitForChallengeImages, outlineFromSprite, decodeScreenshot, moveSlider,
 } from '../dsh-plugin/src/captcha-slider.mjs';
 import { createRandom } from '../dsh-plugin/src/human-input.mjs';
-
-const { chromium } = createRequire(import.meta.url)('patchright');
 
 function fixture(gaps = [165]) {
   const width = 340, height = 240, data = new Uint8Array(width * height * 4);
@@ -78,14 +76,8 @@ test('slider drag keeps every intermediate position and always releases', async 
   }
 });
 
-test('rendered slider fixture exercises iframe coordinates, screenshot decoding, calibration and verified result', async t => {
-  let browser;
-  for (const channel of [process.env.XHY_BROWSER_CHANNEL, 'msedge', 'chrome', undefined]) {
-    if (channel === null) continue;
-    try { browser = await chromium.launch({ ...(channel ? { channel } : {}), headless: true }); break; }
-    catch {}
-  }
-  if (!browser) return t.skip('未找到可用于离线 fixture 的 Chromium/Edge');
+test('C23: rendered slider fixture exercises iframe coordinates, screenshot decoding, calibration and verified result in Chrome', async () => {
+  const browser = await launchChrome({ headless: true });
   try {
     const context = await browser.newContext();
     const main = '<style>@keyframes reveal{to{opacity:1}}iframe{opacity:.1;animation:reveal 1800ms forwards}</style><body><iframe src="https://turing.captcha.gtimg.com/1/template/drag_ele.html" style="margin:40px;width:360px;height:360px"></iframe><script>addEventListener("message",e=>{if(e.data==="fixture-passed"){const p=document.createElement("p");p.textContent="验证码已发送！";document.body.append(p);}});</script></body>';

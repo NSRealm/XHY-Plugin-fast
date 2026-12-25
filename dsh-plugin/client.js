@@ -5,7 +5,7 @@ window.__ModuleLoader__.load({
     const module = { exports: {} };
     const exports = module.exports;
     const React = require('react');
-    const { createElement: h, useState, useEffect, useCallback, useRef, useSyncExternalStore } = React;
+    const { createElement: h, useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore } = React;
     const API_BASE = '/api/xhy-admin';
     const WORKBENCH_ID = 'xhy-admin';
     const WORKBENCH_TITLE = '协会易工作台';
@@ -13,6 +13,8 @@ window.__ModuleLoader__.load({
     const WORKBENCH_SETTINGS_ROUTE = '/workbench-settings';
     const WORKBENCH_SESSION_ROUTE = '/workbench-session';
     const SESSION_PAGE_SIZE = 30;
+    // C22: only the conversation created from the card inherits the list position.
+    const pendingListPositions = new Map();
     const VIEWS = [['sessions', '已保存会话'], ['catalog', '接口搜索'], ['snapshots', '改前快照']];
     const EMPTY_RESULTS = { items: null, pending: false, error: '' };
     const OPERATION_EFFECTS = {
@@ -128,10 +130,10 @@ window.__ModuleLoader__.load({
     }
 
     function Metric({ label, children, action }) {
-      return h('div', { className: `xhy-workbench-metric${action ? ' xhy-workbench-metric-with-action' : ''}` },
+      return h('div', { className: 'xhy-workbench-metric' },
         h('dt', null, label),
         h('dd', null, children),
-        action && h('dd', { className: 'xhy-workbench-metric-action' }, action),
+        h('dd', { className: 'xhy-workbench-metric-action' }, action),
       );
     }
 
@@ -203,7 +205,6 @@ window.__ModuleLoader__.load({
       const action = unlogged ? '登录' : needsLogin ? '重新登录' : '打开或切回';
       const tone = unlogged ? undefined : needsLogin ? 'warning' : 'success';
       return h('li', { className: 'xhy-workbench-card xhy-workbench-row xhy-workbench-session', 'data-can-open': canOpen || undefined },
-        h('span', { className: 'xhy-workbench-avatar', 'aria-hidden': true }, Array.from(name)[0]),
         h('h3', null, h('button', {
           type: 'button', className: 'xhy-workbench-session-name', disabled,
           title: `点击${action}协会后台`, 'aria-label': `${action}${name}后台${details ? `（${details}）` : ''}`,
@@ -250,13 +251,15 @@ window.__ModuleLoader__.load({
       return h('ul', { className: 'xhy-workbench-list' }, result.items.map(item => h(itemView, { key: item[itemKey], item })));
     }
 
-    function XhyWorkbench({ sessionId, sidebar, uiWorkspace }) {
+    function XhyWorkbench({ sessionId, sidebar, uiWorkspace, visible }) {
+      const scrollPane = useRef(null);
+      const position = pendingListPositions.get(sessionId);
       const [view, setView] = useState('sessions');
       const [overview, setOverview] = useState(null);
       const [refreshing, setRefreshing] = useState(true);
       const [refreshError, setRefreshError] = useState('');
-      const [sessionQuery, setSessionQuery] = useState('');
-      const [sessionOffset, setSessionOffset] = useState(0);
+      const [sessionQuery, setSessionQuery] = useState(position?.query ?? '');
+      const [sessionOffset, setSessionOffset] = useState(position?.offset ?? 0);
       const [sessionMatches, setSessionMatches] = useState(null);
       const [directory, setDirectory] = useState(null);
       const [query, setQuery] = useState('');
@@ -269,16 +272,15 @@ window.__ModuleLoader__.load({
       const openSessionInFlight = useRef(false);
       const refreshVersion = useRef(0);
 
-      const refresh = useCallback(async () => {
+      const refresh = useCallback(async ({ syncDirectory = false } = {}) => {
         const version = ++refreshVersion.current;
         setRefreshing(true);
         setRefreshError('');
         try {
-          const data = await api('/overview');
+          const data = await api('/overview', syncDirectory ? { method: 'POST' } : undefined);
           if (version === refreshVersion.current) {
             setOverview({ ...data, revision: version });
             setDirectory(data.directory);
-            setSessionOffset(0);
           }
         } catch (e) {
           if (version === refreshVersion.current) setRefreshError(`读取会话失败：${e.message}`);
@@ -287,7 +289,11 @@ window.__ModuleLoader__.load({
         }
       }, []);
 
-      useEffect(() => { void refresh(); }, [refresh]);
+      // C21, C22: refresh retained tabs without moving the user back to page one.
+      const refreshSessions = useCallback(() => refresh({ syncDirectory: true }), [refresh]);
+      useEffect(() => {
+        if (visible) void refreshSessions();
+      }, [visible, refreshSessions]);
 
       useEffect(() => {
         if (authStatus?.tone !== 'success') return;
@@ -329,7 +335,7 @@ window.__ModuleLoader__.load({
       const needsSessionPage = Boolean(sessionKeyword) || sessionOffset > 0;
       const revision = overview?.revision;
       useEffect(() => {
-        if (view !== 'sessions' || !needsSessionPage) return;
+        if (view !== 'sessions' || !needsSessionPage || (!revision && !refreshError)) return;
         const controller = new AbortController();
         const timer = setTimeout(async () => {
           let result;
@@ -339,13 +345,18 @@ window.__ModuleLoader__.load({
           } catch (e) {
             result = { error: `搜索会话失败：${e.message}` };
           }
-          if (!controller.signal.aborted) setSessionMatches({ keyword: sessionKeyword, offset: sessionOffset, revision, result });
-        }, sessionKeyword ? 180 : 0);
+          if (controller.signal.aborted) return;
+          if (sessionOffset > 0 && result.total <= sessionOffset) {
+            setSessionOffset(Math.floor(Math.max(0, result.total - 1) / SESSION_PAGE_SIZE) * SESSION_PAGE_SIZE);
+          } else {
+            setSessionMatches({ keyword: sessionKeyword, offset: sessionOffset, result });
+          }
+        }, sessionKeyword && !pendingListPositions.has(sessionId) ? 180 : 0);
         return () => {
           clearTimeout(timer);
           controller.abort();
         };
-      }, [view, needsSessionPage, sessionKeyword, sessionOffset, revision]);
+      }, [sessionId, view, needsSessionPage, sessionKeyword, sessionOffset, revision, refreshError]);
 
       function showView(next) {
         setView(next);
@@ -426,6 +437,7 @@ window.__ModuleLoader__.load({
 
       async function onOpenSession(session) {
         if (openSessionInFlight.current || sidebar.mounted.getSnapshot() !== sessionId) return;
+        const listPosition = { query: sessionQuery, offset: sessionOffset, scrollTop: scrollPane.current.scrollTop };
         openSessionInFlight.current = true;
         setOpeningSession(session);
         setOpenSessionError('');
@@ -435,6 +447,7 @@ window.__ModuleLoader__.load({
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ sourceSessionId: sessionId, shId, branchId, adminId }),
           });
+          pendingListPositions.set(result.sessionId, listPosition);
           if (sidebar.mounted.getSnapshot() === sessionId) uiWorkspace.openSession(result.sessionId);
         } catch (error) {
           setOpenSessionError(error.message || '开启会话失败，请重试。');
@@ -444,8 +457,17 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const matchesCurrentQuery = sessionMatches?.keyword === sessionKeyword && sessionMatches.offset === sessionOffset && sessionMatches.revision === revision;
+      // C22: keep the current page mounted while the synced directory refreshes in the background.
+      const matchesCurrentQuery = sessionMatches?.keyword === sessionKeyword && sessionMatches.offset === sessionOffset;
       const savedSessions = needsSessionPage ? (matchesCurrentQuery ? sessionMatches.result : null) : overview?.admin;
+      useLayoutEffect(() => {
+        if (!position) return;
+        if (view === 'sessions' && position.query === sessionQuery && position.offset === sessionOffset) {
+          if (!visible || !savedSessions?.items) return;
+          scrollPane.current.scrollTop = position.scrollTop;
+        }
+        pendingListPositions.delete(sessionId);
+      }, [sessionId, position, visible, view, sessionQuery, sessionOffset, savedSessions]);
       const sessions = savedSessions?.items?.slice(0, SESSION_PAGE_SIZE) || [];
       const sessionTotal = overview?.admin?.savedTotal ?? overview?.admin?.total;
       const matchingTotal = savedSessions?.total ?? 0;
@@ -454,42 +476,46 @@ window.__ModuleLoader__.load({
       const superTone = superStatus?.present ? (superStatus.expired ? 'warning' : 'success') : undefined;
       const authenticating = Boolean(authStatus?.pending);
 
-      return h('div', { className: 'xhy-workbench' }, h('div', { className: 'xhy-workbench-content' },
-        h('section', { className: 'xhy-workbench-card xhy-workbench-overview', 'aria-label': '会话概览' },
+      return h('div', { className: 'xhy-workbench', ref: scrollPane }, h('div', { className: 'xhy-workbench-content' },
+        h('section', { className: 'xhy-workbench-card xhy-workbench-summary', 'aria-label': '会话概览' },
           h('dl', { className: 'xhy-workbench-metrics' },
             h(Metric, {
               label: '协会会话',
               action: h('button', {
-                type: 'button', className: 'xhy-workbench-button', disabled: refreshing, onClick: refresh,
+                type: 'button', className: 'xhy-workbench-button', disabled: refreshing, onClick: refreshSessions,
               }, refreshing ? '刷新中…' : '刷新会话'),
-            }, h('strong', null, sessionTotal ?? '—')),
+            }, h('strong', null, sessionTotal ?? '—'),
+              (directoryState === 'ready' || directoryState === 'syncing') &&
+                h('span', { className: 'xhy-workbench-muted', role: 'status' },
+                  directoryState === 'syncing' ? '正在同步…' : `已同步 ${directory.count} 家协会`)),
             h(Metric, {
               label: '超管凭证',
               action: h('button', {
-                type: 'button', className: 'xhy-workbench-button', 'data-variant': 'accent',
+                type: 'button', className: 'xhy-workbench-button', 'aria-label': '更新超管凭证',
                 disabled: authenticating, onClick: onPromptSuper,
-              }, '更新超管凭证'),
+              }, '更新凭证'),
             }, overview ? h(Badge, { tone: superTone }, superLabel) : '—'),
           ),
         ),
         refreshError && h(Message, { tone: 'danger' }, refreshError),
         authStatus && h(Message, { tone: authStatus.tone }, authStatus.text),
         openSessionError && h(Message, { tone: 'danger' }, openSessionError),
-        directoryState === 'syncing' && h(Message, { tone: 'accent' }, '正在同步协会名单…'),
-        directoryState === 'ready' && h('p', { className: 'xhy-workbench-muted' }, `已同步 ${directory.count} 家协会`),
         directoryState === 'failed' && h('div', { className: 'xhy-workbench-heading' },
           h(Message, { tone: 'warning' }, directory.error),
           h('button', { type: 'button', className: 'xhy-workbench-button', onClick: retryDirectorySync }, '重试同步'),
         ),
-        h('div', { className: 'xhy-workbench-card xhy-workbench-views', role: 'group', 'aria-label': '工作台视图' },
+        h('div', { className: 'xhy-workbench-views', role: 'group', 'aria-label': '工作台视图' },
           VIEWS.map(([id, label]) => h('button', {
             key: id, type: 'button', 'aria-pressed': id === view, onClick: () => showView(id),
           }, label)),
         ),
         view === 'sessions' && h('section', { 'aria-label': '已保存会话', className: 'xhy-workbench-view' },
-          h('div', { className: 'xhy-workbench-search', role: 'search', 'aria-label': '搜索已保存会话' },
+          h('div', { className: 'xhy-workbench-search xhy-workbench-association-search', role: 'search', 'aria-label': '搜索已保存会话' },
+            h('svg', { viewBox: '0 0 24 24', width: 19, height: 19, fill: 'none', stroke: 'currentColor',
+              strokeWidth: 2, strokeLinecap: 'round', 'aria-hidden': true },
+              h('circle', { cx: 10.5, cy: 10.5, r: 7 }), h('path', { d: 'M16 16l5 5' })),
             h('input', {
-              type: 'search', 'aria-label': '按协会名称搜索', placeholder: '搜索协会名称',
+              type: 'search', 'aria-label': '按协会名称搜索', placeholder: '搜索协会名称', autoComplete: 'off',
               value: sessionQuery, onChange: e => { setSessionQuery(e.target.value); setSessionOffset(0); },
             }),
           ),
@@ -499,7 +525,7 @@ window.__ModuleLoader__.load({
             sessionKeyword ? '未找到匹配的协会会话。' : '暂无已保存的协会会话。',
           ),
           savedSessions && !savedSessions.error && (matchingTotal > SESSION_PAGE_SIZE || sessionOffset > 0) && h('div', {
-            className: 'xhy-workbench-heading', role: 'group', 'aria-label': '会话列表分页',
+            className: 'xhy-workbench-heading xhy-workbench-pager', role: 'group', 'aria-label': '会话列表分页',
           },
             h('button', {
               type: 'button', className: 'xhy-workbench-button', disabled: sessionOffset === 0,
@@ -600,8 +626,10 @@ window.__ModuleLoader__.load({
         height: 100%;
         box-sizing: border-box;
         overflow: auto;
+        overflow-anchor: none;
         overflow-wrap: anywhere;
-        padding: 14px;
+        padding: 10px 12px;
+        scroll-padding-top: 62px;
         background: var(--xhy-canvas);
         color: var(--xhy-ink);
         font: 13px/1.5 "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
@@ -627,7 +655,7 @@ window.__ModuleLoader__.load({
       .xhy-workbench :where(h3, p, dl, dd) { margin: 0; }
       .xhy-workbench h3 { font-size: 13px; font-weight: 650; }
       .xhy-workbench-content { max-width: 680px; margin-inline: auto; container-type: inline-size; }
-      .xhy-workbench-content, .xhy-workbench-view { display: grid; gap: 10px; min-width: 0; }
+      .xhy-workbench-content, .xhy-workbench-view { display: grid; gap: 8px; min-width: 0; }
       .xhy-workbench-card {
         min-width: 0;
         border: 1px solid var(--xhy-line);
@@ -643,25 +671,31 @@ window.__ModuleLoader__.load({
         justify-content: space-between;
         gap: 6px 10px;
       }
-      .xhy-workbench-metrics {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 184px), 1fr));
-        gap: 6px;
-      }
+      .xhy-workbench-summary { padding: 2px 12px; }
+      .xhy-workbench-metrics { display: grid; }
       .xhy-workbench-metric {
         display: grid;
-        align-content: start;
-        gap: 4px;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 8px;
         min-width: 0;
-        padding: 8px;
-        border-radius: 8px;
-        background: var(--xhy-field);
+        min-height: 39px;
       }
-      .xhy-workbench-metric dt, .xhy-workbench-muted { color: var(--xhy-muted); font-size: 11px; }
-      .xhy-workbench-metric dd { display: flex; min-height: 24px; align-items: center; }
-      .xhy-workbench-metric-with-action { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
-      .xhy-workbench-metric-action { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
-      .xhy-workbench-metric strong { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.2; }
+      .xhy-workbench-metric + .xhy-workbench-metric { border-top: 1px solid var(--xhy-line); }
+      .xhy-workbench-metric dt { font-size: 12px; font-weight: 600; }
+      .xhy-workbench-muted { color: var(--xhy-muted); font-size: 11px; }
+      .xhy-workbench-metric dd { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 9px; }
+      .xhy-workbench-metric strong { font-size: 16px; font-variant-numeric: tabular-nums; line-height: 1.2; }
+      .xhy-workbench-metric-action .xhy-workbench-button {
+        padding: 4px 6px;
+        margin-right: -6px;
+        color: var(--xhy-accent);
+        border-color: transparent;
+      }
+      @container (min-width: 530px) {
+        .xhy-workbench-metrics { grid-template-columns: 1.35fr 1fr; gap: 16px; padding-block: 3px; }
+        .xhy-workbench-metric + .xhy-workbench-metric { border-top: 0; border-left: 1px solid var(--xhy-line); padding-left: 16px; }
+      }
       .xhy-workbench [data-tone="accent"] { --xhy-tone: var(--xhy-accent); --xhy-tone-bg: var(--xhy-accent-bg); }
       .xhy-workbench [data-tone="success"] { --xhy-tone: var(--xhy-success); --xhy-tone-bg: var(--xhy-success-bg); }
       .xhy-workbench [data-tone="warning"] { --xhy-tone: var(--xhy-warning); --xhy-tone-bg: var(--xhy-warning-bg); }
@@ -715,32 +749,38 @@ window.__ModuleLoader__.load({
       .xhy-workbench-button[data-variant="primary"]:not(:disabled):hover { background: linear-gradient(115deg, #164bbd, #3834af); }
       .xhy-workbench-button:disabled { cursor: default; opacity: .55; }
       .xhy-workbench :where(button, input):focus-visible { outline: 2px solid var(--xhy-accent); outline-offset: 2px; }
-      .xhy-workbench-views { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 3px; }
+      .xhy-workbench-views {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        border-bottom: 1px solid var(--xhy-line);
+      }
       .xhy-workbench-views > button {
         min-width: 0;
-        padding: 6px 4px;
+        padding: 5px 2px 8px;
         border: 0;
-        border-radius: 8px;
+        font-size: 13px;
         background: transparent;
         color: var(--xhy-muted);
       }
       .xhy-workbench-views > button:hover { background: var(--xhy-field); color: var(--xhy-ink); }
       .xhy-workbench-views > button[aria-pressed="true"] {
-        background: var(--xhy-accent-bg);
         color: var(--xhy-accent);
         box-shadow: inset 0 -2px var(--xhy-accent);
       }
+      .xhy-workbench-pager { gap: 4px; }
+      .xhy-workbench-pager .xhy-workbench-button { min-height: 27px; padding: 3px 8px; }
+      .xhy-workbench-pager .xhy-workbench-muted { font-size: 12px; font-variant-numeric: tabular-nums; }
       .xhy-workbench-list { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
       .xhy-workbench-row { display: grid; gap: 8px; padding: 10px 12px; }
       .xhy-workbench-session {
         position: relative;
         isolation: isolate;
-        grid-template-columns: auto minmax(0, 1fr) auto;
-        grid-template-areas: "avatar name actions" "avatar details details";
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas: "name name" "details actions";
         align-items: center;
-        gap: 2px 8px;
+        gap: 5px 8px;
       }
-      .xhy-workbench-session h3 { grid-area: name; }
+      .xhy-workbench-session h3 { grid-area: name; font-size: 14px; }
       .xhy-workbench-session-name {
         background: none;
         border: 0;
@@ -762,27 +802,17 @@ window.__ModuleLoader__.load({
       .xhy-workbench-session-name:enabled:hover::after { box-shadow: 0 0 0 1px var(--xhy-accent); }
       .xhy-workbench-session-name:focus-visible { outline: none; }
       .xhy-workbench-session-name:focus-visible::after { outline: 2px solid var(--xhy-accent); }
-      .xhy-workbench-session-actions button { position: relative; z-index: 2; }
-      .xhy-workbench-session-details { grid-area: details; }
+      .xhy-workbench-session-actions button { position: relative; z-index: 2; min-height: 28px; padding: 4px 9px; }
+      .xhy-workbench-session-details { grid-area: details; font-size: 12px; }
       .xhy-workbench-session-actions { grid-area: actions; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
-      @container (max-width: 280px) {
+      @container (max-width: 255px) {
         .xhy-workbench-session[data-can-open] {
-          grid-template-columns: auto minmax(0, 1fr);
-          grid-template-areas: "avatar name" "avatar details" "actions actions";
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-areas: "name" "details" "actions";
         }
-        .xhy-workbench-session[data-can-open] .xhy-workbench-session-actions { margin-top: 6px; }
       }
-      .xhy-workbench-avatar {
-        grid-area: avatar;
-        align-self: start;
-        display: grid;
-        place-items: center;
-        width: 32px;
-        height: 32px;
-        border-radius: 8px;
-        background: var(--xhy-accent-bg);
-        color: var(--xhy-accent);
-        font-weight: 650;
+      @container (min-width: 430px) {
+        .xhy-workbench-session { grid-template-areas: "name actions" "details actions"; gap: 2px 12px; }
       }
       .xhy-workbench-row code { color: var(--xhy-muted); font: 11px/1.5 Consolas, monospace; }
       .xhy-workbench-search { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -798,6 +828,36 @@ window.__ModuleLoader__.load({
         font: inherit;
       }
       .xhy-workbench-search input::placeholder { color: var(--xhy-muted); opacity: 1; }
+      .xhy-workbench-association-search {
+        position: sticky;
+        top: 0;
+        z-index: 3;
+        align-items: center;
+        background: var(--xhy-canvas);
+        box-shadow: 0 -10px var(--xhy-canvas), 0 6px var(--xhy-canvas);
+      }
+      .xhy-workbench-association-search svg {
+        position: absolute;
+        left: 13px;
+        color: var(--xhy-accent);
+        pointer-events: none;
+      }
+      .xhy-workbench-association-search input {
+        box-sizing: border-box;
+        min-height: 42px;
+        padding: 8px 12px 8px 40px;
+        border: 1.5px solid color-mix(in srgb, var(--xhy-accent) 56%, var(--xhy-line));
+        border-radius: 10px;
+        background: var(--xhy-card);
+        font-size: 14px;
+        box-shadow: 0 2px 5px rgb(25 76 162 / 7%);
+      }
+      .xhy-workbench-association-search input::placeholder { color: var(--xhy-muted); font-weight: 500; }
+      .xhy-workbench-association-search input:focus {
+        outline: none;
+        border-color: var(--xhy-accent);
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--xhy-accent) 17%, transparent);
+      }
       .xhy-workbench-message {
         border: 1px solid var(--xhy-line);
         border-radius: 9px;
@@ -823,7 +883,9 @@ window.__ModuleLoader__.load({
         ctx.slots.register({
           name: TAB_BODY_SLOT,
           key: WORKBENCH_ID,
-        }, ({ sessionId }) => h(XhyWorkbench, { sessionId, sidebar: ctx.sidebarRight, uiWorkspace: ctx.uiWorkspace }))
+        }, ({ sessionId, useTabInfo }) => h(XhyWorkbench, {
+          key: sessionId, sessionId, sidebar: ctx.sidebarRight, uiWorkspace: ctx.uiWorkspace, visible: useTabInfo().tab.visible,
+        }))
       ), 'xhy-admin: workbench tab body');
 
       ctx.effect(() => ctx.sidebarRightTabs.register({

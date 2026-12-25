@@ -55,9 +55,9 @@ export function createWorkbenchSessions({ credStore, stateDir }) {
       ?? workspaces.find(item => path.relative(item.path, cwd) === '');
     const location = workspace ? { workspaceId: workspace.id } : { cwd };
 
-    fs.mkdirSync(directory, { recursive: true });
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     const { sessionId } = await sessionController.create(location);
-    fs.writeFileSync(bindingFile(sessionId), JSON.stringify(association), { encoding: 'utf8', flag: 'wx' });
+    fs.writeFileSync(bindingFile(sessionId), JSON.stringify(association), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
     try {
       const title = associationTitle(association, host.get?.('sessionTitle')?.config?.maxTitleBytes);
       await sessionController.rename({ sessionId, title });
