@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { ADMIN_ORIGIN } from './sign.mjs';
 import { adminSessionKey } from './credentials.mjs';
@@ -40,7 +41,7 @@ export async function captureAdminPage(page) {
 }
 
 // C2, C6: restore only the console's login fields in an isolated, in-memory context.
-function storageState(session) {
+function adminBrowserState(session) {
   const values = {
     name: session.fullChamberName || session.chamberName || '',
     shortName: session.chamberName || '',
@@ -60,8 +61,47 @@ function storageState(session) {
   const cookies = (session.cookies || []).filter(c =>
     ['www.shanghuiyi.com', '.www.shanghuiyi.com', '.shanghuiyi.com'].includes(c.domain)
     && (c.expires === -1 || c.expires > Date.now() / 1000));
-  const localStorage = Object.entries(values).map(([name, value]) => ({ name, value: String(value) }));
-  return { cookies, origins: [{ origin: ADMIN_ORIGIN, localStorage }] };
+  const entries = Object.entries(values).map(([name, value]) => [name, String(value)]);
+  return { cookies, entries };
+}
+
+// C2, C4, C6, C19: run once in the new tab before console startup, never in a frame or on another site.
+function restoreConsoleStorage({ origin, marker, entries }) {
+  if (window !== window.top || location.origin !== origin || !location.pathname.startsWith('/console/')) return;
+  if (sessionStorage.getItem(marker)) return;
+  sessionStorage.setItem(marker, 'started');
+  for (const [key, value] of entries) localStorage.setItem(key, value);
+  sessionStorage.setItem(marker, 'complete');
+}
+
+// C19: passing localStorage to newContext makes Edge briefly show a disposable window.
+async function openSavedDashboard({ context, page }, session) {
+  const { cookies, entries } = adminBrowserState(session);
+  if (cookies.length) await context.addCookies(cookies);
+  const marker = '__xhy_restore_' + randomUUID();
+  const cdp = await context.newCDPSession(page);
+  try {
+    await cdp.send('Page.enable');
+    const { identifier } = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+      worldName: marker,
+      source: `(${restoreConsoleStorage})(${JSON.stringify({ origin: ADMIN_ORIGIN, marker, entries })})`,
+    });
+    if (!identifier) throw new Error();
+    try {
+      await page.goto(ADMIN_ORIGIN + '/console/#/dashboard/home', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    } finally {
+      await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    }
+  } finally {
+    await cdp.detach().catch(() => {});
+  }
+  await page.locator('.home .left-sidebar, .sign-box').first().waitFor({ state: 'visible', timeout: 30000 });
+  const restored = await page.evaluate(({ origin, marker }) => {
+    if (location.origin !== origin || sessionStorage.getItem(marker) !== 'complete') return false;
+    sessionStorage.removeItem(marker);
+    return true;
+  }, { origin: ADMIN_ORIGIN, marker });
+  if (!restored) throw new Error();
 }
 
 async function matches(page, session) {
@@ -123,7 +163,7 @@ export function createAdminWindows(launchBrowser) {
   const windows = new Set();
   let disposed = false;
 
-  async function launch(session) {
+  async function launch({ forRestore = false } = {}) {
     if (disposed) throw new Error('协会易工作台已关闭。');
     const browser = await launchBrowser();
     const entry = { browser, close };
@@ -135,14 +175,14 @@ export function createAdminWindows(launchBrowser) {
     browser.once('disconnected', () => windows.delete(entry));
     try {
       if (disposed) throw new Error();
-      const context = await browser.newContext({ viewport: null, ...(session && { storageState: storageState(session) }) });
+      const context = await browser.newContext({ viewport: null });
       const page = await context.newPage();
       const watch = tab => tab.once('close', () => {
         if (!context.pages().length) void close().catch(() => {});
       });
       watch(page);
       context.on('page', watch);
-      if (!session) await raiseWindow(browser).catch(() => {});
+      if (!forRestore) await raiseWindow(browser).catch(() => {});
       function retain(identity) {
         if (!windows.has(entry) || entry.closing || page.isClosed()) throw new Error('协会后台窗口已关闭。');
         entry.context = context;
@@ -172,10 +212,9 @@ export function createAdminWindows(launchBrowser) {
   }
 
   async function restore(session) {
-    const win = await launch(session);
+    const win = await launch({ forRestore: true });
     try {
-      await win.page.goto(ADMIN_ORIGIN + '/console/#/dashboard/home', { waitUntil: 'domcontentloaded', timeout: 60000 });
-      await win.page.locator('.home .left-sidebar, .sign-box').first().waitFor({ state: 'visible', timeout: 30000 });
+      await openSavedDashboard(win, session);
       const url = new URL(win.page.url());
       if (url.origin === ADMIN_ORIGIN && url.pathname.startsWith('/console/') && /^#\/login(?:[/?]|$)/.test(url.hash)) {
         void win.close().catch(() => {});

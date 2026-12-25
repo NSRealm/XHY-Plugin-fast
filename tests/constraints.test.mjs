@@ -14,6 +14,7 @@ import { apply, createApiHandler, createRuntime, createXhyTools } from '../dsh-p
 import { isHostApproved } from '../dsh-plugin/src/approval.mjs';
 import { createCatalogIndex } from '../dsh-plugin/src/catalog.mjs';
 import { createCredentialStore } from '../dsh-plugin/src/credentials.mjs';
+import { createAdminWindows } from '../dsh-plugin/src/admin-windows.mjs';
 import { buildPublicUpdatePayload, PUBLIC_DEFAULTS } from '../dsh-plugin/src/site-workflows.mjs';
 import { buildRecords, readWorkbook, writeXlsxTable } from '../dsh-plugin/src/table-io.mjs';
 import { installCatalogDelivery } from '../dsh-plugin/src/catalog-delivery.mjs';
@@ -2014,7 +2015,7 @@ test('C2, C4: a superseded directory response cannot replace the current super a
   ]);
 });
 
-test('C2 C4 C6: saved windows reopen without SMS and never focus another branch or a changed login', async t => {
+test('C2 C4 C6 C19: saved windows reopen without SMS and never focus another branch or a changed login', async t => {
   const temp = makeTempEnv();
   t.after(() => fs.rmSync(temp.dir, { recursive: true, force: true }));
   const windows = [];
@@ -2039,20 +2040,40 @@ test('C2 C4 C6: saved windows reopen without SMS and never focus another branch 
       windows.push(win);
       browser.isConnected = () => !win.closed;
       browser.close = async () => { win.closed = true; browser.emit('disconnected'); };
-      browser.newContext = async ({ storageState: state }) => {
-        assert.equal(state.origins.length, 1);
-        assert.equal(state.origins[0].origin, 'https://www.shanghuiyi.com');
-        assert.deepEqual(state.cookies.map(c => c.name), ['console']);
-        const storage = Object.fromEntries(state.origins[0].localStorage.map(e => [e.name, e.value]));
-        assert.equal(storage.superForConsoleAuthorization, undefined);
-        assert.equal(storage.logo, 'logo.png');
-        win.storage = storage;
+      const markers = new Map();
+      const sessionStorage = {
+        getItem: key => markers.get(key) ?? null,
+        setItem: (key, value) => markers.set(key, value),
+        removeItem: key => markers.delete(key),
+      };
+      win.storage = {};
+      const localStorage = {
+        getItem: key => win.storage[key] ?? null,
+        setItem: (key, value) => { win.storage[key] = value; },
+      };
+      browser.newContext = async options => {
+        assert.deepEqual(options, { viewport: null });
         return context;
       };
-      context.newPage = async () => page;
+      context.newPage = async () => {
+        assert.ok(!win.created);
+        win.created = true;
+        return page;
+      };
+      context.addCookies = async cookies => { win.cookies = cookies.map(c => c.name); };
       context.pages = () => page.isClosed() ? [] : [page];
       context.newCDPSession = async () => ({
         async send(method, params) {
+          if (method === 'Page.enable') return {};
+          if (method === 'Page.addScriptToEvaluateOnNewDocument') {
+            win.init = params.source;
+            return { identifier: 'restore' };
+          }
+          if (method === 'Page.removeScriptToEvaluateOnNewDocument') {
+            assert.equal(params.identifier, 'restore');
+            delete win.init;
+            return {};
+          }
           if (method === 'Browser.getWindowForTarget') return { windowId: 7, bounds: { windowState: 'minimized' } };
           assert.equal(method, 'Browser.setWindowBounds');
           assert.deepEqual(params, { windowId: 7, bounds: { windowState: 'normal' } });
@@ -2060,13 +2081,31 @@ test('C2 C4 C6: saved windows reopen without SMS and never focus another branch 
         },
         async detach() {},
       });
-      page.goto = async url => { win.url = url; };
+      page.goto = async url => {
+        win.url = url;
+        assert.deepEqual(win.cookies, ['console']);
+        const inject = (href, frame = false) => {
+          const window = {};
+          window.top = frame ? {} : window;
+          runInNewContext(win.init, { window, location: new URL(href), sessionStorage, localStorage });
+        };
+        inject('https://unrelated.invalid/console/');
+        inject('https://www.shanghuiyi.com/super/');
+        inject(url, true);
+        assert.deepEqual(win.storage, {});
+        inject(url);
+        assert.equal(win.storage.superForConsoleAuthorization, undefined);
+        assert.equal(win.storage.logo, 'logo.png');
+        win.storage.logo = 'updated.png';
+        inject(url);
+        assert.equal(win.storage.logo, 'updated.png');
+      };
       page.url = () => win.url;
       page.isClosed = () => win.closed || win.tabClosed;
       page.locator = () => ({ first() { return this; }, async waitFor() {} });
       page.bringToFront = async () => { assert.equal(win.minimized, false); win.focused++; };
       page.evaluate = async (fn, keys) => runInNewContext('(' + fn + ')(keys)', {
-        keys, localStorage: { getItem: k => win.storage[k] ?? null },
+        keys, localStorage, sessionStorage, location: new URL(win.url),
         document: { scripts: [{ src: '/console-vue/5.11.0/app.js' }] }, navigator: { userAgent: 'test' },
       });
       return browser;
@@ -2095,6 +2134,7 @@ test('C2 C4 C6: saved windows reopen without SMS and never focus another branch 
   assert.equal(windows.length, 1);
   const original = windows[0];
   assert.equal(original.url, 'https://www.shanghuiyi.com/console/#/dashboard/home');
+  assert.equal(original.init, undefined);
   original.url = 'https://www.shanghuiyi.com/console/#/editor';
   await open({ ...target, branchId: '8' });
   assert.equal(windows[1].storage.branchId, '8');
@@ -2132,6 +2172,45 @@ test('C2 C4 C6: saved windows reopen without SMS and never focus another branch 
   assert.equal(runtime.credStore.resolveAdminSession({ ...target, branchId: '8' }).session.branchId, '8');
   await runtime.authService.closeAdminWindows();
   assert.ok(windows.every(w => w.closed));
+});
+
+test('C2 C6 C19: failed one-time restore closes the only window and keeps credentials out of errors', async () => {
+  for (const failure of ['install', 'navigate', 'remove', 'incomplete']) {
+    const calls = [];
+    const page = Object.assign(new EventEmitter(), {
+      async goto() {
+        calls.push('navigate');
+        if (failure === 'navigate') throw Error('private-navigation');
+      },
+      locator: () => ({ first() { return this; }, async waitFor() {} }),
+      evaluate: async () => false,
+    });
+    const context = Object.assign(new EventEmitter(), {
+      async newPage() { calls.push('page'); return page; },
+      async newCDPSession() {
+        return {
+          async send(method, params) {
+            if (method === 'Page.enable') return {};
+            if (method === 'Page.addScriptToEvaluateOnNewDocument') {
+              calls.push('install');
+              if (failure === 'install') throw Error(params.source);
+              return { identifier: 'one' };
+            }
+            assert.equal(method, 'Page.removeScriptToEvaluateOnNewDocument');
+            calls.push('remove');
+            if (failure === 'remove') throw Error('private-protocol');
+          },
+          async detach() { calls.push('detach'); },
+        };
+      },
+    });
+    const windows = createAdminWindows(async () => Object.assign(new EventEmitter(), {
+      newContext: async () => context, close: async () => { calls.push('close'); },
+    }));
+    await assert.rejects(windows.restore({ token: 'private-token', shId: '123', adminId: '10', branchId: '0',
+      currentIdentity: { branchId: 0 } }), error => !error.message.includes('private-'));
+    assert.deepEqual(calls, ['page', 'install', ...(failure === 'install' ? [] : ['navigate', 'remove']), 'detach', 'close']);
+  }
 });
 
 test('C2 C4 C6: Harness and MCP share public version discovery while verifying their own identities', async t => {
