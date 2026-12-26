@@ -8,6 +8,7 @@ on:
         default: macos-latest
         options:
           - macos-latest
+          - macos-26
           - macos-15
           - macos-15-intel
       desktop:
@@ -22,7 +23,7 @@ jobs:
   desktop:
     if: inputs.desktop
     runs-on: ${{ inputs.macos }}
-    timeout-minutes: 15
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -33,10 +34,17 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
       - name: C1 C6 验证独立的 Apple Silicon 环境
         run: |
           test "$(uname -m)" = arm64
           sw_vers
+          node -p "process.platform + ' ' + process.arch + ' ' + process.version"
+          if [[ "${{ inputs.macos }}" == macos-26 ]]; then
+            [[ "$(sw_vers -productVersion)" == 26.* ]]
+          fi
           npm ci --ignore-scripts --no-audit --no-fund
       - name: C1 C2 C6 C19 C23 原生窗口、钥匙串和 Chrome
         id: native
@@ -57,6 +65,9 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
           package="$(npm pack --ignore-scripts --silent)"
           node tests/harness-apple.mjs "$app" "$PWD/$package"
+      - name: C1 C2 C6 在同一台 Apple Silicon Mac 上运行完整插件回归
+        if: ${{ !cancelled() && steps.native.outcome != 'skipped' }}
+        run: npm test
       - name: C6 T1 观察临时钥匙串项目的系统授权窗口（不批准访问）
         if: ${{ !cancelled() && steps.native.outcome != 'skipped' }}
         timeout-minutes: 3
