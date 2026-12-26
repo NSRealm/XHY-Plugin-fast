@@ -306,17 +306,27 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     if (!includeExpired) rows = rows.filter(s => !s.expired);
     rows.sort(activeSessionsFirst);
     const total = rows.length;
-    return { total, items: rows.slice(0, Math.max(1, Math.min(50, limit))).map(publicAdminIdentity) };
+    const settings = mobileSettings();
+    return { total, items: rows.slice(0, Math.max(1, Math.min(50, limit))).map(s => adminIdentity(s, settings)) };
+  }
+
+  function adminIdentity(session, settings = mobileSettings()) {
+    const identity = publicAdminIdentity(session);
+    return { ...identity, ...mobileSummary(session.shId, session, settings) };
   }
 
   function listWorkbenchAdmin({ directory = loadChamberDirectory()?.entries ?? [], chamberQuery = '', offset = 0, limit = 30 } = {}) {
     const sessions = listAdminRaw(directory).map(row => row.session);
     const savedChambers = new Set(sessions.map(session => session.shId));
-    const saved = filterByChamberName(sessions, chamberQuery).sort(activeSessionsFirst).map(publicAdminIdentity);
-    const unlogged = filterByChamberName(directory.filter(entry => !savedChambers.has(entry.shId)), chamberQuery)
-      .map(({ shId, chamberName }) => ({ shId, chamberName, unlogged: true }));
-    const rows = saved.concat(unlogged);
-    return { savedTotal: sessions.length, total: rows.length, items: rows.slice(offset, offset + limit) };
+    const saved = filterByChamberName(sessions, chamberQuery).sort(activeSessionsFirst);
+    const unlogged = filterByChamberName(directory.filter(entry => !savedChambers.has(entry.shId)), chamberQuery);
+    const settings = mobileSettings();
+    const items = saved.concat(unlogged).slice(offset, offset + limit).map((row, i) => {
+      if (offset + i < saved.length) return adminIdentity(row, settings);
+      const { shId, chamberName } = row;
+      return { shId, chamberName, unlogged: true, ...mobileSummary(shId, null, settings) };
+    });
+    return { savedTotal: sessions.length, total: saved.length + unlogged.length, items };
   }
 
   function associationCandidates(rows) {
@@ -460,7 +470,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     return adminSessionKey(current) === key ? current : null;
   }
 
-  function saveAdminSession(session, prepared) {
+  function saveAdminSession(session, prepared, mobileSource) {
     assertAdminSessionUsable(session);
     const normalized = normalizeAdminSession({
       ...session, schema: 1, expired: false, savedAt: session.savedAt || new Date().toISOString(),
@@ -480,7 +490,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
       };
       const file = path.join(chamberRecords, key + '.dpapi');
       const wroteBoth = mobile && withPreparedLock(mobilesLock, () => {
-        const updated = updatedMobiles(saved.shId, saved.loginMobile, prepared.read);
+        const updated = updatedMobiles(saved.shId, saved.loginMobile, prepared.read, { mobileSource });
         if (!updated) return false;
         const [record, phones] = dpapiBatch([
           { action: 'protect', input: encodeJson(saved) },
@@ -637,58 +647,126 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     return maskMobile(mobile);
   }
 
-  function loadChamberMobiles() {
-    if (!fs.existsSync(chamberMobilesFile)) return {};
-    try {
-      const d = readDpapiJsonCached(chamberMobilesFile, protectFn);
-      return d && typeof d.map === 'object' ? d.map : {};
-    } catch (error) {
+  function readMobileBindings(read) {
+    if (!fs.existsSync(chamberMobilesFile)) return { schema: 1, map: {} };
+    let data;
+    try { data = read(chamberMobilesFile); }
+    catch (error) {
       if (error?.code === 'KEYCHAIN_UNAVAILABLE') throw error;
-      return {};
+      throw new Error('无法读取协会手机号记录，未覆盖原文件。');
     }
+    const isMap = value => value && typeof value === 'object' && !Array.isArray(value);
+    if (!isMap(data?.map) || (data.modes !== undefined && !isMap(data.modes))) {
+      throw new Error('无法读取协会手机号记录，未覆盖原文件。');
+    }
+    return data;
   }
 
-  // C2: never overwrite another association's mobile or re-encrypt an unchanged binding.
-  function updatedMobiles(shId, mobile, read) {
-    const map = fs.existsSync(chamberMobilesFile) ? read(chamberMobilesFile)?.map : {};
-    if (!map || typeof map !== 'object' || Array.isArray(map)) throw new Error('无法读取协会手机号记录，未覆盖原文件。');
-    if (map[shId] === String(mobile)) return null;
-    return { schema: 1, map: { ...map, [shId]: String(mobile) } };
+  function mobileSettings() {
+    const { map, modes = {} } = readMobileBindings(file => readDpapiJsonCached(file, protectFn));
+    return { map, modes, defaultMobile: loadDefaultMobile() };
   }
 
-  function saveChamberMobile(shId, mobile) {
-    if (!/^\d+$/.test(String(shId || '')) || !/^1\d{10}$/.test(String(mobile || ''))) {
+  // C2, C4: an explicit choice overrides the last login without changing any saved identity.
+  // Legacy records without a choice keep their per-identity number ahead of the shared map.
+  function selectMobile(shId, session, { map, modes, defaultMobile }) {
+    const mode = modes[shId];
+    if (mode !== 'default') {
+      if (mode !== 'custom' && maskMobile(session?.loginMobile)) {
+        return { mobile: String(session.loginMobile), source: 'association-session' };
+      }
+      if (maskMobile(map[shId])) return { mobile: String(map[shId]), source: 'chamber-mobile-map' };
+    }
+    if (!defaultMobile) return null;
+    return { mobile: defaultMobile, source: 'default-mobile', confirmed: session?.loginMobile === defaultMobile };
+  }
+
+  function mobileSummary(shId, session, settings) {
+    const selected = selectMobile(shId, session, settings);
+    if (!selected) return session ? { maskedMobile: '', hasLoginMobile: false } : {};
+    return {
+      maskedMobile: maskMobile(selected.mobile),
+      usesDefaultMobile: selected.source === 'default-mobile',
+      hasLoginMobile: true,
+    };
+  }
+
+  // C2: keep the desktop map compatible. An inherited number must follow later default changes.
+  function updatedMobiles(shId, mobile, read, { mode, mobileSource } = {}) {
+    const record = readMobileBindings(read);
+    const previous = record.modes?.[shId];
+    if (!mode) {
+      if (previous === 'default' && mobileSource === 'dialog') mode = 'custom';
+      else if (previous) return null;
+      else if (mobileSource === 'default-mobile') mode = 'default';
+    }
+    const next = mode === 'default' ? undefined : String(mobile);
+    if (previous === mode && record.map[shId] === next) return null;
+    const map = { ...record.map };
+    if (next === undefined) delete map[shId];
+    else map[shId] = next;
+    const updated = { ...record, map };
+    if (mode) updated.modes = { ...record.modes, [shId]: mode };
+    return updated;
+  }
+
+  function saveChamberMobile(shId, mobile, mode = 'custom') {
+    if (!/^\d+$/.test(String(shId || '')) || !maskMobile(mobile)) {
       throw new Error('协会 shId 与 11 位手机号均须有效。');
     }
     withFileLock(mobilesLock, credRoot, protectFn, () => {
-      const updated = updatedMobiles(shId, mobile, readFresh);
+      const updated = updatedMobiles(shId, mobile, readFresh, { mode });
       if (updated) writeDpapiJsonAtomic(chamberMobilesFile, updated, protectFn);
     });
     return maskMobile(mobile);
   }
 
-  function resolveMobileForChamber({ shId, chamber, explicitMobile } = {}) {
+  // C2, C4, C6: a directory-only card is editable before login. Match the name and ID locally.
+  function setWorkbenchMobile({ action, shId, chamber, mobile }) {
+    if (action !== 'use_default' && (typeof mobile !== 'string' || !maskMobile(mobile))) {
+      throw Object.assign(new Error('请输入 11 位登录手机号。'), { code: 'INVALID_MOBILE' });
+    }
+    if (action === 'set_default' && shId === undefined && chamber === undefined) {
+      return { maskedMobile: saveDefaultMobile(mobile) };
+    }
+    if (!['set_chamber', 'use_default'].includes(action) || typeof shId !== 'string' ||
+        !/^\d+$/.test(shId) || typeof chamber !== 'string') {
+      throw Object.assign(new Error('请选择要设置手机号的协会。'), { code: 'TARGET_REQUIRED' });
+    }
+    const directory = loadChamberDirectory()?.entries ?? [];
+    const matches = row => row.shId === shId && row.chamberName === chamber;
+    if (!directory.some(matches) && !listAdminRaw(directory).some(({ session }) => matches(session))) {
+      throw Object.assign(new Error('协会名称和编号未能同时核对，请刷新会话后重试。'), { code: 'ASSOCIATION_CONFIRMATION_REQUIRED' });
+    }
+    const useDefault = action === 'use_default';
+    const number = useDefault ? loadDefaultMobile() : mobile;
+    if (!number) throw Object.assign(new Error('请先在概览中设置默认手机号。'), { code: 'DEFAULT_MOBILE_REQUIRED' });
+    const hint = saveChamberMobile(shId, number, useDefault ? 'default' : 'custom');
+    return { shId, maskedMobile: hint, usesDefaultMobile: useDefault };
+  }
+
+  function resolveMobileForChamber({ shId, chamber, branchId, adminId, explicitMobile } = {}) {
     if (explicitMobile) {
-      if (!/^1\d{10}$/.test(String(explicitMobile))) throw new Error('登录手机号必须为 11 位数字。');
+      if (!maskMobile(explicitMobile)) throw new Error('登录手机号必须为 11 位数字。');
       return { mobile: String(explicitMobile), source: 'explicit' };
     }
-    const all = listAdminRaw();
-    const matched = all.find(({ session }) => shId
-      ? session.shId === String(shId)
-      : chamber && session.chamberName === String(chamber));
-    if (matched && /^1\d{10}$/.test(String(matched.session.loginMobile || ''))) {
-      return { mobile: String(matched.session.loginMobile), source: 'association-session' };
-    }
-    const targetShId = shId || matched?.session?.shId;
-    if (targetShId) {
-      const map = loadChamberMobiles();
-      if (/^1\d{10}$/.test(String(map[String(targetShId)] || ''))) {
-        return { mobile: String(map[String(targetShId)]), source: 'chamber-mobile-map' };
+    const rows = listAdminRaw();
+    let targetShId = shId && String(shId);
+    // C2, C4: a full name can identify a configured directory card before its first login.
+    if (!targetShId && chamber) {
+      const ids = new Set();
+      for (const { session } of rows) if (session.chamberName === chamber) ids.add(session.shId);
+      for (const entry of loadChamberDirectory()?.entries ?? []) if (entry.chamberName === chamber) ids.add(entry.shId);
+      if (ids.size > 1) {
+        throw Object.assign(new Error('有多个同名协会，请确认协会编号后再登录。'), { code: 'AMBIGUOUS_ASSOCIATION' });
       }
+      [targetShId] = ids;
     }
-    const def = loadDefaultMobile();
-    if (def) return { mobile: def, source: 'default-mobile' };
-    return null;
+    const matched = rows.find(({ session }) =>
+      session.shId === targetShId &&
+      (!branchId || session.branchId === String(branchId)) && (!adminId || session.adminId === String(adminId)));
+    const selected = selectMobile(targetShId, matched?.session, mobileSettings());
+    return selected && !shId && targetShId ? { ...selected, shId: targetShId } : selected;
   }
 
   // C2: read existing MMS applicant sessions from LocalAppData and legacy .private/mms-sessions.
@@ -797,6 +875,8 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     mmsDir,
     listAdmin,
     listWorkbenchAdmin,
+    adminIdentity,
+    setWorkbenchMobile,
     resolveAssociation,
     resolveAdminSession,
     prepareAdminSave: async session => prepareAdminRecords(adminSessionKey(session), { mobile: true, background: true }),

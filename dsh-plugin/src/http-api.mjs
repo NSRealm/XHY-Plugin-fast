@@ -1,3 +1,4 @@
+import { maskMobile } from './credentials.mjs';
 import { parseLosslessJson } from './dpapi.mjs';
 
 function sendJson(res, status, data) {
@@ -34,6 +35,22 @@ export function createApiHandler({ catalog, credStore, authService, dialogs, led
         }
         return sendJson(res, 200, workbenchSettings.save(settings.keepOpen));
       }
+      if (req.method === 'POST' && p === '/workbench-mobile') {
+        res.setHeader('Cache-Control', 'no-store');
+        if (!/^application\/json(?:;|$)/i.test(req.headers?.['content-type'])) {
+          return sendJson(res, 415, { error: '请求格式无效。' });
+        }
+        // C6: never quote malformed input or encryption errors in the workbench.
+        const body = await readBody(req).catch(() => null);
+        if (!body) return sendJson(res, 400, { error: '请输入有效的手机号设置。' });
+        try {
+          return sendJson(res, 200, credStore.setWorkbenchMobile(body));
+        } catch (error) {
+          if (['INVALID_MOBILE', 'TARGET_REQUIRED', 'ASSOCIATION_CONFIRMATION_REQUIRED',
+            'DEFAULT_MOBILE_REQUIRED', 'KEYCHAIN_UNAVAILABLE'].includes(error?.code)) throw error;
+          return sendJson(res, 400, { error: '手机号未能保存，请检查本机凭证存储后重试。' });
+        }
+      }
       if (req.method === 'GET' && p === '/workbench-session') {
         const association = workbenchSessions.get(url.searchParams.get('sessionId'));
         return sendJson(res, 200, { association: association ? { shId: association.shId, chamberName: association.chamberName } : null });
@@ -51,6 +68,7 @@ export function createApiHandler({ catalog, credStore, authService, dialogs, led
           catalogRelease: catalog.catalogRelease,
           catalogTotal: catalog.total,
           super: superStatus,
+          maskedDefaultMobile: maskMobile(credStore.loadDefaultMobile()),
           admin: listSessions(),
           mms: credStore.listMms({ includeExpired: true, limit: 50 }),
           directory: chamberDirectory.status(),

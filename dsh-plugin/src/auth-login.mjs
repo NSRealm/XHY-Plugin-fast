@@ -1,7 +1,7 @@
 import { launchChrome } from './chrome.mjs';
 import { parseLosslessJson } from './dpapi.mjs';
 import { ADMIN_ORIGIN, MMS_ORIGIN, signParams } from './sign.mjs';
-import { adminSessionKey, maskMobile, normalizeMmsSession, publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
+import { adminSessionKey, maskMobile, normalizeMmsSession, publicMmsIdentity } from './credentials.mjs';
 import { captureAdminPage, createAdminWindows } from './admin-windows.mjs';
 import { attemptSlider } from './captcha-slider.mjs';
 
@@ -144,8 +144,8 @@ export function createAuthService({
 
   // C2, C4: a failed network check is not evidence of expiration and must not trigger SMS.
   async function showAdmin(session, dialog) {
-    const { chamberName, shId, branchId, adminId, loginMobile } = session;
-    const relogin = () => loginAdmin({ chamber: chamberName, shId, branchId, adminId, mobile: loginMobile }, dialog);
+    const { chamberName, shId, branchId, adminId } = session;
+    const relogin = () => loginAdmin({ chamber: chamberName, shId, branchId, adminId }, dialog);
     if (session.expired || session.reauthRequired) return relogin();
     // C2, C4: an open tab can still contain an identity after its server session has expired.
     try {
@@ -155,10 +155,10 @@ export function createAuthService({
       if (!credStore.expireAdminSession(session)) throw new Error('本机登录状态已变化，请刷新后再打开后台。');
       return relogin();
     }
-    if (await windows.focus(session)) return { status: 'focused', identity: publicAdminIdentity(session) };
+    if (await windows.focus(session)) return { status: 'focused', identity: credStore.adminIdentity(session) };
     if (!session.currentIdentity || typeof session.currentIdentity !== 'object' || Array.isArray(session.currentIdentity)) return relogin();
     if (!await windows.restore(session)) return relogin();
-    return { status: 'opened', identity: publicAdminIdentity(session) };
+    return { status: 'opened', identity: credStore.adminIdentity(session) };
   }
 
   // C2, C4, C6: visible login -> autofill -> get code -> attempt slider once -> wait for SMS confirmation -> save.
@@ -171,8 +171,9 @@ export function createAuthService({
     }
     if (!targetChamber) throw new Error('登录协会后台需要提供协会名称（chamber）。');
 
-    let resolvedMobile = credStore.resolveMobileForChamber({ shId: targetShId, chamber: targetChamber, explicitMobile: mobile });
-    if (!resolvedMobile || (confirmDefaultMobile && resolvedMobile.source === 'default-mobile')) {
+    let resolvedMobile = credStore.resolveMobileForChamber({ shId: targetShId, chamber: targetChamber, branchId, adminId, explicitMobile: mobile });
+    if (resolvedMobile?.shId) targetShId = resolvedMobile.shId;
+    if (!resolvedMobile || (confirmDefaultMobile && resolvedMobile.source === 'default-mobile' && !resolvedMobile.confirmed)) {
       const defaultMobile = resolvedMobile?.mobile;
       const entered = await promptMobile(targetChamber, { shId: targetShId, defaultMobileHint: maskMobile(defaultMobile) }, dialog);
       if (entered?.useDefault !== true || !defaultMobile) {
@@ -295,9 +296,9 @@ export function createAuthService({
             candidate.savedAt = new Date().toISOString();
             candidate.lastVerifiedAt = candidate.lastCheckedAt = candidate.savedAt;
             candidate.lastCheckStatus = 'valid';
-            const saved = credStore.saveAdminSession(candidate, prepared?.records);
+            const saved = credStore.saveAdminSession(candidate, prepared?.records, resolvedMobile.source);
             retain(saved);
-            return { status: 'logged_in', identity: publicAdminIdentity(saved), superSavedAt, mobileSource: resolvedMobile.source, maskedMobile: maskMobile(resolvedMobile.mobile), slider };
+            return { status: 'logged_in', identity: credStore.adminIdentity(saved), superSavedAt, mobileSource: resolvedMobile.source, maskedMobile: maskMobile(resolvedMobile.mobile), slider };
           }
         } else {
           previous = '';

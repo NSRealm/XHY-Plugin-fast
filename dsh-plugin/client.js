@@ -118,6 +118,77 @@ window.__ModuleLoader__.load({
       );
     }
 
+    // C2, C6: only masked numbers return to the UI. Keep the new number in the input until save.
+    function MobileSettingsDialog({ session, defaultMobile, onClose, onSaved }) {
+      const input = useRef(null);
+      const saving = useRef(false);
+      const [busy, setBusy] = useState(false);
+      const [error, setError] = useState('');
+      const current = session ? session.maskedMobile : defaultMobile;
+      const dedicated = session && current && !session.usesDefaultMobile;
+      const label = session ? '协会手机号' : '默认手机号';
+      const title = (current ? '修改' : '设置') + label;
+      const cancel = () => { if (!saving.current) onClose(); };
+
+      async function save(useDefault) {
+        if (saving.current) return;
+        const mobile = useDefault ? undefined : input.current.value.trim();
+        if (!useDefault && !/^1\d{10}$/.test(mobile)) {
+          setError('请输入 11 位登录手机号。');
+          input.current.focus();
+          return;
+        }
+        const action = !session ? 'set_default' : useDefault ? 'use_default' : 'set_chamber';
+        saving.current = true;
+        setBusy(true);
+        try {
+          const result = await api('/workbench-mobile', {
+            method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action, mobile, shId: session?.shId, chamber: session?.chamberName }),
+          });
+          if (input.current) input.current.value = '';
+          onSaved(result);
+        } catch (e) {
+          saving.current = false;
+          setBusy(false);
+          setError(e.message || '保存失败，请重试。');
+        }
+      }
+
+      return h(Modal, {
+        open: true, title, closeLabel: '关闭', onClose: cancel,
+        description: session
+          ? (session.chamberName || '协会') + '（编号 ' + session.shId + '）'
+          : '未设置专用号码的协会将使用此号码。修改不会影响已登录的会话。',
+        footer: h(React.Fragment, null,
+          h(Button, { disabled: busy, onClick: cancel }, '取消'),
+          h(Button, { disabled: busy, variant: 'primary', onClick: () => save(false) },
+            busy ? '保存中…' : session ? '保存专用号码' : '保存'),
+        ),
+      }, h('div', { className: 'xhy-mobile-settings' },
+        current && h('span', null, session ? (dedicated ? '当前专用号码 ' : '当前使用默认号码 ') : '当前号码 ', current),
+        h(Input, {
+          ref: input, type: 'tel', inputMode: 'numeric', autoComplete: 'off', 'data-modal-autofocus': true,
+          'aria-label': label, placeholder: '输入 11 位' + (session ? '专用手机号' : '默认手机号'), disabled: busy,
+          onChange: () => setError(''),
+          onKeyDown: event => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              void save(false);
+            }
+          },
+        }),
+        error && h('div', { role: 'alert' }, error),
+        session && h('span', null, '该协会的所有身份共用此设置，下次登录时生效。'),
+        dedicated && (defaultMobile
+          ? h('div', { className: 'xhy-mobile-restore' },
+            h('span', null, '默认号码 ', defaultMobile),
+            h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => save(true) }, '恢复默认号码'),
+          )
+          : h('span', null, '如需使用默认号码，请先在概览中设置。')),
+      ));
+    }
+
     function createWorkbenchPreference() {
       let snapshot = { keepOpen: false, pending: true, error: '' };
       const listeners = new Set();
@@ -281,7 +352,7 @@ window.__ModuleLoader__.load({
       return { ...list, items, savedTotal: list.savedTotal + (newlyLoggedIn ? 1 : 0) };
     }
 
-    function SessionCard({ session, disabled, opening, onOpenSession, onOpenAdmin }) {
+    function SessionCard({ session, disabled, opening, onOpenSession, onOpenAdmin, onEditMobile }) {
       const { chamberName, shId, adminName, expired, reauthRequired, unlogged } = session;
       const name = chamberName || `协会 ${shId}`;
       const branch = session.branchId && session.branchId !== '0' ? `分会 ${session.branchId}` : '';
@@ -298,6 +369,18 @@ window.__ModuleLoader__.load({
           onClick: () => void onOpenAdmin(session),
         }, name)),
         details && h('p', { className: 'xhy-workbench-muted xhy-workbench-session-details' }, details),
+        h('button', {
+          type: 'button', className: 'xhy-workbench-session-mobile', disabled,
+          onClick: () => onEditMobile({ session }), 'aria-haspopup': 'dialog',
+          title: (session.maskedMobile ? '修改' : '设置') + name + '的登录手机号',
+        },
+          h('svg', { viewBox: '0 0 24 24', width: 14, height: 14, fill: 'none', stroke: 'currentColor',
+            strokeWidth: 1.8, strokeLinecap: 'round', 'aria-hidden': true },
+            h('rect', { x: 5.5, y: 2, width: 13, height: 20, rx: 3 }),
+            h('path', { d: 'M11 18.5h2' })),
+          session.maskedMobile && h('span', null, session.usesDefaultMobile ? '默认 ' : '专用 ', session.maskedMobile),
+          h('span', { className: 'xhy-mobile-edit' }, session.maskedMobile ? '修改' : '设置手机号'),
+        ),
         h('div', { className: 'xhy-workbench-session-actions' },
           canOpen && h('button', {
             type: 'button', className: 'xhy-workbench-button', 'data-variant': 'accent',
@@ -353,6 +436,7 @@ window.__ModuleLoader__.load({
       const [search, setSearch] = useState(EMPTY_RESULTS);
       const [snapshots, setSnapshots] = useState(EMPTY_RESULTS);
       const [authStatus, setAuthStatus] = useState(null);
+      const [mobileEditor, setMobileEditor] = useState(null);
       const [openingSession, setOpeningSession] = useState(null);
       const [openSessionError, setOpenSessionError] = useState('');
       const authInFlight = useRef(false);
@@ -496,6 +580,13 @@ window.__ModuleLoader__.load({
         });
       }
 
+      function onMobileSaved({ shId, usesDefaultMobile }) {
+        setMobileEditor(null);
+        setAuthStatus({ tone: 'success', text: !shId ? '默认手机号已更新。'
+          : usesDefaultMobile ? '该协会已恢复使用默认号码。' : '该协会的专用号码已保存。' });
+        void refresh();
+      }
+
       async function retryDirectorySync() {
         try {
           const next = await api('/chamber-directory', { method: 'POST' });
@@ -561,6 +652,7 @@ window.__ModuleLoader__.load({
       const sessionTotal = overview?.admin?.savedTotal ?? overview?.admin?.total;
       const matchingTotal = savedSessions?.total ?? 0;
       const superStatus = overview?.super;
+      const defaultMobile = overview?.maskedDefaultMobile;
       const superLabel = superStatus?.present ? (superStatus.expired ? '已过期' : '有效') : '未录入';
       const superTone = superStatus?.present ? (superStatus.expired ? 'warning' : 'success') : undefined;
       const authenticating = Boolean(authStatus?.pending);
@@ -584,8 +676,19 @@ window.__ModuleLoader__.load({
                 disabled: authenticating, onClick: onPromptSuper,
               }, '更新凭证'),
             }, overview ? h(Badge, { tone: superTone }, superLabel) : '—'),
+            h(Metric, {
+              label: '默认手机号',
+              action: h('button', {
+                type: 'button', className: 'xhy-workbench-button', 'aria-haspopup': 'dialog',
+                'aria-label': defaultMobile ? '修改默认手机号' : '设置默认手机号',
+                disabled: authenticating || !overview, onClick: () => setMobileEditor({}),
+              }, defaultMobile ? '修改号码' : '设置号码'),
+            }, h('span', { className: 'xhy-workbench-default-mobile' }, overview ? defaultMobile || '未设置' : '—')),
           ),
         ),
+        mobileEditor && visible && h(MobileSettingsDialog, {
+          session: mobileEditor.session, defaultMobile, onClose: () => setMobileEditor(null), onSaved: onMobileSaved,
+        }),
         refreshError && h(Message, { tone: 'danger' }, refreshError),
         authStatus && h(Message, { tone: authStatus.tone }, authStatus.text),
         openSessionError && h(Message, { tone: 'danger' }, openSessionError),
@@ -629,7 +732,8 @@ window.__ModuleLoader__.load({
           sessions.length > 0 && h('ul', { className: 'xhy-workbench-list' }, sessions.map(session =>
             h(SessionCard, {
               key: session.unlogged ? `directory-${session.shId}` : `${session.shId}_${session.branchId}_${session.adminId}`,
-              session, disabled: authenticating || Boolean(openingSession), opening: openingSession === session, onOpenSession, onOpenAdmin,
+              session, disabled: authenticating || Boolean(openingSession), opening: openingSession === session,
+              onOpenSession, onOpenAdmin, onEditMobile: setMobileEditor,
             }),
           )),
         ),
@@ -697,6 +801,24 @@ window.__ModuleLoader__.load({
       .xhy-workbench-setting input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #2157c4); outline-offset: 2px; }
       .xhy-workbench-setting input:disabled { opacity: .55; cursor: default; }
       .xhy-workbench-setting p { margin: 4px 0 0; color: var(--dsw-alias-state-error-primary); font-size: 12px; }
+      .xhy-mobile-settings {
+        display: grid;
+        gap: 10px;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+        color: var(--dsw-alias-label-secondary);
+      }
+      .xhy-mobile-settings [role="alert"] { color: var(--dsw-alias-state-error-primary); }
+      .xhy-mobile-restore {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        margin-top: 4px;
+        padding-top: 12px;
+        border-top: 1px solid var(--dsw-alias-border-l2);
+      }
       .xhy-workbench {
         --xhy-canvas: #f3f5f9;
         --xhy-card: #ffffff;
@@ -775,6 +897,7 @@ window.__ModuleLoader__.load({
       .xhy-workbench-muted { color: var(--xhy-muted); font-size: 11px; }
       .xhy-workbench-metric dd { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 9px; }
       .xhy-workbench-metric strong { font-size: 16px; font-variant-numeric: tabular-nums; line-height: 1.2; }
+      .xhy-workbench-default-mobile { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--xhy-muted); }
       .xhy-workbench-metric-action .xhy-workbench-button {
         padding: 4px 6px;
         margin-right: -6px;
@@ -782,8 +905,9 @@ window.__ModuleLoader__.load({
         border-color: transparent;
       }
       @container (min-width: 530px) {
-        .xhy-workbench-metrics { grid-template-columns: 1.35fr 1fr; gap: 16px; padding-block: 3px; }
-        .xhy-workbench-metric + .xhy-workbench-metric { border-top: 0; border-left: 1px solid var(--xhy-line); padding-left: 16px; }
+        .xhy-workbench-metrics { grid-template-columns: 1.35fr 1fr; column-gap: 16px; }
+        .xhy-workbench-metric:nth-child(2) { border-top: 0; border-left: 1px solid var(--xhy-line); padding-left: 16px; }
+        .xhy-workbench-metric:last-child { grid-column: 1 / -1; }
       }
       .xhy-workbench [data-tone="accent"] { --xhy-tone: var(--xhy-accent); --xhy-tone-bg: var(--xhy-accent-bg); }
       .xhy-workbench [data-tone="success"] { --xhy-tone: var(--xhy-success); --xhy-tone-bg: var(--xhy-success-bg); }
@@ -865,9 +989,9 @@ window.__ModuleLoader__.load({
         position: relative;
         isolation: isolate;
         grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-areas: "name name" "details actions";
+        grid-template-areas: "name name" "details actions" "mobile mobile";
         align-items: center;
-        gap: 5px 8px;
+        gap: 2px 8px;
       }
       .xhy-workbench-session h3 { grid-area: name; font-size: 14px; }
       .xhy-workbench-session-name {
@@ -893,15 +1017,36 @@ window.__ModuleLoader__.load({
       .xhy-workbench-session-name:focus-visible::after { outline: 2px solid var(--xhy-accent); }
       .xhy-workbench-session-actions button { position: relative; z-index: 2; min-height: 28px; padding: 4px 9px; }
       .xhy-workbench-session-details { grid-area: details; font-size: 12px; }
+      .xhy-workbench-session-mobile {
+        grid-area: mobile;
+        position: relative;
+        z-index: 2;
+        justify-self: start;
+        display: inline-flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 5px;
+        font: inherit;
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+        color: var(--xhy-muted);
+        padding: 3px 0;
+        background: none;
+        border: 0;
+      }
+      .xhy-mobile-edit { color: var(--xhy-accent); font-weight: 600; }
+      .xhy-workbench-session-mobile:enabled { cursor: pointer; }
+      .xhy-workbench-session-mobile:enabled:hover .xhy-mobile-edit { text-decoration: underline; }
+      .xhy-workbench-session-mobile:disabled { opacity: .55; }
       .xhy-workbench-session-actions { grid-area: actions; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
       @container (max-width: 255px) {
         .xhy-workbench-session[data-can-open] {
           grid-template-columns: minmax(0, 1fr);
-          grid-template-areas: "name" "details" "actions";
+          grid-template-areas: "name" "details" "mobile" "actions";
         }
       }
       @container (min-width: 430px) {
-        .xhy-workbench-session { grid-template-areas: "name actions" "details actions"; gap: 2px 12px; }
+        .xhy-workbench-session { grid-template-areas: "name actions" "details actions" "mobile actions"; gap: 2px 12px; }
       }
       .xhy-workbench-row code { color: var(--xhy-muted); font: 11px/1.5 Consolas, monospace; }
       .xhy-workbench-search { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -879,6 +879,7 @@ function assertLosslessJson(v, trail = '$') {
 async function workbenchRequest(handler, route, body) {
   const req = {
     method: body === undefined ? 'GET' : 'POST',
+    headers: { 'content-type': 'application/json' },
     url: `/api/xhy-admin${route}`,
     async *[Symbol.asyncIterator]() {
       if (body !== undefined) yield Buffer.from(JSON.stringify(body));
@@ -2546,6 +2547,112 @@ test('C2 C6: only confirmed expiration starts login, without sending SMS on a ne
   assert.throws(() => runtime.credStore.resolveAdminSession(target), { code: 'SESSION_EXPIRED' });
 });
 
+test('C2 C4 C6 C21: workbench mobile settings cover saved and directory cards without login or credential changes', async t => {
+  const temp = makeTempEnv();
+  t.after(() => fs.rmSync(temp.dir, { recursive: true, force: true }));
+  let requests = 0;
+  const options = { ...temp, protectFn: temp.fakeProtect, fetcher: async () => { requests++; throw new Error('unexpected network'); } };
+  const runtime = createRuntime(options);
+  const store = runtime.credStore;
+  const handler = createApiHandler(runtime);
+  const replies = [];
+  const request = async (route, body) => {
+    const response = await workbenchRequest(handler, route, body);
+    replies.push(response);
+    return response;
+  };
+  const set = body => request('/workbench-mobile', body);
+  const overview = async () => (await request('/overview')).data;
+  const setDefault = mobile => set({ action: 'set_default', mobile });
+  const custom = (target, mobile) => set({ action: 'set_chamber', ...target, mobile });
+  const reset = target => set({ action: 'use_default', ...target });
+  const saved = { shId: '701', chamber: '东港产业协会' };
+  const pending = { shId: '9087654321098765432', chamber: '北港产业协会' };
+  const account = { shId: saved.shId, chamberName: saved.chamber, branchId: '0', adminId: '55', token: 'fixture-private', loginMobile: '13900001111' };
+  assert.equal((await overview()).maskedDefaultMobile, '');
+  assert.equal((await setDefault('123')).status, 400);
+  assert.equal((await setDefault('13800002222')).data.maskedMobile, '138****2222');
+  assert.equal((await overview()).maskedDefaultMobile, '138****2222');
+  assert.equal(store.superStatus().present, false);
+  store.saveAdminSession(account);
+  store.saveSuperSession({ token: 'fixture-super' });
+  const entries = Array.from({ length: 31 }, (_, i) => ({ shId: String(800 + i), chamberName: '示例协会 ' + i }));
+  entries.push({ shId: pending.shId, chamberName: pending.chamber });
+  store.saveChamberDirectory({ schema: 1, entries }, store.loadSuperSession());
+  const paths = ['chamber-sessions/sessions/701_0_55.dpapi', 'super-session.dpapi', 'workbench-association-directory.dpapi'];
+  const snapshot = () => paths.map(file => fs.readFileSync(path.join(temp.credRoot, file), 'utf8'));
+  const before = snapshot();
+  const firstCard = async () => (await overview()).admin.items[0];
+  const lookup = async () => (await request('/admin-sessions?q=北港')).data.items[0];
+  assert.equal((await firstCard()).maskedMobile, '139****1111');
+  assert.equal((await firstCard()).usesDefaultMobile, false);
+  assert.equal((await lookup()).unlogged, true);
+  assert.equal((await lookup()).maskedMobile, '138****2222');
+  assert.equal((await lookup()).usesDefaultMobile, true);
+  assert.equal((await custom({ ...saved, chamber: pending.chamber }, '13700003333')).data.code, 'ASSOCIATION_CONFIRMATION_REQUIRED');
+  assert.equal((await custom({ shId: '999', chamber: pending.chamber }, '13700003333')).status, 400);
+  assert.equal((await set({ action: 'set_default', ...saved, mobile: '13700003333' })).status, 400);
+  assert.equal((await custom(saved, 'not-a-number')).status, 400);
+  assert.equal((await firstCard()).maskedMobile, '139****1111');
+  assert.equal((await custom(saved, '13700003333')).status, 200);
+  assert.equal((await firstCard()).maskedMobile, '137****3333');
+  assert.equal(store.resolveMobileForChamber(saved).mobile, '13700003333');
+  assert.equal(store.resolveMobileForChamber({ ...saved, explicitMobile: '13100006666' }).mobile, '13100006666');
+  assert.equal((await custom(pending, '13800002222')).status, 200);
+  assert.equal((await lookup()).usesDefaultMobile, false);
+  assert.equal((await setDefault('13600004444')).status, 200);
+  const byName = store.resolveMobileForChamber({ chamber: pending.chamber });
+  assert.equal(byName.mobile, '13800002222');
+  assert.equal(byName.shId, pending.shId);
+  assert.equal((await lookup()).maskedMobile, '138****2222');
+  assert.equal((await firstCard()).maskedMobile, '137****3333');
+  assert.equal((await reset(saved)).data.maskedMobile, '136****4444');
+  assert.equal((await reset(pending)).status, 200);
+  await setDefault('13500005555');
+  assert.equal((await firstCard()).usesDefaultMobile, true);
+  assert.equal((await firstCard()).maskedMobile, '135****5555');
+  const fromSearch = await lookup();
+  assert.equal(fromSearch.maskedMobile, '135****5555');
+  assert.deepEqual((await request('/admin-sessions?offset=30')).data.items.at(-1), fromSearch);
+  const reopened = createRuntime(options).credStore;
+  assert.equal(reopened.resolveMobileForChamber(saved).mobile, '13500005555');
+  assert.equal(reopened.resolveMobileForChamber(pending).mobile, '13500005555');
+  assert.equal(reopened.resolveAdminSession(saved).session.loginMobile, account.loginMobile);
+  assert.deepEqual(snapshot(), before);
+  assert.equal(requests, 0);
+  assert.doesNotMatch(JSON.stringify(replies), /13\d0000\d{4}|fixture-private|fixture-super|not-a-number/);
+});
+
+test('C2 C4 C6: mobile edits preserve legacy identities, reject a missing default and hide failures', async t => {
+  const temp = makeTempEnv();
+  t.after(() => fs.rmSync(temp.dir, { recursive: true, force: true }));
+  let fail = false;
+  const store = createCredentialStore({ credRoot: temp.credRoot, protectFn(action, input) {
+    if (fail && action === 'protect') throw new Error('fixture-private 13900001111');
+    return temp.fakeProtect(action, input);
+  } });
+  const handler = createApiHandler({ credStore: store });
+  const main = { shId: '600', adminId: '40', branchId: '0', chamberName: '东港协会', token: 'fixture', loginMobile: '13900001111' };
+  const second = { ...main, branchId: '77', loginMobile: '13900002222' };
+  store.saveAdminSession(main);
+  store.saveAdminSession(second);
+  store.expireAdminSession(second);
+  const target = { shId: main.shId, chamber: main.chamberName };
+  const edit = (action, mobile) => workbenchRequest(handler, '/workbench-mobile', { ...target, action, mobile });
+  assert.equal((await edit('use_default')).data.code, 'DEFAULT_MOBILE_REQUIRED');
+  assert.equal(store.resolveMobileForChamber(main).mobile, main.loginMobile);
+  assert.equal(store.resolveMobileForChamber(second).mobile, second.loginMobile);
+  assert.equal((await edit('set_chamber', '13900003333')).status, 200);
+  assert.ok(store.listWorkbenchAdmin().items.every(s => s.maskedMobile === '139****3333'));
+  fail = true;
+  const response = await edit('set_chamber', '13900004444');
+  assert.equal(response.status, 400);
+  assert.doesNotMatch(JSON.stringify(response), /1390000|fixture-private/);
+  assert.equal(store.resolveMobileForChamber(second).mobile, '13900003333');
+  assert.equal(store.resolveAdminSession(main).session.token, main.token);
+  assert.throws(() => store.resolveAdminSession(second), { code: 'SESSION_EXPIRED' });
+});
+
 test('C2 C6: repeat login leaves the mobile file alone and merges intervening desktop writes under lock', async t => {
   const { dir, credRoot, fakeProtect } = makeTempEnv();
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -2754,6 +2861,13 @@ test('C2, C4, C6, C20: login from the directory confirms a masked default, attem
   assert.equal(closed, 2);
   target = associations[0];
   const card = { chamber: target.name, ...loggedIn.data.identity };
+  const changePhone = (action, mobile) => workbenchRequest(handler, '/workbench-mobile', {
+    action, chamber: card.chamber, shId: card.shId, mobile,
+  });
+  assert.equal((await changePhone('set_chamber', otherMobile)).status, 200);
+  const focusedCard = (await workbenchRequest(handler, '/auth/open-admin', card)).data;
+  assert.equal(focusedCard.status, 'focused');
+  assert.equal(focusedCard.identity.maskedMobile, '199****1003');
   assert.equal(runtime.credStore.expireAdminSession(runtime.credStore.resolveAdminSession(card).session), true);
   const clickCard = () => workbenchRequest(handler, '/auth/open-admin', card);
   const [renewed, repeated] = await Promise.all([clickCard(), clickCard()]);
@@ -2765,14 +2879,22 @@ test('C2, C4, C6, C20: login from the directory confirms a masked default, attem
   assert.deepEqual(repeated, renewed);
   assert.equal((await clickCard()).data.status, 'focused');
   assert.equal(smsLookups, 3);
-  assert.deepEqual(selections.at(-1), ['701', defaultMobile]);
+  assert.deepEqual(selections.at(-1), ['701', otherMobile]);
+  assert.equal((await changePhone('use_default')).status, 200);
+  runtime.credStore.saveDefaultMobile('19900001005');
+  assert.equal(runtime.credStore.expireAdminSession(runtime.credStore.resolveAdminSession(card).session), true);
+  const onDefault = await clickCard();
+  assert.equal(onDefault.data.identity.usesDefaultMobile, true);
+  assert.deepEqual(selections.at(-1), ['701', '19900001005']);
+  runtime.credStore.saveDefaultMobile('19900001006');
+  assert.equal(runtime.credStore.resolveMobileForChamber(card).mobile, '19900001006');
   switchDuringVerify = true;
   const switched = await workbenchRequest(handler, '/auth/login-admin', card);
   assert.equal(switched.status, 400);
   assert.match(switched.data.error, /身份在核验期间变化/);
-  assert.equal(runtime.credStore.resolveAdminSession({ shId: target.id }).session.usageCount, 3);
+  assert.equal(runtime.credStore.resolveAdminSession({ shId: target.id }).session.usageCount, 4);
   await runtime.authService.closeAdminWindows();
-  assert.equal(closed, 6);
+  assert.equal(closed, 7);
 });
 
 test('C4: conflicting association name and ID wait for a human choice before reads or writes', async () => {

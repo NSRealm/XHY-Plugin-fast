@@ -136,27 +136,100 @@ await desktop(async page => {
   await superDialog.waitFor({ state: 'detached' });
   await panel.getByText('有效', { exact: true }).first().waitFor();
   assert.ok(!fs.readFileSync(file).includes(Buffer.from(marker)));
+  const other = { id: '124', name: '离线对照协会' };
   const runtime = createRuntime({
     stateDir: path.join(RUNNER_TEMP, 'xhy-offline-state'),
-    fetcher: async () => Response.json({ errno: 0, data: { total: 1, list: [{ id: shId, name: chamber }] } }),
+    fetcher: async () => Response.json({ errno: 0, data: { total: 2, list: [{ id: shId, name: chamber }, other] } }),
   });
   assert.ok(runtime.credStore.loadSuperSession().token === marker);
   assert.ok(!(await panel.innerText()).includes(marker));
   console.log('C2 C6: saved via Harness, read back with macOS Keychain in a separate process, no plaintext in file or workbench');
 
-  // C2 C4 C21 T1: seed one offline directory entry and a masked default, then use the real sidebar.
+  // C2 C4 C6 C21 T1: seed only the directory. Change numbers through Harness and read them back separately.
   assert.equal(await runtime.chamberDirectory.sync(), true);
-  const hint = runtime.credStore.saveDefaultMobile('13900000001');
+  const hint = '139****0001';
+  const editDefault = panel.getByRole('button', { name: '设置默认手机号' });
+  await editDefault.click();
+  const setup = dialog('设置默认手机号');
+  const defaultInput = setup.getByLabel('默认手机号', { exact: true });
+  await defaultInput.fill('123');
+  await defaultInput.press('Enter');
+  await setup.getByRole('alert').waitFor();
+  await defaultInput.press('Escape');
+  await setup.waitFor({ state: 'detached' });
+  assert.equal(runtime.credStore.loadDefaultMobile(), null);
+  await editDefault.click();
+  await defaultInput.fill('13900000001');
+  await setup.getByRole('button', { name: '保存', exact: true }).click();
+  await panel.getByText(hint, { exact: true }).waitFor();
   await panel.getByRole('button', { name: '已保存会话', exact: true }).click();
-  await panel.getByRole('button', { name: '刷新会话' }).click();
+  const card = panel.getByRole('listitem').filter({ hasText: chamber });
+  const otherCard = panel.getByRole('listitem').filter({ hasText: other.name });
+  const editNumber = card.getByRole('button', { name: /修改/ });
+  async function checkNumbers(defaultNumber, chamberNumber = defaultNumber) {
+    const store = runtime.credStore;
+    assert.ok(store.loadDefaultMobile() === defaultNumber);
+    assert.ok(store.resolveMobileForChamber({ shId }).mobile === chamberNumber);
+    assert.ok(store.resolveMobileForChamber({ shId: other.id }).mobile === defaultNumber);
+    assert.ok(!/1390000000[1-5]/.test(await panel.innerText()));
+    for (const name of ['login-mobile.dpapi', 'chamber-mobiles.dpapi']) {
+      const location = path.join(localCredRoot(), name);
+      if (fs.existsSync(location)) assert.ok(!fs.readFileSync(location).includes(Buffer.from('1390000000')));
+    }
+  }
+  async function changeDefault(value, mask) {
+    await panel.getByRole('button', { name: '修改默认手机号' }).click();
+    const change = dialog('修改默认手机号');
+    const field = change.getByLabel('默认手机号', { exact: true });
+    assert.equal(await field.inputValue(), '');
+    await field.fill(value);
+    await change.getByRole('button', { name: '保存', exact: true }).click();
+    await panel.getByText(mask, { exact: true }).waitFor();
+    await otherCard.getByText('默认 ' + mask, { exact: true }).waitFor();
+  }
+  await card.getByText('默认 ' + hint, { exact: true }).waitFor();
+  await otherCard.getByText('默认 ' + hint, { exact: true }).waitFor();
+  await checkNumbers('13900000001');
+  console.log('C2 C6: Harness default mobile validated, cancelled, saved and masked on both cards');
+  await editNumber.click();
+  const editor = dialog('修改协会手机号');
+  const customInput = editor.getByLabel('协会手机号', { exact: true });
+  assert.equal(await customInput.inputValue(), '');
+  await customInput.fill('13900000002');
+  await customInput.press('Enter');
+  await card.getByText('专用 139****0002', { exact: true }).waitFor();
+  await checkNumbers('13900000001', '13900000002');
+  await editNumber.click();
+  await editor.getByText('当前专用号码 139****0002', { exact: true }).waitFor();
+  assert.equal(await customInput.inputValue(), '');
+  await customInput.fill('13900000003');
+  await editor.getByRole('button', { name: '保存专用号码' }).click();
+  await card.getByText('专用 139****0003', { exact: true }).waitFor();
+  await otherCard.getByText('默认 ' + hint, { exact: true }).waitFor();
+  await checkNumbers('13900000001', '13900000003');
+  console.log('C2 C4 C6: Harness dedicated mobile set and changed, second association unchanged');
+
+  await changeDefault('13900000004', '139****0004');
+  await card.getByText('专用 139****0003', { exact: true }).waitFor();
+  await checkNumbers('13900000004', '13900000003');
+  console.log('C2 C4 C6: Harness default mobile change preserved the dedicated number');
+  await editNumber.click();
+  await editor.getByText('默认号码 139****0004', { exact: true }).waitFor();
+  await editor.getByRole('button', { name: '恢复默认号码' }).click();
+  await card.getByText('默认 139****0004', { exact: true }).waitFor();
+  await checkNumbers('13900000004');
+  await changeDefault('13900000005', '139****0005');
+  await card.getByText('默认 139****0005', { exact: true }).waitFor();
+  await checkNumbers('13900000005');
+  console.log('C2 C4 C6: Harness restored default mobile, both cards followed the next default change');
   await panel.getByText(chamber, { exact: true }).click();
-  await mobileDialog.getByText('默认号码 ' + hint).waitFor();
-  assert.ok(!(await mobileDialog.innerText()).includes('13900000001'));
+  await mobileDialog.getByText('默认号码 139****0005').waitFor();
+  assert.ok(!/1390000000[1-5]/.test(await mobileDialog.innerText()));
   assert.equal(await phone.inputValue(), '');
   assert.ok(await mobileDialog.getByRole('button', { name: '使用默认号码' }).isEnabled());
   await mobileDialog.getByRole('button', { name: '关闭', exact: true }).click();
   await mobileDialog.waitFor({ state: 'detached' });
   await panel.getByText(/已取消输入/).waitFor();
-  assert.equal(runtime.credStore.loadDefaultMobile(), '13900000001');
+  await checkNumbers('13900000005');
   console.log('C2 C4 C6 C21: clicked offline association, masked default and close button passed, no SMS');
 });
