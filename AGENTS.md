@@ -160,3 +160,5 @@ For a technical requirement, ask why and record only the real need behind it. Fo
   - 官网混排与嵌套容器预览闭环（C10）：`SITE_PREVIEW_OPS` 覆盖 9 个写接口；`site-workflows.mjs` 将指向已有容器的 `parentSlotKey` 归并到真实容器 `moduleId`，与存量/新建子模块统一按 `SortDragEnable.arrangeSort` 模拟排序，同时编辑并下线同一模块时预览正确隐藏且不误报「未能展示」，写后将新模块 `slotKey` 解析为真实 `moduleId` 核验最终顺序并将 `orderVerified` 纳入 `verified` 判定；`workflows.mjs` 的 `restoreSnapshot` 禁止借非官网快照绕过本地预览。
 
 ## Temporary
+
+- T1. Apple Silicon 云端桌面验收使用虚构协会、离线凭证和模拟后台页面，真实登录与钥匙串授权确认仍需本人在 Mac 上使用获准的测试身份完成。

@@ -8,8 +8,13 @@ on:
         default: macos-latest
         options:
           - macos-latest
+          - macos-26
           - macos-15
           - macos-15-intel
+      desktop:
+        description: Apple Silicon 桌面验收（仅使用隔离测试数据）
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,7 +22,7 @@ permissions:
 jobs:
   macos:
     runs-on: ${{ inputs.macos }}
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
         with:
@@ -30,14 +35,30 @@ jobs:
           python-version: '3.12'
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: C1 记录系统和运行环境
+        id: platform
+        env:
+          TARGET: ${{ inputs.macos }}
+          DESKTOP: ${{ inputs.desktop }}
         run: |
+          if [[ "$RUNNER_ARCH" != ARM64 && ( "$TARGET" == macos-26 || "$DESKTOP" == true ) ]]; then
+            echo "::error::Expected Apple Silicon"
+            exit 1
+          fi
+          if [[ "$TARGET" == macos-26 ]]; then
+            [[ "$(sw_vers -productVersion)" == 26.* ]]
+            test "$(uname -m)" = arm64
+            test "$(node -p process.arch)" = arm64
+          fi
           sw_vers
           node -p "process.platform + ' ' + process.arch + ' ' + process.version"
-      - name: C1 C2 C6 验证钥匙串、弹窗脚本和插件回归
+      - name: C1 C2 C6 C24 验证钥匙串、Harness 登录交互和 MCP 凭证隔离
         run: npm test
       - name: C1 C9 检查双平台安装包和 MCP 命令
+        id: package
+        if: ${{ !cancelled() && steps.platform.outcome == 'success' }}
         run: |
           archive="$(npm pack --silent --ignore-scripts)"
+          echo "archive=$PWD/$archive" >> "$GITHUB_OUTPUT"
           target="$(mktemp -d)"
           npm install --prefix "$target" --ignore-scripts --no-audit --no-fund "./$archive"
           "$target/node_modules/.bin/xhy-mcp" --version
@@ -52,3 +73,26 @@ jobs:
           assert.ok(server.tools.some(tool => tool.name === 'xhy_find'));
           console.log(runtime.catalog.total, 'catalog operations,', server.tools.length, 'MCP tools');
           JS
+      - name: C1 C2 C6 C9 安装官方 Harness 并验收工作台内置弹窗
+        if: ${{ !cancelled() && inputs.desktop && steps.package.outcome == 'success' }}
+        env:
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+          DSH_HOME: ${{ runner.temp }}/xhy-harness
+        run: |
+          image="$RUNNER_TEMP/desktop.dmg"
+          mount="$RUNNER_TEMP/image"
+          curl --proto '=https' --proto-redir '=https' --retry 2 -fsSL -o "$image" https://download.deepseek.com/desktop/dsh-latest-macos-arm64.dmg
+          hdiutil attach "$image" -mountpoint "$mount" -nobrowse -readonly
+          app="$RUNNER_TEMP/DeepSeek Harness.app"
+          ditto "$mount/DeepSeek Harness.app" "$app"
+          hdiutil detach "$mount"
+          codesign --verify --deep --strict "$app"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
+          node tests/harness-apple.mjs "$app" "$ARCHIVE"
+      - name: C4 C19 C23 验证 Chrome 窗口切换
+        if: ${{ !cancelled() && inputs.desktop && steps.platform.outcome == 'success' }}
+        run: node --test tests/apple-desktop.mjs
+      - name: C6 T1 观察临时钥匙串项目的系统授权窗口（不批准访问）
+        if: ${{ !cancelled() && inputs.desktop && steps.platform.outcome == 'success' }}
+        timeout-minutes: 3
+        run: swift tests/keychain-authorization.swift
