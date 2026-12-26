@@ -15,7 +15,7 @@ async function readBody(req) {
 }
 
 // C6: web console exposes only redacted session metadata, catalog search, snapshots, ledger, and safe super-admin credential update dialog.
-export function createApiHandler({ catalog, credStore, authService, ledger, chamberDirectory, workbenchSettings, workbenchSessions, openWorkbenchSession }) {
+export function createApiHandler({ catalog, credStore, authService, dialogs, ledger, chamberDirectory, workbenchSettings, workbenchSessions, openWorkbenchSession }) {
   function listSessions(chamberQuery = '', offset = 0) {
     return credStore.listWorkbenchAdmin({ chamberQuery, offset });
   }
@@ -77,25 +77,42 @@ export function createApiHandler({ catalog, credStore, authService, ledger, cham
       if (req.method === 'GET' && p === '/writes') {
         return sendJson(res, 200, { items: ledger.listWrites(30) });
       }
+      const dialog = { windowId: req.headers?.['x-xhy-window'] };
+      if (dialogs && req.method === 'GET' && p === '/auth/dialogs') {
+        return dialogs.connect(res);
+      }
+      if (dialogs && req.method === 'POST' && p === '/auth/dialogs') {
+        res.setHeader('Cache-Control', 'no-store');
+        if (!/^application\/json(?:;|$)/i.test(req.headers?.['content-type'])) {
+          return sendJson(res, 415, { error: '请求格式无效。' });
+        }
+        try {
+          dialogs.reply(dialog.windowId, await readBody(req));
+        } catch {
+          // C6: a JSON parse error may quote part of the supplied credential.
+          return sendJson(res, 400, { error: '输入无效或请求已结束，请重新发起操作。' });
+        }
+        return sendJson(res, 200, { ok: true });
+      }
       if (req.method === 'POST' && p === '/auth/prompt-super') {
-        const saved = authService.updateSuperSession();
+        const saved = await authService.updateSuperSession(dialog);
         return sendJson(res, 200, { ok: true, ...saved });
       }
       if (req.method === 'POST' && p === '/auth/login-directory') {
         const { chamber, shId } = await readBody(req);
-        const target = await chamberDirectory.resolveLoginTarget({ chamber, shId }, authService.ensureSuperSession);
+        const target = await chamberDirectory.resolveLoginTarget({ chamber, shId }, () => authService.ensureSuperSession(dialog));
         const result = await authService.loginAdmin({
           chamber: target.chamberName, shId: target.shId, confirmDefaultMobile: true,
-        });
+        }, dialog);
         return sendJson(res, 200, result);
       }
       if (req.method === 'POST' && p === '/auth/open-admin') {
         const { chamber, shId, branchId, adminId } = await readBody(req);
-        return sendJson(res, 200, await authService.openAdmin({ chamber, shId, branchId, adminId }));
+        return sendJson(res, 200, await authService.openAdmin({ chamber, shId, branchId, adminId }, dialog));
       }
       if (req.method === 'POST' && p === '/auth/login-admin') {
         const { chamber, shId, branchId, adminId, mobile } = await readBody(req);
-        const result = await authService.loginAdmin({ chamber, shId, branchId, adminId, mobile });
+        const result = await authService.loginAdmin({ chamber, shId, branchId, adminId, mobile }, dialog);
         return sendJson(res, 200, result);
       }
       return sendJson(res, 404, { error: 'Not Found' });

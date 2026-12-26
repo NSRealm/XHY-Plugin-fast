@@ -20,13 +20,14 @@ function parseArgs(argv) {
     defaultShId: process.env.XHY_DEFAULT_SH_ID || undefined,
     defaultBranchId: process.env.XHY_DEFAULT_BRANCH_ID || undefined,
     defaultAdminId: process.env.XHY_DEFAULT_ADMIN_ID || undefined,
-    desktopApproval: process.env.XHY_NO_DESKTOP_APPROVAL === '1' ? false : true,
+    superToken: process.env.XHY_SUPER_TOKEN,
   };
+  // C6, C24: never pass the temporary credential to browsers or helper processes.
+  delete process.env.XHY_SUPER_TOKEN;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--version' || arg === '-v') return { version: true };
     if (arg === '--help' || arg === '-h') return { help: true };
-    if (arg === '--no-desktop-approval') { opts.desktopApproval = false; continue; }
     const next = argv[i + 1];
     if (arg === '--cred-root' && next) { opts.credRoot = next; i++; continue; }
     if (arg === '--state-dir' && next) { opts.stateDir = next; i++; continue; }
@@ -54,3 +55,4 @@ if (opts.help) {
 }
 
 startStdioServer(opts);
+delete opts.superToken;

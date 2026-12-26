@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess, { spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
+import { PassThrough } from 'node:stream';
+import { createServer } from 'node:http';
+import { createAuthDialogs } from '../dsh-plugin/src/auth-dialogs.mjs';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,7 +14,7 @@ import { createRuntime } from '../dsh-plugin/index.mjs';
 import { createApiHandler } from '../dsh-plugin/src/http-api.mjs';
 import { createMcpServer } from '../mcp/server.mjs';
 import { localCredRoot, invalidateDpapiCache } from '../dsh-plugin/src/dpapi.mjs';
-import { activateMacChrome, createMacProtection, findMacPython, MAC_DIALOG, macDialog } from '../dsh-plugin/src/macos.mjs';
+import { activateMacChrome, createMacProtection, findMacPython } from '../dsh-plugin/src/macos.mjs';
 
 function isolated(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'xhy-platform-'));
@@ -117,27 +120,6 @@ test('C2 C6: Mac encryption rejects modified files, wrong keys and missing or de
   }
 });
 
-test('C1 C2 C6: Mac dialogs keep replies private, confirm masked defaults and honor cancellation', () => {
-  const reply = stdout => () => ({ status: 0, stdout });
-  const name = '协会 " & return & "';
-  assert.deepEqual(macDialog('super', '', '', reply('answer: Bearer fixture-token\n')), { token: 'Bearer fixture-token' });
-  assert.equal(macDialog('mobile', name, '13900000011', (bin, args) => {
-    assert.equal(bin, '/usr/bin/osascript');
-    assert.ok(!args.join(' ').includes('13900000011'));
-    assert.ok(!args[1].includes(name));
-    assert.match(args[1], /with hidden answer/);
-    return { status: 0, stdout: 'answer:13900000022' };
-  }), '13900000022');
-  assert.deepEqual(macDialog('mobile', name, '139****0011', reply('default')), { useDefault: true });
-  assert.throws(() => macDialog('mobile', name, '', reply('default')));
-  assert.throws(() => macDialog('mobile', name, '', reply('answer:123')), /11/);
-  assert.throws(() => macDialog('super', '', '', reply('answer: ')), /不能为空/);
-  for (const kind of ['super', 'mobile']) {
-    assert.throws(() => macDialog(kind, '', '', reply('cancel')), { code: 'USER_CANCELLED' });
-    assert.throws(() => macDialog(kind, '', '', () => { throw Error('fixture-secret'); }), e => !String(e).includes('fixture-secret'));
-  }
-});
-
 test('C1 C4 C19 C23: Mac activates only the identified Chrome process and locates Homebrew Python', async () => {
   const calls = [];
   const run = async (bin, args) => calls.push({ bin, args });
@@ -161,13 +143,15 @@ test('C1 C2 C6 C21: Mac workbench prompt and automatic directory sync share the 
   const platform = Object.getOwnPropertyDescriptor(process, 'platform');
   const spawn = t.mock.method(childProcess, 'spawnSync', (bin, args, options) => {
     if (bin === '/usr/bin/security') return chain.run(bin, args, options);
-    if (bin !== '/usr/bin/osascript') throw Error('unexpected platform helper');
-    return { status: 0, stdout: args.includes('super') ? 'answer:Bearer fixture-super' : 'cancel' };
+    throw Error('unexpected platform helper');
   });
   Object.defineProperty(process, 'platform', { value: 'darwin' });
   syncBuiltinESMExports();
   try {
-    const runtime = createRuntime({ ...location, fetcher: async () =>
+    const runtime = createRuntime({ ...location,
+      promptSuper: async () => ({ token: 'Bearer fixture-super' }),
+      promptMobile: async () => { throw Object.assign(new Error('cancel'), { code: 'USER_CANCELLED' }); },
+      fetcher: async () =>
       Response.json({ errno: 0, data: { total: 1, list: [{ id: 101, name: '测试协会' }] } }) });
     const api = createApiHandler(runtime);
     const response = { setHeader() {}, end(body) { this.body = body; } };
@@ -188,14 +172,110 @@ test('C1 C2 C6 C21: Mac workbench prompt and automatic directory sync share the 
   }
 });
 
-test('C1 C2 C6: native Mac Keychain and AppleScript compile in isolation', { skip: process.platform !== 'darwin' }, async t => {
+test('C1 C2 C6: native Mac Keychain and Chrome activation in isolation', { skip: process.platform !== 'darwin' }, async t => {
   const root = isolated(t);
   const service = 'com.xiehuiyi.test.' + randomUUID();
   const run = (bin, args, options) => spawnSync(bin, args.map(v => v === 'com.xiehuiyi.admin-tools' ? service : v),
     { ...options, input: options.input?.replace('com.xiehuiyi.admin-tools', service) });
   t.after(() => spawnSync('/usr/bin/security', ['delete-generic-password', '-s', service, '-a', 'session-key-v1'], { stdio: 'ignore' }));
-  const compiled = spawnSync('/usr/bin/osacompile', ['-o', path.join(root, 'dialog.scpt'), '-e', MAC_DIALOG], { encoding: 'utf8' });
-  assert.equal(compiled.status, 0, compiled.stderr);
   await activateMacChrome(process.pid);
   await roundTrip(root, () => createMacProtection(root, run));
+});
+
+test('C1 C2 C4 C6: Harness accepts only a single private answer from the selected window', { timeout: 12000 }, async t => {
+  const root = isolated(t);
+  const dialogs = createAuthDialogs();
+  const runtime = createRuntime({
+    credRoot: root, stateDir: path.join(root, 'state'), protectFn: createMacProtection(root, keychain().run),
+    promptSuper: dialogs.promptSuper, promptMobile: dialogs.promptMobile,
+    fetcher: async () => Response.json({ errno: 0, data: { total: 0, list: [] } }),
+  });
+  const server = createServer(createApiHandler({ ...runtime, dialogs }));
+  t.after(() => { dialogs.dispose(); server.closeAllConnections(); server.close(); });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/xhy-admin/auth/';
+  const stream = (await fetch(base + 'dialogs')).body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  async function next() {
+    while (!buffer.includes('\n\n')) {
+      const { value, done } = await stream.read();
+      assert.equal(done, false);
+      buffer += value;
+    }
+    const i = buffer.indexOf('\n\n');
+    const data = JSON.parse(buffer.slice(6, i));
+    buffer = buffer.slice(i + 2);
+    return data;
+  }
+  const { windowId } = await next();
+  const post = (path, body, owner = windowId) => fetch(base + path, {
+    method: 'POST', headers: { 'X-XHY-Window': owner, 'Content-Type': 'application/json' },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+  const update = post('prompt-super', {});
+  const { id, kind } = await next();
+  assert.equal(kind, 'super');
+  const answer = { id, action: 'submit', value: 'Bearer fixture-only' };
+  assert.equal((await post('dialogs', answer, randomUUID())).status, 400);
+  assert.doesNotMatch(await (await post('dialogs', '{"fixture-only": bad}')).text(), /fixture-only/);
+  assert.equal((await post('dialogs', { ...answer, value: ' ' })).status, 400);
+  assert.deepEqual(await (await post('dialogs', answer)).json(), { ok: true });
+  assert.deepEqual(await next(), { closed: id });
+  assert.equal((await post('dialogs', answer)).status, 400);
+  const result = await update;
+  assert.equal(result.status, 200);
+  assert.doesNotMatch(await result.text(), /fixture-only/);
+  assert.equal(runtime.credStore.loadSuperSession().token, 'fixture-only');
+  const mobile = dialogs.promptMobile('测试协会', { shId: '123', defaultMobileHint: '139****0022' });
+  const question = await next();
+  assert.equal(question.defaultMobileHint, '139****0022');
+  assert.equal(question.shId, '123');
+  assert.equal((await post('dialogs', { id: question.id, action: 'default' })).status, 200);
+  assert.deepEqual(await mobile, { useDefault: true });
+  await next();
+  const cancel = post('login-admin', { chamber: '测试协会', shId: '123' });
+  const request = await next();
+  assert.equal(request.kind, 'mobile');
+  assert.equal((await post('dialogs', { id: request.id, action: 'default' })).status, 400);
+  await post('dialogs', { id: request.id, action: 'cancel' });
+  assert.equal((await (await cancel).json()).code, 'USER_CANCELLED');
+  await next();
+  const aborted = assert.rejects(runtime.authService.updateSuperSession(), { code: 'USER_CANCELLED' });
+  await next();
+  await stream.cancel();
+  await aborted;
+  assert.equal(runtime.credStore.loadSuperSession().token, 'fixture-only');
+});
+
+test('C2 C6 C24: independent MCP uses only the selected credential until the connection ends', async t => {
+  const root = isolated(t);
+  const location = { credRoot: path.join(root, 'cred'), stateDir: path.join(root, 'state') };
+  const file = path.join(location.credRoot, 'super-session.dpapi');
+  const disk = createCredentialStore({ ...location, protectFn: createMacProtection(root, keychain().run) });
+  disk.saveSuperSession({ token: 'fixture-persistent' });
+  const before = fs.readFileSync(file);
+  const server = createMcpServer({ ...location, superToken: 'Bearer fixture-connection' });
+  const auth = server.tools.find(tool => tool.name === 'xhy_auth');
+  assert.doesNotMatch(JSON.stringify(auth), /prompt_super|fixture-connection/);
+  assert.deepEqual((await auth.execute({ action: 'status', kind: 'super' })).super,
+    { present: true, temporary: true, expired: false });
+  const store = server.runtime.credStore;
+  const session = await server.runtime.authService.ensureSuperSession();
+  assert.equal(session.token, 'fixture-connection');
+  assert.equal(store.expireSuperSession(session), true);
+  await assert.rejects(server.runtime.authService.ensureSuperSession(), { code: 'SUPER_EXPIRED' });
+  await assert.rejects(server.runtime.authService.loginMms({ shId: '123' }), { code: 'MOBILE_REQUIRED' });
+  const call = await server.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'xhy_auth', arguments: { action: 'prompt_super' } } });
+  assert.equal(call.result.isError, true);
+  assert.doesNotMatch(JSON.stringify(call), /fixture-/);
+  assert.throws(() => store.saveSuperSession(session));
+  const next = createMcpServer({ ...location, superToken: 'fixture-reconnected' });
+  const transport = next.attachStreams({ input: new PassThrough(), output: new PassThrough() });
+  assert.equal(next.runtime.credStore.loadSuperSession().token, 'fixture-reconnected');
+  transport.close();
+  await transport.closed;
+  assert.throws(() => next.runtime.credStore.loadSuperSession(), { code: 'SUPER_EXPIRED' });
+  assert.deepEqual(fs.readFileSync(file), before);
+  assert.equal(disk.loadSuperSession().token, 'fixture-persistent');
 });

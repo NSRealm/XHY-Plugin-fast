@@ -1,5 +1,5 @@
 import { launchChrome } from './chrome.mjs';
-import { promptMobileDialog, promptSuperCredentialDialog, parseLosslessJson } from './dpapi.mjs';
+import { parseLosslessJson } from './dpapi.mjs';
 import { ADMIN_ORIGIN, MMS_ORIGIN, signParams } from './sign.mjs';
 import { adminSessionKey, maskMobile, normalizeMmsSession, publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
 import { captureAdminPage, createAdminWindows } from './admin-windows.mjs';
@@ -30,14 +30,14 @@ export async function fetchSuperSmsCode(mobile, superSession, { fetcher = fetch,
   }
   if ([401, 556].includes(res.status)) {
     onExpired(superSession);
-    throw Object.assign(new Error('超管凭证已过期，请弹窗更新超管授权凭证。'), { code: 'SUPER_EXPIRED' });
+    throw Object.assign(new Error('超管凭证已过期，请更新超管授权凭证。'), { code: 'SUPER_EXPIRED' });
   }
   let data;
   try { data = parseLosslessJson(await res.text()); }
   catch { throw new Error('超管短信验证码接口未返回有效 JSON。'); }
   if ([401, 556].includes(Number(data?.errno))) {
     onExpired(superSession);
-    throw Object.assign(new Error('超管凭证已过期，请弹窗更新超管授权凭证。'), { code: 'SUPER_EXPIRED' });
+    throw Object.assign(new Error('超管凭证已过期，请更新超管授权凭证。'), { code: 'SUPER_EXPIRED' });
   }
   if (!res.ok || Number(data?.errno) !== 0) {
     throw new Error(`超管获取短信验证码失败（HTTP ${res.status}，errno=${data?.errno}）。`);
@@ -96,25 +96,26 @@ export function createAuthService({
   verifyAdminOnline,
   verifyMmsOnline,
   fetcher = fetch,
-  promptSuper = promptSuperCredentialDialog,
-  promptMobile = promptMobileDialog,
+  promptSuper,
+  promptMobile = () => { throw Object.assign(new Error('缺少登录手机号，请指定 mobile 或先在工作台保存该协会的号码。'), { code: 'MOBILE_REQUIRED' }); },
   onSuperUpdated = () => {},
   launchBrowser,
   sliderAttempt = attemptSlider,
   autoSlider = true,
 }) {
-  function updateSuperSession() {
-    const saved = credStore.saveSuperSession(promptSuper());
+  async function updateSuperSession(dialog) {
+    if (!promptSuper) throw Object.assign(new Error('请在协会易工作台更新超管凭证。'), { code: 'SUPER_PROMPT_UNAVAILABLE' });
+    const saved = credStore.saveSuperSession(await promptSuper(dialog));
     onSuperUpdated();
     return saved;
   }
 
-  function ensureSuperSession() {
+  async function ensureSuperSession(dialog) {
     try {
       return credStore.loadSuperSession();
     } catch (err) {
-      if (['SUPER_NOT_FOUND', 'SUPER_EXPIRED', 'SUPER_INVALID'].includes(err.code)) {
-        updateSuperSession();
+      if (promptSuper && ['SUPER_NOT_FOUND', 'SUPER_EXPIRED', 'SUPER_INVALID'].includes(err.code)) {
+        await updateSuperSession(dialog);
         return credStore.loadSuperSession();
       }
       throw err;
@@ -125,7 +126,7 @@ export function createAuthService({
   const windows = createAdminWindows(openVisibleChrome);
   const opening = new Map();
 
-  async function openAdmin({ chamber, shId, branchId, adminId } = {}) {
+  async function openAdmin({ chamber, shId, branchId, adminId } = {}, dialog) {
     const target = { chamber, shId, branchId, adminId };
     let session;
     try {
@@ -136,15 +137,15 @@ export function createAuthService({
     }
     const key = adminSessionKey(session);
     if (!opening.has(key)) {
-      opening.set(key, showAdmin(session).finally(() => opening.delete(key)));
+      opening.set(key, showAdmin(session, dialog).finally(() => opening.delete(key)));
     }
     return opening.get(key);
   }
 
   // C2, C4: a failed network check is not evidence of expiration and must not trigger SMS.
-  async function showAdmin(session) {
+  async function showAdmin(session, dialog) {
     const { chamberName, shId, branchId, adminId, loginMobile } = session;
-    const relogin = () => loginAdmin({ chamber: chamberName, shId, branchId, adminId, mobile: loginMobile });
+    const relogin = () => loginAdmin({ chamber: chamberName, shId, branchId, adminId, mobile: loginMobile }, dialog);
     if (session.expired || session.reauthRequired) return relogin();
     // C2, C4: an open tab can still contain an identity after its server session has expired.
     try {
@@ -161,7 +162,7 @@ export function createAuthService({
   }
 
   // C2, C4, C6: visible login -> autofill -> get code -> attempt slider once -> wait for SMS confirmation -> save.
-  async function loginAdmin({ chamber, shId, branchId, adminId, mobile, confirmDefaultMobile = false, verificationTimeoutMs = 5 * 60 * 1000, loginTimeoutMs = 10 * 60 * 1000 } = {}) {
+  async function loginAdmin({ chamber, shId, branchId, adminId, mobile, confirmDefaultMobile = false, verificationTimeoutMs = 5 * 60 * 1000, loginTimeoutMs = 10 * 60 * 1000 } = {}, dialog) {
     let targetChamber = chamber ? String(chamber).trim() : '';
     let targetShId = shId ? String(shId).trim() : '';
     if (!targetChamber && targetShId) {
@@ -173,14 +174,14 @@ export function createAuthService({
     let resolvedMobile = credStore.resolveMobileForChamber({ shId: targetShId, chamber: targetChamber, explicitMobile: mobile });
     if (!resolvedMobile || (confirmDefaultMobile && resolvedMobile.source === 'default-mobile')) {
       const defaultMobile = resolvedMobile?.mobile;
-      const entered = promptMobile(targetChamber, { shId: targetShId, defaultMobileHint: maskMobile(defaultMobile) });
+      const entered = await promptMobile(targetChamber, { shId: targetShId, defaultMobileHint: maskMobile(defaultMobile) }, dialog);
       if (entered?.useDefault !== true || !defaultMobile) {
         const chosen = typeof entered === 'string' ? entered.trim() : '';
         if (!/^1\d{10}$/.test(chosen)) throw new Error('登录手机号必须为 11 位数字。');
         resolvedMobile = { mobile: chosen, source: 'dialog' };
       }
     }
-    let superSession = ensureSuperSession();
+    let superSession = await ensureSuperSession(dialog);
 
     const { browser, context, page, retain, close } = await windows.launch();
     try {
@@ -229,7 +230,7 @@ export function createAuthService({
           });
         } catch (err) {
           if (err.code !== 'SUPER_EXPIRED') throw err;
-          superSession = ensureSuperSession();
+          superSession = await ensureSuperSession(dialog);
           code = await fetchSuperSmsCode(resolvedMobile.mobile, superSession, {
             fetcher,
             onExpired: s => credStore.expireSuperSession(s),
@@ -312,14 +313,14 @@ export function createAuthService({
   }
 
   // C2, C4, C6: visible MMS login waits for slider verification before super-admin SMS fetch.
-  async function loginMms({ shId, mobile, verificationTimeoutMs = 5 * 60 * 1000, loginTimeoutMs = 10 * 60 * 1000 } = {}) {
+  async function loginMms({ shId, mobile, verificationTimeoutMs = 5 * 60 * 1000, loginTimeoutMs = 10 * 60 * 1000 } = {}, dialog) {
     if (!shId || !/^\d+$/.test(String(shId))) throw new Error('MMS 申请人登录需要有效的数字 shId。');
     const targetShId = String(shId);
     let resolvedMobile = credStore.resolveMobileForChamber({ shId: targetShId, explicitMobile: mobile });
     if (!resolvedMobile) {
-      resolvedMobile = { mobile: promptMobile(`shId=${targetShId} MMS`), source: 'dialog' };
+      resolvedMobile = { mobile: await promptMobile('MMS 申请人', { shId: targetShId }, dialog), source: 'dialog' };
     }
-    let superSession = ensureSuperSession();
+    let superSession = await ensureSuperSession(dialog);
     const browser = await openVisibleChrome();
     try {
       const context = await browser.newContext();
@@ -359,7 +360,7 @@ export function createAuthService({
           code = await fetchSuperSmsCode(resolvedMobile.mobile, superSession, { fetcher, onExpired: s => credStore.expireSuperSession(s) });
         } catch (err) {
           if (err.code !== 'SUPER_EXPIRED') throw err;
-          superSession = ensureSuperSession();
+          superSession = await ensureSuperSession(dialog);
           code = await fetchSuperSmsCode(resolvedMobile.mobile, superSession, { fetcher, onExpired: s => credStore.expireSuperSession(s) });
         }
         await page.evaluate(async ({ m, id, c }) => {

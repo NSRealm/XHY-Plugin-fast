@@ -107,7 +107,7 @@ export function createChamberDirectory({ credStore, http }) {
   async function resolveLoginTarget(target, ensureSuperSession) {
     const cached = credStore.loadChamberDirectory();
     requireTarget(cached, target);
-    const session = ensureSuperSession();
+    const session = await ensureSuperSession();
     if (cached.scope !== credentialScope(session) && !await sync()) {
       throw new Error('请先同步当前超管凭证对应的协会名单，再登录该协会。');
     }

@@ -82,53 +82,6 @@ export function createMacProtection(root, run = spawnSync) {
   };
 }
 
-// C2, C6: only static AppleScript runs. Association text is data, and answers stay in the pipe.
-export const MAC_DIALOG = `on run argv
-  try
-    if item 1 of argv is "super" then
-      set replyBox to display dialog "请输入超管 Authorization（可含 Bearer）" with title "更新协会易超管授权凭证" default answer "" buttons {"取消", "加密保存"} default button 2 cancel button 1 with hidden answer
-    else
-      set questionText to "请输入用于登录「" & (item 2 of argv) & "」的 11 位手机号。"
-      set hintText to item 3 of argv
-      if hintText is not "" then
-        set defaultChoice to "使用默认号 " & hintText
-        set replyBox to display dialog questionText with title "协会登录手机号" default answer "" buttons {"取消", defaultChoice, "使用输入号码"} default button 3 cancel button 1
-        if button returned of replyBox is defaultChoice then return "default"
-      else
-        set replyBox to display dialog questionText with title "协会登录手机号" default answer "" buttons {"取消", "使用输入号码"} default button 2 cancel button 1
-      end if
-    end if
-    return "answer:" & (text returned of replyBox)
-  on error number -128
-    return "cancel"
-  end try
-end run`;
-
-export function macDialog(kind, association = '', maskedDefault = '', run = spawnSync) {
-  const superAdmin = kind === 'super';
-  const hint = !superAdmin && /^1\d{2}\*{4}\d{4}$/.test(maskedDefault) ? maskedDefault : '';
-  const label = superAdmin ? '超管凭证' : '登录手机号';
-  const failure = () => new Error(`未能打开 Mac 的${label}输入框，请在本机桌面重试。`);
-  let reply;
-  try {
-    const result = run('/usr/bin/osascript', ['-e', MAC_DIALOG, '--', kind, association, hint], {
-      encoding: 'utf8', timeout: superAdmin ? 300000 : 180000, stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    if (result.status !== 0) throw failure();
-    reply = result.stdout.trim();
-  } catch { throw failure(); }
-  if (reply === 'cancel') throw Object.assign(new Error(`技术支持已取消输入${label}。`), { code: 'USER_CANCELLED' });
-  if (reply === 'default' && hint) return { useDefault: true };
-  if (!reply.startsWith('answer:')) throw failure();
-  const value = reply.slice(7).trim();
-  if (superAdmin) {
-    if (!value) throw new Error('超管 Authorization 不能为空。');
-    return { token: value };
-  }
-  if (!/^1\d{10}$/.test(value)) throw new Error('手机号必须为 11 位数字。');
-  return value;
-}
-
 // C4, C19, C23: activate just the Chrome instance verified through its own CDP connection.
 const MAC_ACTIVATE = `ObjC.import('AppKit')
 function run(argv) {

@@ -231,7 +231,7 @@ function activeSessionsFirst(a, b) {
   return inactiveA === inactiveB ? (b.savedAt || '').localeCompare(a.savedAt || '') : inactiveA ? 1 : -1;
 }
 
-export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivateDir = null,
+export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivateDir = null, temporarySuperToken,
   protectFn = process.platform === 'darwin' ? createMacProtection(credRoot) : dpapiProtect } = {}) {
   const chamberDir = path.join(credRoot, 'chamber-sessions');
   const chamberRecords = path.join(chamberDir, 'sessions');
@@ -529,7 +529,20 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     });
   }
 
+  // C2, C6, C24: a temporary identity must never expire or replace the saved identity.
+  function superRecord(token) {
+    const clean = typeof token === 'string' ? token.trim().replace(/^Bearer(?:\s+|$)/i, '') : '';
+    if (!clean || /[\r\n]/.test(clean)) throw Object.assign(new Error('请提供有效的超管凭证。'), { code: 'SUPER_INVALID' });
+    return { schema: 1, token: clean, savedAt: new Date().toISOString(), expired: false };
+  }
+
+  const temporary = temporarySuperToken === undefined ? null : superRecord(temporarySuperToken);
+
   function loadSuperSession() {
+    if (temporary) {
+      if (temporary.expired) throw Object.assign(new Error('本次连接的临时超管凭证已失效。'), { code: 'SUPER_EXPIRED' });
+      return { ...temporary };
+    }
     if (!fs.existsSync(superFile)) {
       throw Object.assign(new Error('尚未保存超管凭证，请调用 xhy_auth(action="prompt_super") 弹窗录入。'), { code: 'SUPER_NOT_FOUND' });
     }
@@ -544,9 +557,8 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
   }
 
   function saveSuperSession({ token }) {
-    const cleanToken = typeof token === 'string' ? token.replace(/^Bearer\s+/i, '').trim() : '';
-    if (!cleanToken) throw new Error('超管 Authorization 不能为空。');
-    const session = { schema: 1, token: cleanToken, savedAt: new Date().toISOString(), expired: false };
+    if (temporary) throw new Error('临时超管凭证仅供本次连接使用。');
+    const session = superRecord(token);
     withFileLock(path.join(credRoot, 'super-session.lock'), credRoot, protectFn, () => {
       writeDpapiJsonAtomic(superFile, session, protectFn);
     }, { shared: true });
@@ -554,6 +566,12 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
   }
 
   function expireSuperSession(session) {
+    if (temporary) {
+      if (session && temporary.token !== session.token) return false;
+      temporary.expired = true;
+      temporary.token = '';
+      return true;
+    }
     if (!fs.existsSync(superFile)) return false;
     return withFileLock(path.join(credRoot, 'super-session.lock'), credRoot, protectFn, () => {
       if (!fs.existsSync(superFile)) return false;
@@ -566,6 +584,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
   }
 
   function superStatus() {
+    if (temporary) return { present: true, temporary: true, expired: temporary.expired };
     if (!fs.existsSync(superFile)) return { present: false, expired: true };
     try {
       const session = normalizeSuperSession(readDpapiJsonCached(superFile, protectFn));
@@ -588,6 +607,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
 
   // C4, C6: only replace the protected directory if the authorizing session is still current.
   function saveChamberDirectory(directory, session) {
+    if (temporary) return false;
     return withFileLock(path.join(credRoot, 'super-session.lock'), credRoot, protectFn, () => {
       invalidateDpapiCache(superFile);
       const current = loadSuperSession();
@@ -786,6 +806,9 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     loadSuperSession,
     saveSuperSession,
     expireSuperSession,
+    clearTemporarySuperSession() {
+      if (temporary) expireSuperSession(temporary);
+    },
     superStatus,
     loadChamberDirectory,
     saveChamberDirectory,

@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -27,68 +26,6 @@ const TOOL_ANNOTATIONS = {
   xhy_auth: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   xhy_workflow: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
 };
-
-// C1: support SSL deployment confirmation from desktop MCP clients without form support.
-export function promptDesktopApprovalDialog(reason, signal) {
-  return new Promise(resolve => {
-    if (signal?.aborted) return resolve('cancelled');
-    if (process.platform === 'win32') {
-      const script = `
-[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
-$payload = [Console]::In.ReadToEnd() | ConvertFrom-Json
-Add-Type -AssemblyName System.Windows.Forms
-$res = [System.Windows.Forms.MessageBox]::Show(
-  [string]$payload.reason,
-  '协会易操作确认',
-  [System.Windows.Forms.MessageBoxButtons]::OKCancel,
-  [System.Windows.Forms.MessageBoxIcon]::Warning,
-  [System.Windows.Forms.MessageBoxDefaultButton]::Button2,
-  [System.Windows.Forms.MessageBoxOptions]::DefaultDesktopOnly
-)
-if ($res -eq [System.Windows.Forms.DialogResult]::OK) { exit 0 }
-exit 2
-`;
-      const child = execFile(
-        'powershell.exe',
-        ['-NoProfile', '-STA', '-Command', script],
-        { encoding: 'utf8', timeout: 300000, signal, windowsHide: true },
-        err => {
-          if (!err) return resolve('allowed-once');
-          if (err.code === 'ABORT_ERR') return resolve('cancelled');
-          if (err.code === 2) return resolve('denied');
-          return resolve('unavailable');
-        },
-      );
-      try {
-        child.stdin?.end(JSON.stringify({ reason: String(reason || '') }));
-      } catch {
-        resolve('unavailable');
-      }
-      return;
-    }
-    if (process.platform === 'darwin') {
-      execFile(
-        'osascript',
-        [
-          '-e', 'on run argv',
-          '-e', 'display dialog (item 1 of argv) with title "协会易操作确认" buttons {"取消", "确认执行"} default button "取消"',
-          '-e', 'end run',
-          '--',
-          String(reason || ''),
-        ],
-        { encoding: 'utf8', timeout: 300000, signal },
-        (err, stdout) => {
-          if (!err && String(stdout || '').includes('确认执行')) return resolve('allowed-once');
-          if (err?.code === 'ABORT_ERR') return resolve('cancelled');
-          if (err?.code === 1 || String(err?.stderr || '').includes('-128')) return resolve('denied');
-          return resolve('unavailable');
-        },
-      );
-      return;
-    }
-    resolve('unavailable');
-  });
-}
 
 function negotiateProtocolVersion(requested) {
   if (typeof requested === 'string' && SUPPORTED_PROTOCOL_VERSIONS.includes(requested)) {
@@ -120,10 +57,11 @@ export function createMcpServer({
   defaultAdminId,
   requestApproval: injectedApproval,
   askUser: injectedAskUser,
-  desktopApproval = true,
+  superToken,
   stderr = process.stderr,
 } = {}) {
-  const runtime = providedRuntime || createRuntime({ credRoot, stateDir, catalogFile });
+  if (providedRuntime && superToken !== undefined) throw new Error('请在创建独立 MCP 连接时提供临时凭证，不能覆盖共享运行环境。');
+  const runtime = providedRuntime || createRuntime({ credRoot, stateDir, catalogFile, temporarySuperToken: superToken });
   let sessionAssociation;
 
   if (defaultShId) {
@@ -217,7 +155,7 @@ export function createMcpServer({
     return { answers: [{ id: q.id, selected: ['取消本次操作'] }] };
   }
 
-  // C6: redact the deployment details before showing them to the client or the desktop.
+  // C6, C24: only the host may collect approval.
   async function requestApproval(request) {
     if (typeof injectedApproval === 'function') return injectedApproval(request);
     const reason = redact(request?.reason || '确认执行本次操作？');
@@ -238,14 +176,12 @@ export function createMcpServer({
       }, request?.signal);
       return res?.action === 'accept' && res?.content?.approve === true ? 'allowed-once' : 'denied';
     }
-    if (desktopApproval) {
-      return promptDesktopApprovalDialog(reason, request?.signal);
-    }
-    return 'unavailable';
+    throw Object.assign(new Error('当前 MCP 客户端不支持操作确认，已停止执行。'), { code: 'APPROVAL_UNAVAILABLE' });
   }
 
   const baseTools = createXhyTools({
     ...runtime,
+    allowSuperPrompt: false,
     workbenchSessions: { get: () => sessionAssociation },
     requestApproval,
     askUser,
@@ -256,7 +192,7 @@ export function createMcpServer({
     const actionProp = tool.parameters.properties.action;
     return {
       ...tool,
-      description: `${tool.description} MCP 会话另支持设置/清除当前默认协会（set_default / clear_default）。`,
+      description: `${tool.description} MCP 使用本机已有或本次连接提供的超管凭证，不在对话中索取凭证。支持设置/清除当前默认协会（set_default / clear_default）。`,
       parameters: {
         ...tool.parameters,
         properties: {
@@ -270,6 +206,9 @@ export function createMcpServer({
       async execute(args, exec) {
         exec?.signal?.throwIfAborted?.();
         const a = args || {};
+        if (a.action === 'prompt_super') {
+          throw Object.assign(new Error('MCP 不支持录入超管凭证。'), { code: 'SUPER_PROMPT_UNAVAILABLE' });
+        }
         if (a.action === 'set_default') {
           if (!a.chamber && !a.shId) {
             throw new Error('set_default 需要提供 chamber 或 shId。');
@@ -335,7 +274,9 @@ export function createMcpServer({
   };
 
   function formatToolError(err) {
-    const message = redact(err?.message || String(err));
+    const message = ['SUPER_NOT_FOUND', 'SUPER_EXPIRED', 'SUPER_INVALID', 'SUPER_PROMPT_UNAVAILABLE'].includes(err?.code)
+      ? '当前连接无法录入超管凭证。请在协会易工作台更新本机凭证，或由 MCP 客户端在新连接中安全注入 XHY_SUPER_TOKEN。请勿通过对话发送凭证。'
+      : redact(err?.message || String(err));
     const payload = { ok: false, error: message };
     if (err?.code) payload.code = String(err.code);
     if (Array.isArray(err?.candidates) && CANDIDATE_ERRORS[err.code]) {
@@ -481,6 +422,7 @@ export function createMcpServer({
     const closePromise = new Promise(resolve => {
       rl.on('close', () => {
         closed = true;
+        runtime.credStore.clearTemporarySuperSession?.();
         for (const controller of inFlight.values()) controller.abort(new Error('Transport closed'));
         inFlight.clear();
         for (const pending of pendingClientRequests.values()) {

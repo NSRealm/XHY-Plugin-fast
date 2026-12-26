@@ -162,7 +162,7 @@ test('C1 C4 C5 C6 C16: renamed journal icon, generation receipt and image attach
   assert.doesNotMatch(JSON.stringify(output), /admin-a|super-xhy/);
   await assert.rejects(generate({ query: '协会简报' }), { code: 'DUPLICATE_WRITE_BLOCKED' });
   assert.equal(calls.filter(c => c.path.startsWith('/superAdmin')).length, 1);
-  const mcp = createMcpServer({ runtime, desktopApproval: false });
+  const mcp = createMcpServer({ runtime });
   const response = await mcp.handleMessage({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: {
     name: 'xhy_workflow', arguments: { name: args.name, params: { shId: '101', query: '协会简报', codeType: 'qrcode' } },
   } });
@@ -904,7 +904,7 @@ test('C1, C4: packaged MCP preserves tool content and confirms the target associ
 
   const input = new PassThrough();
   const output = new PassThrough();
-  const server = createMcpServer({ runtime, desktopApproval: false });
+  const server = createMcpServer({ runtime });
   const transport = server.attachStreams({ input, output });
   const lines = readline.createInterface({ input: output });
   const replies = lines[Symbol.asyncIterator]();
@@ -1459,11 +1459,12 @@ test('C1: self-contained catalog, lossless tool contracts, multipart upload, sin
     assert.equal(types.length, 1);
     assert.equal(types[0].title(), '协会易工作台');
     assert.deepEqual(types[0].guide.map(entry => entry.title()), ['协会易工作台']);
-    assert.deepEqual(slots, ['sidebar.right.pane.tab', 'settings.general.item', 'shell.overlay', 'conversation.input.dock']);
+    assert.deepEqual(slots, ['sidebar.right.pane.tab', 'settings.general.item', 'shell.overlay', 'shell.overlay', 'conversation.input.dock']);
     assert.deepEqual(bodies.map(({ slot }) => slot), [
       { name: 'sidebar.right.pane.tab', key: types[0].id },
       { name: 'settings.general.item', id: 'xhy-workbench-keep-open', order: 36 },
       { name: 'shell.overlay', id: 'xhy-workbench-auto-open' },
+      { name: 'shell.overlay', id: 'xhy-auth-dialogs' },
       { name: 'conversation.input.dock', id: 'xhy-workbench-association', order: 20 },
     ]);
     assert.ok(bodies.every(({ Body }) => typeof Body === 'function'));
@@ -2099,10 +2100,10 @@ test('C2, C4: a superseded directory response cannot replace the current super a
       return Response.json({ errno: 0, data: { total: 1, list: [{ id: 200, name: '当前名单协会' }] } });
     },
   });
-  runtime.authService.updateSuperSession();
+  await runtime.authService.updateSuperSession();
   const oldSync = runtime.chamberDirectory.sync();
   nextToken = 'fixture-second-super';
-  runtime.authService.updateSuperSession();
+  await runtime.authService.updateSuperSession();
   assert.equal(await runtime.chamberDirectory.sync(), true);
   releaseOld();
   assert.equal(await oldSync, false);
@@ -2380,7 +2381,7 @@ test('C2 C4 C6: Harness and MCP share public version discovery while verifying t
   const tools = createXhyTools(runtime);
   const read = tools.find(tool => tool.name === 'xhy_read');
   const auth = tools.find(tool => tool.name === 'xhy_auth');
-  const mcp = createMcpServer({ runtime, desktopApproval: false });
+  const mcp = createMcpServer({ runtime });
   const call = (id, name, args) => mcp.handleMessage({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
   const [jobs, verify] = await Promise.all([
     read.execute({ op: 'job.listV2', shId: '721', params: {} }),
@@ -3661,7 +3662,7 @@ test('C4, C5, C6, C10, C11, C23: only the last locally rendered and reviewed art
   const previewArgs = { name: 'workflow.site.local_preview', params };
   const apply = args => tool.execute({ name: 'site.compose_apply', params: { ...target, visualReview: '窄屏标题已分行，插画完整。', ...args } });
   assert.equal((await apply(params)).code, 'LOCAL_PREVIEW_REQUIRED');
-  const mcp = createMcpServer({ runtime: rt, desktopApproval: false });
+  const mcp = createMcpServer({ runtime: rt });
   const response = await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'xhy_workflow', arguments: previewArgs } });
   assert.deepEqual(response.result.content.map(block => block.type), ['text', 'image', 'image']);
   assert.ok(response.result.content.slice(1).every(block => block.mimeType === 'image/png' && typeof block.data === 'string' && block.data.length > 0));
@@ -4197,7 +4198,7 @@ test('C1, C9: MCP stdio CLI boots cleanly, exposes self-contained 5 tools, and s
   }
 });
 
-test('C1, C4, C6: MCP server supports default association, conflict confirmation, secret redaction, and SSL confirmation', async () => {
+test('C1, C4, C6, C24: MCP server supports default association, conflict confirmation, secret redaction, and SSL confirmation', async () => {
   const { credRoot, stateDir, fakeProtect } = makeTempEnv();
   const networkCalls = [];
   const runtime = createRuntime({
@@ -4247,7 +4248,7 @@ test('C1, C4, C6: MCP server supports default association, conflict confirmation
   function connectPair(capabilities = {}) {
     const c2s = new PassThrough();
     const s2c = new PassThrough();
-    const server = createMcpServer({ runtime, desktopApproval: false });
+    const server = createMcpServer({ runtime });
     const transport = server.attachStreams({ input: c2s, output: s2c });
     const rl = readline.createInterface({ input: s2c, crlfDelay: Infinity });
     const pending = new Map();
@@ -4332,7 +4333,8 @@ test('C1, C4, C6: MCP server supports default association, conflict confirmation
     name: 'xhy_workflow',
     arguments: { name: 'workflow.ssl.deploy', params: { dryRun: false } },
   });
-  assert.equal(JSON.parse(blockedSsl.result.content[0].text).cancelled, true);
+  assert.equal(blockedSsl.result.isError, true);
+  assert.equal(JSON.parse(blockedSsl.result.content[0].text).code, 'APPROVAL_UNAVAILABLE');
   assert.equal(sslDeployed, 0);
   await plain.close();
 
@@ -5356,7 +5358,7 @@ test('C4: MCP returns the ambiguous identity candidates without credentials', as
   const runtime = createRuntime({ credRoot, stateDir, protectFn: fakeProtect, fetcher: async () => Response.json({ errno: 0, data: {} }) });
   runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1001', chamberName: '甲协会', adminName: '甲', token: 'tok-amb-a', version: '5.10.0' });
   runtime.credStore.saveAdminSession({ shId: '806', branchId: '0', adminId: '1002', chamberName: '甲协会', adminName: '甲二', token: 'tok-amb-b', version: '5.10.0' });
-  const server = createMcpServer({ runtime, desktopApproval: false });
+  const server = createMcpServer({ runtime });
   await server.handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {} } });
   const reply = await server.handleMessage({
     jsonrpc: '2.0', id: 2, method: 'tools/call',
@@ -5546,7 +5548,7 @@ test('C4: conflicting association name and id are confirmed before MMS applicant
   assert.deepEqual(requests, ['101']);
   assert.equal(result.pipeline[0].identity.shId, '101');
 
-  const server = createMcpServer({ runtime, desktopApproval: false });
+  const server = createMcpServer({ runtime });
   await server.handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {} } });
   requests.length = 0;
   const reply = await server.handleMessage({

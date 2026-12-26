@@ -106,7 +106,7 @@ function findCatalog(catalog, requestIndex, { mode, domain, query, service, effe
 }
 
 // C1: self-contained 5-tool surface with compact outputs and zero dependency on host source files or external docs.
-export function createXhyTools({ catalog, credStore, authService, http, workflows, ledger, workbenchSessions, requestApproval, askUser, requestIndex, getAttachments }) {
+export function createXhyTools({ catalog, credStore, authService, http, workflows, ledger, workbenchSessions, requestApproval, askUser, requestIndex, getAttachments, allowSuperPrompt = true }) {
   const outSpec = { schema: { type: 'object', additionalProperties: true }, render: (_a, v) => compactText(v) };
   // C1, C10: only attach the two locally captured page images as DSH attachment references.
   function renderWorkflow(args, value) {
@@ -305,13 +305,13 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     },
     {
       name: 'xhy_auth',
-      description: '管理本机协会后台、超管与 MMS 申请人会话凭证（绝不输出令牌或密码）。支持按关键词过滤会话(status)、在线核验(verify)、超管弹窗更新(prompt_super)、用已保存会话打开或切回协会后台(open_admin)、协会/MMS 可见窗口重登(login_admin/login_mms；login_admin 自动尝试滑块，未通过时人工完成，通过后自动超管取码并保存)。',
+      description: '管理本机协会后台、超管与 MMS 申请人会话凭证（绝不输出令牌或密码）。支持按关键词过滤会话(status)、在线核验(verify)、' + (allowSuperPrompt ? '在 Harness 中更新超管凭证(prompt_super)、' : '') + '用已保存会话打开或切回协会后台(open_admin)、协会/MMS 可见窗口重登(login_admin/login_mms；login_admin 自动尝试滑块，未通过时人工完成，通过后自动超管取码并保存)。',
       parameters: {
         type: 'object',
         additionalProperties: false,
         required: ['action'],
         properties: {
-          action: { type: 'string', enum: ['status', 'verify', 'prompt_super', 'open_admin', 'login_admin', 'login_mms', 'save_mobile'] },
+          action: { type: 'string', enum: ['status', 'verify', ...(allowSuperPrompt ? ['prompt_super'] : []), 'open_admin', 'login_admin', 'login_mms', 'save_mobile'] },
           query: { type: 'string', description: 'status 时按协会名或 shId 模糊过滤，避免上下文灌水' },
           shId: { type: 'string' },
           chamber: { type: 'string', description: 'login_admin 时必填协会全称' },
@@ -345,8 +345,8 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
           await http.verifyAdminOnline(ctx.session, { onExpired: ctx.onExpired, target: ctx.target, signal: exec?.signal });
           return { ok: true, valid: true, identity: ctx.target };
         }
-        if (a.action === 'prompt_super') {
-          const saved = authService.updateSuperSession();
+        if (allowSuperPrompt && a.action === 'prompt_super') {
+          const saved = await authService.updateSuperSession({ signal: exec?.signal });
           return { ok: true, message: '超管凭证已加密保存。', ...saved };
         }
         if (a.action === 'save_mobile') {
@@ -354,14 +354,14 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
           return { ok: true, maskedMobile: credStore.saveDefaultMobile(a.mobile) };
         }
         if (a.action === 'open_admin') {
-          return authService.openAdmin(withDefaultAssociation(a, defaultAssociation(exec), 'admin'));
+          return authService.openAdmin(withDefaultAssociation(a, defaultAssociation(exec), 'admin'), { signal: exec?.signal });
         }
         if (a.action === 'login_admin') {
           const { chamber, shId, branchId, adminId, mobile } = withDefaultAssociation(a, defaultAssociation(exec), 'admin');
-          return authService.loginAdmin({ chamber, shId, branchId, adminId, mobile });
+          return authService.loginAdmin({ chamber, shId, branchId, adminId, mobile }, { signal: exec?.signal });
         }
         if (a.action === 'login_mms') {
-          return authService.loginMms({ shId: a.shId || defaultAssociation(exec)?.shId, mobile: a.mobile });
+          return authService.loginMms({ shId: a.shId || defaultAssociation(exec)?.shId, mobile: a.mobile }, { signal: exec?.signal });
         }
         throw new Error(`不支持的认证动作：${a.action}`);
       }),

@@ -6,6 +6,9 @@ window.__ModuleLoader__.load({
     const exports = module.exports;
     const React = require('react');
     const { createElement: h, useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore } = React;
+    const { Modal, Input, Button } = require('@deepseek-ai/dsh-client-ui-primitives/client');
+    const DIALOG_ROUTE = '/auth/dialogs';
+    let dialogWindow;
     const API_BASE = '/api/xhy-admin';
     const WORKBENCH_ID = 'xhy-admin';
     const WORKBENCH_TITLE = '协会易工作台';
@@ -29,6 +32,90 @@ window.__ModuleLoader__.load({
       const data = await res.json().catch(() => ({ error: '非 JSON 响应' }));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       return data;
+    }
+
+    // C1, C6: the overlay stays mounted when the sidebar is closed. Answers never enter chat or React state.
+    function AuthDialogs() {
+      const [question, setQuestion] = useState(null);
+      useEffect(() => {
+        const stream = new EventSource(API_BASE + DIALOG_ROUTE);
+        stream.onmessage = event => {
+          const data = JSON.parse(event.data);
+          if (data.windowId) dialogWindow = data.windowId;
+          else if (data.closed) setQuestion(current => current?.id === data.closed ? null : current);
+          else if (data.id) setQuestion(data);
+        };
+        stream.onerror = () => {
+          dialogWindow = undefined;
+          setQuestion(null);
+        };
+        return () => {
+          dialogWindow = undefined;
+          stream.close();
+        };
+      }, []);
+      return question && h(AuthDialog, { key: question.id, question });
+    }
+
+    function AuthDialog({ question }) {
+      const input = useRef(null);
+      const submitting = useRef(false);
+      const [error, setError] = useState('');
+      const [busy, setBusy] = useState(false);
+      const { id, kind, chamber, shId, defaultMobileHint } = question;
+      const isSuper = kind === 'super';
+
+      async function answer(action) {
+        if (submitting.current) return;
+        const value = action === 'submit' ? input.current.value.trim() : undefined;
+        if (action === 'submit' && (isSuper ? !value || /^Bearer$/i.test(value) : !/^1\d{10}$/.test(value))) {
+          setError(isSuper ? '请粘贴完整的超管授权凭证。' : '请输入 11 位登录手机号。');
+          input.current.focus();
+          return;
+        }
+        submitting.current = true;
+        setBusy(true);
+        input.current.value = '';
+        try {
+          await api(DIALOG_ROUTE, {
+            method: 'POST', redirect: 'error',
+            headers: { 'Content-Type': 'application/json', 'X-XHY-Window': dialogWindow },
+            body: JSON.stringify({ id, action, value }),
+          });
+        } catch {
+          submitting.current = false;
+          setBusy(false);
+          setError('提交未完成，请重新输入或取消。');
+        }
+      }
+
+      const cancel = () => answer('cancel');
+      const submit = () => answer('submit');
+      return h(Modal, {
+        open: true, title: isSuper ? '更新超管凭证' : '确认登录手机号', closeLabel: '关闭', onClose: cancel,
+        description: isSuper ? '凭证将加密保存在本机，并用于同步协会名单。'
+          : chamber + (shId ? '（协会编号 ' + shId + '）' : ''),
+        footer: h(React.Fragment, null,
+          h(Button, { disabled: busy, onClick: cancel }, '取消'),
+          defaultMobileHint && h(Button, { disabled: busy, variant: 'outline', onClick: () => answer('default') }, '使用默认号码'),
+          h(Button, { disabled: busy, variant: 'primary', onClick: submit }, isSuper ? '加密保存' : '使用输入号码')),
+      },
+        defaultMobileHint && h('div', { style: { marginBottom: 10 } }, '默认号码 ' + defaultMobileHint),
+        h(Input, {
+          ref: input, type: isSuper ? 'password' : 'tel', 'data-modal-autofocus': true,
+          'aria-label': isSuper ? '超管授权凭证' : '登录手机号',
+          placeholder: isSuper ? '粘贴超管授权凭证' : defaultMobileHint ? '或输入该协会的其他手机号' : '输入 11 位登录手机号',
+          autoComplete: isSuper ? 'new-password' : 'off', spellCheck: false, disabled: busy,
+          onChange: () => setError(''),
+          onKeyDown: event => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              void submit();
+            }
+          },
+        }),
+        error && h('div', { role: 'alert', style: { marginTop: 8 } }, error),
+      );
     }
 
     function createWorkbenchPreference() {
@@ -377,7 +464,9 @@ window.__ModuleLoader__.load({
         authInFlight.current = true;
         setAuthStatus({ pending: true, tone: 'accent', text: pending });
         try {
-          const result = await api(route, { method: 'POST', ...options });
+          const result = await api(route, {
+            method: 'POST', ...options, headers: { ...options?.headers, 'X-XHY-Window': dialogWindow || 'disconnected' },
+          });
           if (result.identity && ['logged_in', 'opened', 'focused'].includes(result.status)) {
             const newlyLoggedIn = route === '/auth/login-directory';
             setOverview(current => current && ({
@@ -401,7 +490,7 @@ window.__ModuleLoader__.load({
 
       function onPromptSuper() {
         return runAuth('/auth/prompt-super', undefined, {
-          pending: '请在系统弹窗中输入超管授权凭证。',
+          pending: '请在 Harness 中输入超管授权凭证。',
           success: '超管凭证已更新。',
           failure: '超管更新未完成',
         });
@@ -910,6 +999,10 @@ window.__ModuleLoader__.load({
         ctx.slots.register({ name: 'shell.overlay', id: 'xhy-workbench-auto-open' },
           () => h(KeepWorkbenchOpen, { sidebar: ctx.sidebarRight, preference }))
       ), 'xhy-admin: workbench session listener');
+
+      ctx.effect(() => ctx.slots.inject('shell.overlay', () =>
+        ctx.slots.register({ name: 'shell.overlay', id: 'xhy-auth-dialogs' }, AuthDialogs)
+      ), 'xhy-admin: login dialogs');
 
       ctx.effect(() => ctx.slots.inject('conversation.input.dock', () =>
         ctx.slots.register({ name: 'conversation.input.dock', id: 'xhy-workbench-association', order: 20 }, ConversationAssociation)
