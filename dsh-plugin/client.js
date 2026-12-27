@@ -1,4 +1,4 @@
-// C1: DeepSeek Harness ModuleLoader client panel for sessions, credential refresh, catalog lookup, and snapshots.
+// C1: DeepSeek Harness ModuleLoader client panel for association sessions and credential settings.
 window.__ModuleLoader__.load({
   id: 'shanghuiyi-admin-tools',
   factory: require => {
@@ -18,15 +18,6 @@ window.__ModuleLoader__.load({
     const SESSION_PAGE_SIZE = 30;
     // C22: only the conversation created from the card inherits the list position.
     const pendingListPositions = new Map();
-    const VIEWS = [['sessions', '已保存会话'], ['catalog', '接口搜索'], ['snapshots', '改前快照']];
-    const EMPTY_RESULTS = { items: null, pending: false, error: '' };
-    const OPERATION_EFFECTS = {
-      read: ['只读', 'success'],
-      reversible: ['可逆修改', 'accent'],
-      irreversible: ['不可逆操作', 'danger'],
-      unknown: ['影响待确认', 'warning'],
-    };
-
     async function api(route, options) {
       const res = await fetch(API_BASE + route, { credentials: 'same-origin', ...options });
       const data = await res.json().catch(() => ({ error: '非 JSON 响应' }));
@@ -273,16 +264,6 @@ window.__ModuleLoader__.load({
       return null;
     }
 
-    async function readResults(route, setResult, errorLabel) {
-      setResult(current => ({ ...current, pending: true, error: '' }));
-      try {
-        const result = await api(route);
-        setResult({ items: result.items || [], pending: false, error: '' });
-      } catch (e) {
-        setResult(current => ({ ...current, pending: false, error: `${errorLabel}：${e.message}` }));
-      }
-    }
-
     function Badge({ tone, children }) {
       return h('span', { className: 'xhy-workbench-badge', 'data-tone': tone }, children);
     }
@@ -362,7 +343,7 @@ window.__ModuleLoader__.load({
       const status = unlogged ? '未登录' : reauthRequired ? '需重新登录' : expired ? '已过期' : '有效';
       const action = unlogged ? '登录' : needsLogin ? '重新登录' : '打开或切回';
       const tone = unlogged ? undefined : needsLogin ? 'warning' : 'success';
-      return h('li', { className: 'xhy-workbench-card xhy-workbench-row xhy-workbench-session', 'data-can-open': canOpen || undefined },
+      return h('li', { className: 'xhy-workbench-card xhy-workbench-session', 'data-can-open': canOpen || undefined },
         h('h3', null, h('button', {
           type: 'button', className: 'xhy-workbench-session-name', disabled,
           title: `点击${action}协会后台`, 'aria-label': `${action}${name}后台${details ? `（${details}）` : ''}`,
@@ -391,40 +372,9 @@ window.__ModuleLoader__.load({
       );
     }
 
-    function CatalogItem({ item }) {
-      const [label, tone] = OPERATION_EFFECTS[item.effect] || OPERATION_EFFECTS.unknown;
-      return h('li', { className: 'xhy-workbench-card xhy-workbench-row' },
-        h('div', { className: 'xhy-workbench-heading' }, h('h3', null, item.id), h(Badge, { tone }, label)),
-        item.summary && h('p', null, item.summary),
-        h('code', null, [item.service, item.method, item.path].filter(Boolean).join(' ')),
-      );
-    }
-
-    function SnapshotItem({ item }) {
-      const date = new Date(item.createdAt);
-      const time = Number.isNaN(date.valueOf()) ? item.createdAt : date.toLocaleString('zh-CN', { hour12: false });
-      return h('li', { className: 'xhy-workbench-card xhy-workbench-row' },
-        h('div', { className: 'xhy-workbench-heading' },
-          h('h3', null, item.chamberName || `协会 ${item.shId}`),
-          h('time', { dateTime: item.createdAt, className: 'xhy-workbench-muted' }, time),
-        ),
-        h('code', null, item.routePath),
-        h('span', { className: 'xhy-workbench-muted' }, item.snapshotId),
-      );
-    }
-
-    function ResultList({ result, itemView, itemKey, pendingText, emptyText }) {
-      if (result.pending) return h(Message, null, pendingText);
-      if (result.error) return h(Message, { tone: 'danger' }, result.error);
-      if (!result.items) return null;
-      if (!result.items.length) return h(Message, null, emptyText);
-      return h('ul', { className: 'xhy-workbench-list' }, result.items.map(item => h(itemView, { key: item[itemKey], item })));
-    }
-
     function XhyWorkbench({ sessionId, sidebar, uiWorkspace, visible }) {
       const scrollPane = useRef(null);
       const position = pendingListPositions.get(sessionId);
-      const [view, setView] = useState('sessions');
       const [overview, setOverview] = useState(null);
       const [refreshing, setRefreshing] = useState(true);
       const [refreshError, setRefreshError] = useState('');
@@ -432,9 +382,6 @@ window.__ModuleLoader__.load({
       const [sessionOffset, setSessionOffset] = useState(position?.offset ?? 0);
       const [sessionMatches, setSessionMatches] = useState(null);
       const [directory, setDirectory] = useState(null);
-      const [query, setQuery] = useState('');
-      const [search, setSearch] = useState(EMPTY_RESULTS);
-      const [snapshots, setSnapshots] = useState(EMPTY_RESULTS);
       const [authStatus, setAuthStatus] = useState(null);
       const [mobileEditor, setMobileEditor] = useState(null);
       const [openingSession, setOpeningSession] = useState(null);
@@ -506,7 +453,7 @@ window.__ModuleLoader__.load({
       const needsSessionPage = Boolean(sessionKeyword) || sessionOffset > 0;
       const revision = overview?.revision;
       useEffect(() => {
-        if (view !== 'sessions' || !needsSessionPage || (!revision && !refreshError)) return;
+        if (!needsSessionPage || (!revision && !refreshError)) return;
         const controller = new AbortController();
         const timer = setTimeout(async () => {
           let result;
@@ -527,21 +474,7 @@ window.__ModuleLoader__.load({
           clearTimeout(timer);
           controller.abort();
         };
-      }, [sessionId, view, needsSessionPage, sessionKeyword, sessionOffset, revision, refreshError]);
-
-      function showView(next) {
-        setView(next);
-        if (next === 'snapshots' && !snapshots.pending) {
-          void readResults('/snapshots', setSnapshots, '加载快照失败');
-        }
-      }
-
-      function onSearch(event) {
-        event.preventDefault();
-        if (search.pending) return;
-        const params = new URLSearchParams({ q: query.trim(), limit: '12' });
-        void readResults(`/find?${params}`, setSearch, '搜索失败');
-      }
+      }, [sessionId, needsSessionPage, sessionKeyword, sessionOffset, revision, refreshError]);
 
       async function runAuth(route, options, { pending, success, failure }) {
         if (authInFlight.current) return;
@@ -642,12 +575,12 @@ window.__ModuleLoader__.load({
       const savedSessions = needsSessionPage ? (matchesCurrentQuery ? sessionMatches.result : null) : overview?.admin;
       useLayoutEffect(() => {
         if (!position) return;
-        if (view === 'sessions' && position.query === sessionQuery && position.offset === sessionOffset) {
+        if (position.query === sessionQuery && position.offset === sessionOffset) {
           if (!visible || !savedSessions?.items) return;
           scrollPane.current.scrollTop = position.scrollTop;
         }
         pendingListPositions.delete(sessionId);
-      }, [sessionId, position, visible, view, sessionQuery, sessionOffset, savedSessions]);
+      }, [sessionId, position, visible, sessionQuery, sessionOffset, savedSessions]);
       const sessions = savedSessions?.items?.slice(0, SESSION_PAGE_SIZE) || [];
       const sessionTotal = overview?.admin?.savedTotal ?? overview?.admin?.total;
       const matchingTotal = savedSessions?.total ?? 0;
@@ -696,13 +629,8 @@ window.__ModuleLoader__.load({
           h(Message, { tone: 'warning' }, directory.error),
           h('button', { type: 'button', className: 'xhy-workbench-button', onClick: retryDirectorySync }, '重试同步'),
         ),
-        h('div', { className: 'xhy-workbench-views', role: 'group', 'aria-label': '工作台视图' },
-          VIEWS.map(([id, label]) => h('button', {
-            key: id, type: 'button', 'aria-pressed': id === view, onClick: () => showView(id),
-          }, label)),
-        ),
-        view === 'sessions' && h('section', { 'aria-label': '已保存会话', className: 'xhy-workbench-view' },
-          h('div', { className: 'xhy-workbench-search xhy-workbench-association-search', role: 'search', 'aria-label': '搜索已保存会话' },
+        h('section', { 'aria-label': '已保存会话', className: 'xhy-workbench-view' },
+          h('div', { className: 'xhy-workbench-association-search', role: 'search', 'aria-label': '搜索已保存会话' },
             h('svg', { viewBox: '0 0 24 24', width: 19, height: 19, fill: 'none', stroke: 'currentColor',
               strokeWidth: 2, strokeLinecap: 'round', 'aria-hidden': true },
               h('circle', { cx: 10.5, cy: 10.5, r: 7 }), h('path', { d: 'M16 16l5 5' })),
@@ -736,24 +664,6 @@ window.__ModuleLoader__.load({
               onOpenSession, onOpenAdmin, onEditMobile: setMobileEditor,
             }),
           )),
-        ),
-        view === 'catalog' && h('section', { 'aria-label': '接口搜索', className: 'xhy-workbench-view' },
-          h('form', { className: 'xhy-workbench-card xhy-workbench-overview', role: 'search', onSubmit: onSearch },
-            overview && h('span', { className: 'xhy-workbench-muted' }, `接口库 ${overview.catalogRelease || 'v' + overview.frontendVersion} · ${overview.catalogTotal} 项`),
-            h('div', { className: 'xhy-workbench-search' },
-              h('input', {
-                type: 'search', 'aria-label': '搜索协会易接口', placeholder: '如：高级会员、开票',
-                value: query, onChange: e => setQuery(e.target.value),
-              }),
-              h('button', {
-                type: 'submit', className: 'xhy-workbench-button', 'data-variant': 'primary', disabled: search.pending,
-              }, '搜索接口'),
-            ),
-          ),
-          h(ResultList, { result: search, itemView: CatalogItem, itemKey: 'id', pendingText: '正在搜索接口…', emptyText: '未找到匹配的接口。' }),
-        ),
-        view === 'snapshots' && h('section', { 'aria-label': '改前快照', className: 'xhy-workbench-view' },
-          h(ResultList, { result: snapshots, itemView: SnapshotItem, itemKey: 'snapshotId', pendingText: '正在读取快照…', emptyText: '暂无改前快照记录。' }),
         ),
       ));
     }
@@ -874,7 +784,6 @@ window.__ModuleLoader__.load({
         background: var(--xhy-card);
         box-shadow: 0 1px 2px rgb(15 23 42 / 5%);
       }
-      .xhy-workbench-overview { display: grid; gap: 10px; padding: 12px; }
       .xhy-workbench-heading {
         display: flex;
         flex-wrap: wrap;
@@ -936,15 +845,13 @@ window.__ModuleLoader__.load({
         corner-shape: round;
         background: currentColor;
       }
-      .xhy-workbench-button, .xhy-workbench-views > button {
+      .xhy-workbench-button {
         box-sizing: border-box;
         min-height: 32px;
         font: inherit;
         font-size: 12px;
         font-weight: 600;
         cursor: pointer;
-      }
-      .xhy-workbench-button {
         flex: none;
         padding: 5px 9px;
         border: 1px solid var(--xhy-line);
@@ -954,38 +861,15 @@ window.__ModuleLoader__.load({
       }
       .xhy-workbench-button:not(:disabled):hover { background: var(--xhy-field); border-color: var(--xhy-accent); }
       .xhy-workbench-button[data-variant="accent"] { background: var(--xhy-accent-bg); border-color: transparent; color: var(--xhy-accent); }
-      .xhy-workbench-button[data-variant="primary"] {
-        border-color: transparent;
-        background: linear-gradient(115deg, #205bd7, #4644c7);
-        color: white;
-      }
-      .xhy-workbench-button[data-variant="primary"]:not(:disabled):hover { background: linear-gradient(115deg, #164bbd, #3834af); }
       .xhy-workbench-button:disabled { cursor: default; opacity: .55; }
       .xhy-workbench :where(button, input):focus-visible { outline: 2px solid var(--xhy-accent); outline-offset: 2px; }
-      .xhy-workbench-views {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        border-bottom: 1px solid var(--xhy-line);
-      }
-      .xhy-workbench-views > button {
-        min-width: 0;
-        padding: 5px 2px 8px;
-        border: 0;
-        font-size: 13px;
-        background: transparent;
-        color: var(--xhy-muted);
-      }
-      .xhy-workbench-views > button:hover { background: var(--xhy-field); color: var(--xhy-ink); }
-      .xhy-workbench-views > button[aria-pressed="true"] {
-        color: var(--xhy-accent);
-        box-shadow: inset 0 -2px var(--xhy-accent);
-      }
       .xhy-workbench-pager { gap: 4px; }
       .xhy-workbench-pager .xhy-workbench-button { min-height: 27px; padding: 3px 8px; }
       .xhy-workbench-pager .xhy-workbench-muted { font-size: 12px; font-variant-numeric: tabular-nums; }
       .xhy-workbench-list { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
-      .xhy-workbench-row { display: grid; gap: 8px; padding: 10px 12px; }
       .xhy-workbench-session {
+        display: grid;
+        padding: 10px 12px;
         position: relative;
         isolation: isolate;
         grid-template-columns: minmax(0, 1fr) auto;
@@ -1048,21 +932,8 @@ window.__ModuleLoader__.load({
       @container (min-width: 430px) {
         .xhy-workbench-session { grid-template-areas: "name actions" "details actions" "mobile actions"; gap: 2px 12px; }
       }
-      .xhy-workbench-row code { color: var(--xhy-muted); font: 11px/1.5 Consolas, monospace; }
-      .xhy-workbench-search { display: flex; flex-wrap: wrap; gap: 8px; }
-      .xhy-workbench-search input {
-        min-width: 0;
-        min-height: 34px;
-        flex: 1 1 115px;
-        padding: 6px 9px;
-        border: 1px solid var(--xhy-line);
-        border-radius: 7px;
-        background: var(--xhy-field);
-        color: var(--xhy-ink);
-        font: inherit;
-      }
-      .xhy-workbench-search input::placeholder { color: var(--xhy-muted); opacity: 1; }
       .xhy-workbench-association-search {
+        display: flex;
         position: sticky;
         top: 0;
         z-index: 3;
@@ -1078,15 +949,19 @@ window.__ModuleLoader__.load({
       }
       .xhy-workbench-association-search input {
         box-sizing: border-box;
+        min-width: 0;
+        width: 100%;
         min-height: 42px;
         padding: 8px 12px 8px 40px;
         border: 1.5px solid color-mix(in srgb, var(--xhy-accent) 56%, var(--xhy-line));
         border-radius: 10px;
         background: var(--xhy-card);
+        color: var(--xhy-ink);
+        font: inherit;
         font-size: 14px;
         box-shadow: 0 2px 5px rgb(25 76 162 / 7%);
       }
-      .xhy-workbench-association-search input::placeholder { color: var(--xhy-muted); font-weight: 500; }
+      .xhy-workbench-association-search input::placeholder { color: var(--xhy-muted); opacity: 1; font-weight: 500; }
       .xhy-workbench-association-search input:focus {
         outline: none;
         border-color: var(--xhy-accent);
@@ -1131,7 +1006,7 @@ window.__ModuleLoader__.load({
           id: 'workbench',
           order: 36,
           title: () => WORKBENCH_TITLE,
-          description: () => '查看会话、搜索接口和改前快照',
+          description: () => '搜索协会、开启会话和管理登录凭证',
         }],
       }), 'xhy-admin: workbench tab type');
 

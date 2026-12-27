@@ -76,11 +76,14 @@ await desktop(async page => {
   if (!await panel.isVisible()) throw Error('C1: could not open workbench from sidebar');
   await panel.getByRole('button', { name: '刷新会话' }).click({ timeout: 6000 });
   await panel.getByText('暂无已保存的协会会话。').waitFor({ timeout: 10000 });
-  await panel.getByRole('button', { name: '接口搜索', exact: true }).click();
-  await panel.getByLabel('搜索协会易接口').fill('会员列表');
-  await panel.getByRole('button', { name: '搜索接口', exact: true }).click();
-  await panel.locator('li').first().waitFor({ timeout: 10000 });
-  console.log('C1 C21: opened workbench, refreshed empty profile, searched member list and saw results');
+  // C25: association search is available directly under the summary.
+  assert.equal(await panel.getByRole('button', { name: /^(已保存会话|接口搜索|改前快照)$/ }).count(), 0);
+  const search = panel.getByLabel('按协会名称搜索');
+  await search.fill('离线验收');
+  await panel.getByText('未找到匹配的协会会话。').waitFor({ timeout: 10000 });
+  await search.clear();
+  await panel.getByText('暂无已保存的协会会话。').waitFor({ timeout: 10000 });
+  console.log('C1 C21: opened workbench, refreshed empty profile and searched associations');
 
   // C1 C2 C6 T1: use the installed plugin in the real renderer. No secrets, model calls or SMS.
   await page.bringToFront();
@@ -162,7 +165,6 @@ await desktop(async page => {
   await defaultInput.fill('13900000001');
   await setup.getByRole('button', { name: '保存', exact: true }).click();
   await panel.getByText(hint, { exact: true }).waitFor();
-  await panel.getByRole('button', { name: '已保存会话', exact: true }).click();
   const card = panel.getByRole('listitem').filter({ hasText: chamber });
   const otherCard = panel.getByRole('listitem').filter({ hasText: other.name });
   const editNumber = card.getByRole('button', { name: /修改/ });
