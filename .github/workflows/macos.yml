@@ -52,6 +52,9 @@ jobs:
           sw_vers
           node -p "process.platform + ' ' + process.arch + ' ' + process.version"
       - name: C1 C2 C6 C24 验证钥匙串、Harness 登录交互和 MCP 凭证隔离
+        # C1: the regression suite builds many isolated catalog indexes in a single Node process.
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npm test
       - name: C1 C9 检查双平台安装包和 MCP 命令
         id: package
