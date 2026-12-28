@@ -182,6 +182,7 @@ export function createMcpServer({
   const baseTools = createXhyTools({
     ...runtime,
     allowSuperPrompt: false,
+    mcpSchema: true,
     workbenchSessions: { get: () => sessionAssociation },
     requestApproval,
     askUser,

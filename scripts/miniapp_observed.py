@@ -53,7 +53,7 @@ OPTIONAL = {
     'P209': '按协会加载从业机构地图，title 可选。',
     'P210': '无 tagId 时查询培训分类，有值时筛选课程。',
     'P217': '按当前用户加载我的课程，title 可选。',
-    'P218': '默认读取本人考试记录，id 可限定考试。',
+    'P218': '默认读取本人考试记录，id 限定考试。活动考试查看正式卷成绩时传 examinationType=1，有报名人编号时再传 signUserId。',
     'P220': '按当前协会加载考试列表，title 可选。',
     'P223': '按当前协会加载继续教育列表，title 可选。',
     'P229': '按当前协会加载投票列表，title 可选。',
@@ -187,7 +187,7 @@ CONTEXT = {
     'P096': ('P092', "wx.getStorageSync('signUser')", '本人报名和补考读取 signUser，添加人员或批量导入依赖缓存及回传。购码另由多人报名选定数量和票种。'),
     'P151': ('P009', 'currPage.route', '评论提交后读取上页路由刷新内容，须从被评论的文章、活动、供求或作品进入。'),
     'P192': ('P191', 'JSON.parse(decodeURIComponent(options.detail))', '详情完全由查询页序列化结果生成，不按编号回查。不把个人查询结果写入二维码。'),
-    'P257': ('P005', 'wx.$getHistoryPage()', '签名结果交给原表单、考试、签到或投票页。另有专用签名票据流程，不能生成通用码。'),
+    'P257': ('P005', 'wx.$getHistoryPage()', '签名结果交给原表单、考试、签到、投票或会议议事页。会议表决和会议纪要签字须从会议进入。另有专用签名票据流程，不能生成通用码。'),
     'P259': (None, 'wx.setStorageSync(storageKey, fileList)', '上传组件需要上游授权地址，表单按字段或来源读取回传文件。请回到原表单。'),
 }
 
@@ -227,7 +227,8 @@ RELATED = {
     'P180': [('components/icon-item/icon-item.js', 'addParamsUrl(item.pagePath, `id=${item.id}'), ('P180', 'if (!this.data.id) return')],
     'P192': [('P191', './detail/detail?detail=')],
     'P201': [('P201', "wx.getStorageSync('registrationOutlinePageFormAnswers')")],
-    'P257': [('P257', "scene.startsWith('sq_')")],
+    'P257': [('P257', "scene.startsWith('sq_')"), ('P289', "scene === 'minutes' ? 'meetingMinutes' : 'meetingVote'"),
+             ('P257', 'page.onMeetingSignPic(url, this.data.sourceType)')],
     'P258': [('P258', 'if (!formId && processId)')],
     'P259': [('components/aboutForm/uploader-file/uploader-file.js', 'uploadFile/uploadFile?webUrl=')],
     'P262': [('components/icon-item/icon-item.js', 'wxStoreHome/wxStoreHome?wxStoreAppId=')],

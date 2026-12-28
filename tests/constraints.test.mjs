@@ -57,9 +57,12 @@ test('C1 C13 C16: all registered native routes are searchable without a session,
     all.push(...page.items);
     offset = page.nextOffset;
   } while (offset);
-  assert.equal(all.length, 288);
-  assert.equal(new Set(all.map(p => p.route)).size, 288);
-  assert.deepEqual(['page', 'relay', 'placeholder'].map(kind => all.filter(p => p.kind === kind).length), [272, 14, 2]);
+  assert.equal(all.length, 289);
+  assert.equal(new Set(all.map(p => p.route)).size, 289);
+  assert.deepEqual(['page', 'relay', 'placeholder'].map(kind => all.filter(p => p.kind === kind).length), [273, 14, 2]);
+  const original = all.slice(0, 288).map(({ id, route }) => [id, route]);
+  assert.equal(createHash('sha256').update(JSON.stringify(original)).digest('hex'),
+    '878c9cab8b2d88d6e1fba1c2a0c59395883b38364944f64a547388481e6077a3');
   for (const row of all) {
     const exact = (await lookup(row.route)).items;
     assert.equal(exact.length, 1);
@@ -75,6 +78,7 @@ test('C1 C13 C16: all registered native routes are searchable without a session,
   assert.ok((await lookup('tagId')).items.some(item => item.id === 'P149'));
   for (const [query, expected] of [
     ['查电子会刊列表页的小程序路径', 'workflow.miniapp.resolve_page'],
+    ['查询会议议事的小程序路径', 'workflow.miniapp.resolve_page'],
     ['找投票评选中指定题目的页面路径', 'workflow.miniapp.resolve_page'],
     ['查投票选项路径，不生成二维码', 'workflow.miniapp.resolve_page'],
     ['查询投票评选下的题目和选项', 'questionnaire.questionsWithOptions'],
@@ -323,7 +327,7 @@ test('C1 C13 C16: all 95 reviewed pages expose the native evidence and their ind
 test('C1 C13 C16: separate the original 193 pages, actual reads, conditions, forwarded and caller-only keys', async () => {
   const find = createXhyTools({ catalog: createCatalogIndex() }).find(tool => tool.name === 'xhy_find');
   const lookup = async args => JSON.parse(await find.execute({ mode: 'miniapp', ...args }));
-  assert.equal((await lookup({ entryMode: 'reviewed' })).total, 288);
+  assert.equal((await lookup({ entryMode: 'reviewed' })).total, 289);
   const group = { entryGroup: 'observed' };
   const batch = await lookup(group);
   assert.equal(batch.total, 193);
@@ -333,7 +337,7 @@ test('C1 C13 C16: separate the original 193 pages, actual reads, conditions, for
   }
   const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/miniapp-pages.json'), 'utf8'));
   const stats = data.nativeReview.groups.observed;
-  assert.deepEqual([stats.addedPages, stats.addedFields, stats.forwardedPages, stats.forwardedFields], [34, 120, 3, 4]);
+  assert.deepEqual([stats.addedPages, stats.addedFields, stats.forwardedPages, stats.forwardedFields], [35, 122, 3, 4]);
   for (const { id, route, entryReview, kind, params, required, optional } of data.pages) {
     assert.ok(entryReview.evidence.some(loc => loc.startsWith('mina/' + route + '.js:')), id);
     const keys = [...new Set([...(required || []), ...optional, ...(entryReview.conditional || []), ...(entryReview.scanOnly || [])])];
@@ -346,6 +350,13 @@ test('C1 C13 C16: separate the original 193 pages, actual reads, conditions, for
   const page = async query => (await lookup({ ...group, query })).items[0];
   assert.deepEqual((await page('P004')).entryReview.callerOnly, ['categorySn']);
   assert.deepEqual((await page('P057')).optional, ['messageId']);
+  const exams = await page('P218');
+  for (const key of ['signUserId', 'examinationType']) assert.ok(exams.optional.includes(key));
+  for (const source of ['examBefore.js', 'activity-btn.js']) {
+    const links = exams.links.filter(link => link.source.includes(source) && link.params.includes('examinationType'));
+    assert.deepEqual(links.map(link => link.params), [['id', 'examinationType'], ['id', 'examinationType', 'signUserId']]);
+    assert.ok(links.every(link => link.fixed.examinationType === '1'));
+  }
   assert.deepEqual((await page('P077')).required, ['refForm', 'recordId']);
   assert.ok((await page('P167')).params.includes('receiverId'));
   assert.ok((await page('P238')).params.includes('executorId'));
@@ -356,6 +367,52 @@ test('C1 C13 C16: separate the original 193 pages, actual reads, conditions, for
     assert.match((await page(query)).sourceNotice, /未找到直接跳转/);
   }
   assert.equal((await page('P113')).sourceNotice, undefined);
+});
+
+test('C1 C4 C13 C16 C17: meeting entry preserves the scanner, separates identifiers and checks the association before issuing codes', async t => {
+  const route = 'package-meeting/pages/entry/entry';
+  const { runtime, calls, run, generate } = miniappFixture(t, ({ path }) => {
+    if (path === '/admin/homeIcon/list') return [];
+    if (path === '/superAdmin/chamber/getWxCode') return 'https://pcweb.shanghuiyidisk.com/shy/101/qrCode/meeting.jpg';
+    if (path.endsWith('/meeting.jpg')) return new Response(null, { status: 404 });
+    throw new Error('unexpected request');
+  });
+  const find = createXhyTools(runtime).find(tool => tool.name === 'xhy_find');
+  const lookup = async args => JSON.parse(await find.execute({ mode: 'miniapp', ...args }));
+  const added = await lookup({ entryGroup: 'added' });
+  assert.equal(added.total, 1);
+  const [page] = added.items;
+  assert.equal(page.id, 'P289');
+  assert.equal(page.label, '会议议事');
+  assert.equal(page.route, route);
+  assert.equal((await lookup({ query: '会议议事' })).items[0].id, page.id);
+  assert.deepEqual(page.entryReview.scanOnly, ['q', 'scene']);
+  assert.deepEqual(page.optional.slice().sort(), ['code', 'id', 'meetingCode', 'meetingId', 'meeting_code', 'meeting_id']);
+  for (const key of page.optional) {
+    const value = /code/i.test(key) ? 'M-52' : '52';
+    const result = await run({ pageId: page.id, pageParams: { [key]: value }, offline: true });
+    assert.equal(result.path, route + '?' + key + '=' + value);
+    assert.equal(result.ready, false);
+  }
+  assert.equal(calls.length, 0);
+  for (const key of page.entryReview.scanOnly) {
+    await assert.rejects(run({ pageId: page.id, pageParams: { [key]: '52' } }), /普通页面/);
+  }
+  const mixed = await generate({ pageId: page.id, pageParams: { meetingId: 52, meetingCode: 'M-53' } });
+  assert.equal(mixed.generated, false);
+  assert.match(mixed.message, /仅提供一个/);
+  for (const pageParams of [{ meetingCode: 'M-52' }, { meetingId: 52 }]) {
+    const unverified = await generate({ pageId: page.id, pageParams });
+    assert.equal(unverified.generated, false);
+    assert.match(unverified.message, /尚未在该协会核实/);
+    await assert.rejects(runtime.http.executeWrite({ op: 'super.chamber.getWxCode', shId: '101', params: { path: unverified.path } }));
+  }
+  assert.ok(calls.every(c => c.path === '/admin/homeIcon/list'));
+  assert.equal((await run({ query: '会议议事' })).ready, true);
+  const result = await generate({ path: route + '.html' });
+  assert.equal(result.generated, true);
+  assert.equal(result.path, route);
+  assert.deepEqual(calls.filter(c => c.path.endsWith('/getWxCode')).map(c => c.params.path), [route]);
 });
 
 test('C4 C5 C6 C16: validate conditional parameters, scan-only, handoff and association icon entries', async t => {
@@ -1174,7 +1231,7 @@ test('C1: xhy_find delivers complete, same-version domain tables and separate ca
     ...(e.keywords?.length ? [e.keywords.map(strip).join('、')] : [])].join('\t')));
 });
 
-test('C1, C6: only the registered Agent step sends one complete index, including after compaction and retry', async () => {
+test('C1, C5, C6: only the registered Agent step sends one complete index, including after compaction and retry', async () => {
   const catalog = createCatalogIndex();
   const index = catalog.getFullIndex();
   const listeners = new Map();
@@ -1304,6 +1361,97 @@ test('C1, C6: only the registered Agent step sends one complete index, including
   verify(right.request(), send);
   assert.equal(sends, 7);
   assert.match(await find.execute({ domain: 'activity' }), /^mode=domain/);
+
+  const finish = listeners.get('agent/request-finish');
+  const event = { agent: left.agent, turn: 1, step: 2, signal: left.signal };
+  const error = { ...event, reason: { kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED' } } };
+  const cutoff = { ...event, reason: { kind: 'max-tokens', maxTokens: 1024 } };
+  const checkRestored = () => {
+    assertIndex(left);
+    assert.equal(left.history.filter(m => m.content[0].text === original.content[0].text).length, 1);
+  };
+  let decisions = 0;
+  assert.equal(await finish({ ...event, reason: { kind: 'completed' } }, async () => { decisions++; }), undefined);
+  assert.equal(decisions, 1);
+  assert.equal(sends, 7);
+  const immediate = await finish(error, async () => {
+    left.history.length = 0;
+    return { kind: 'retry' };
+  });
+  assert.equal(immediate.kind, 'retry');
+  checkRestored();
+  await finish(error, async () => ({ kind: 'retry' }));
+  checkRestored();
+
+  let compacted = 0;
+  const deferred = await finish(cutoff, async () => ({
+    kind: 'retry',
+    async beforeResend() {
+      compacted++;
+      left.history.length = 0;
+    },
+  }));
+  assert.equal(compacted, 0);
+  assert.equal(deferred.kind, 'retry');
+  await deferred.beforeResend();
+  assert.equal(compacted, 1);
+  checkRestored();
+  measured = 190_000;
+  const resized = left.request();
+  resized.maxTokens = 16_000;
+  await Array.fromAsync(verify(resized, send));
+  assert.equal(sends, 8);
+  const cancelled = new AbortController();
+  const aborted = await finish({ ...cutoff, signal: cancelled.signal }, async () => ({
+    kind: 'retry', async beforeResend() { left.history.length = 0; cancelled.abort(); },
+  }));
+  await assert.rejects(aborted.beforeResend(), { name: 'AbortError' });
+  assert.equal(left.history.length, 0);
+  const stale = await finish(cutoff, async () => ({ kind: 'retry', async beforeResend() { left.end(2); } }));
+  await stale.beforeResend();
+  assert.equal(left.history.length, 0);
+  assert.equal(sends, 8);
+});
+
+test('C1, C5: all Harness inputs fit the PTC schema subset and enforce bounds before dispatch', async () => {
+  const calls = [];
+  const tools = createXhyTools({
+    catalog: createCatalogIndex(),
+    http: {
+      executeRead: async args => { calls.push(args.maxItems); return {}; },
+      executeWrite: async args => { calls.push(args.params); return {}; },
+    },
+    credStore: { listAdmin: args => { calls.push(args.limit); return {}; } },
+  });
+  const [find, read, write, auth] = tools;
+  const checkSchema = schema => {
+    for (const key of Object.keys(schema)) {
+      assert.ok(['type', 'oneOf', 'description', 'properties', 'additionalProperties', 'required', 'enum', 'items'].includes(key), key);
+    }
+    for (const member of Object.values(schema.properties ?? {})) checkSchema(member);
+    if (schema.items) checkSchema(schema.items);
+    for (const variant of schema.oneOf ?? []) checkSchema(variant);
+  };
+  assert.equal(tools.length, 5);
+  for (const tool of tools) {
+    assert.equal(tool.parameters.type, 'object');
+    assert.ok(Object.keys(tool.parameters.properties).length);
+    checkSchema(tool.parameters);
+  }
+  assert.deepEqual(write.parameters.properties.params.oneOf.map(v => v.type), ['object', 'array']);
+  for (const limit of [0, 16, 1.5, '1']) await assert.rejects(find.execute({ limit }), /limit/);
+  await assert.rejects(find.execute({ mode: 'miniapp', offset: -1 }), /offset/);
+  assert.match(await find.execute({ ops: [' '] }), /^用法/);
+  for (const maxItems of [-1, 201, 0.5]) await assert.rejects(read.execute({ maxItems }), /maxItems/);
+  for (const limit of [0, 51]) await assert.rejects(auth.execute({ action: 'status', kind: 'admin', limit }), /limit/);
+  for (const params of [null, 'bad', [1], [{}, null], [[]]]) await assert.rejects(write.execute({ params }), /params/);
+  assert.deepEqual(calls, []);
+  await read.execute({ maxItems: 0 });
+  await read.execute({ maxItems: 200 });
+  await auth.execute({ action: 'status', kind: 'admin', limit: 50 });
+  await write.execute({ params: { id: 1 } });
+  await write.execute({ params: [{ id: 1 }, { id: 2 }] });
+  assert.deepEqual(calls, [0, 200, 50, { id: 1 }, [{ id: 1 }, { id: 2 }]]);
 });
 
 test('C1: self-contained catalog, lossless tool contracts, multipart upload, single-level stats, and workflow signature alignment', async () => {
@@ -1534,6 +1682,72 @@ test('C4, C5, C15: workbench titles use the saved name and local YYMMDD-HHmmss, 
   const opened = await sessions.open(card, host);
   assert.equal(sessions.get(opened.sessionId).shId, card.shId);
   assert.equal(created, 5);
+});
+
+test('C1, C4: Harness 0.3 paths and 0.4 environments preserve workspace ownership and isolate blank drafts', async () => {
+  const { dir, stateDir } = makeTempEnv();
+  const sessions = createWorkbenchSessions({
+    stateDir, credStore: { resolveAdminSession: () => ({ session: { chamberName: '测试协会' } }) },
+  });
+  const sourceSessionId = 'source';
+  const card = { sourceSessionId, shId: '101', branchId: '0', adminId: '11' };
+  const other = path.join(dir, '另一个目录');
+  const primary = { id: 'main', defaultEnvironmentId: 'env-main', sessionIds: [] };
+  const secondary = { id: 'other', defaultEnvironmentId: 'env-other', sessionIds: [] };
+  const workspaces = [secondary, primary];
+  const directories = new Map([['env-main', dir], ['env-other', other]]);
+  const requests = [];
+  const items = [];
+  const host = {
+    sessions: new Map([[sourceSessionId, { header: { cwd: dir } }]]),
+    workspaceRegistry: {
+      environments: { mainDirectory: id => directories.get(id) },
+      list: () => workspaces, get: id => workspaces.find(ws => ws.id === id), archivedSessionIds: [],
+    },
+    sessionController: {
+      async create(request) {
+        requests.push(request);
+        return { sessionId: request.sessionId ?? `session-245ff7c8-8899-4199-9840-ae9284b6efc${requests.length}` };
+      },
+      async rename() {},
+      async list() { return { items }; },
+    },
+  };
+  const { sessionId } = await sessions.open(card, host);
+  assert.deepEqual(requests.at(-1), { workspaceId: 'main' });
+  assert.equal(sessions.get(sessionId).shId, card.shId);
+  directories.set('env-other', dir);
+  primary.sessionIds.push(sourceSessionId);
+  await sessions.open(card, host);
+  assert.deepEqual(requests.at(-1), { workspaceId: 'main' });
+  primary.sessionIds.pop();
+  await sessions.open(card, host);
+  assert.deepEqual(requests.at(-1), { cwd: dir });
+  directories.set('env-main', other);
+  directories.set('env-other', other);
+  await sessions.open(card, host);
+  assert.deepEqual(requests.at(-1), { cwd: dir });
+  primary.sessionIds.push(sourceSessionId);
+  await sessions.open(card, host);
+  assert.deepEqual(requests.at(-1), { workspaceId: 'main' });
+
+  const oldDraft = 'session-245ff7c8-8899-4199-9840-ae9284b6efca';
+  const newDraft = 'session-245ff7c8-8899-4199-9840-ae9284b6efcb';
+  primary.sessionIds.push(sessionId, oldDraft, newDraft);
+  items.push({ sessionId, cwd: other, blank: true }, { sessionId: oldDraft, cwd: dir, blank: true },
+    { sessionId: newDraft, cwd: other, blank: true });
+  const restore = sessions.protectOrdinaryDrafts(host);
+  try {
+    const result = await host.sessionController.create({ workspaceId: primary.id, sessionId });
+    assert.equal(result.sessionId, newDraft);
+    assert.equal(sessions.get(result.sessionId), undefined);
+  } finally {
+    restore();
+  }
+  workspaces.splice(0, workspaces.length, { id: 'legacy', path: dir, sessionIds: [] });
+  delete host.workspaceRegistry.environments;
+  await sessions.open(card, host);
+  assert.deepEqual(requests.at(-1), { workspaceId: 'legacy' });
 });
 
 test('C1, C4, C6, C15, C20: an effective card starts an isolated session in its workspace with only its exact identity as the default', async () => {
@@ -4304,6 +4518,12 @@ test('C1, C9: MCP stdio CLI boots cleanly, exposes self-contained 5 tools, and s
       ['xhy_find', 'xhy_read', 'xhy_write', 'xhy_auth', 'xhy_workflow'],
     );
     const authTool = list.result.tools.find(t => t.name === 'xhy_auth');
+    assert.equal(authTool.inputSchema.properties.limit.maximum, 50);
+    const findProps = list.result.tools.find(t => t.name === 'xhy_find').inputSchema.properties;
+    assert.equal(findProps.offset.minimum, 0);
+    assert.equal(findProps.ops.minItems, 1);
+    assert.equal(findProps.ops.items.minLength, 1);
+    assert.equal(list.result.tools.find(t => t.name === 'xhy_read').inputSchema.properties.maxItems.maximum, 200);
     assert.ok(authTool.inputSchema.properties.action.enum.includes('set_default'));
     assert.ok(authTool.inputSchema.properties.action.enum.includes('clear_default'));
 

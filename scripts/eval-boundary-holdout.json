@@ -1,0 +1,26 @@
+{
+  "description": "C4, C13：独立复核操作范围，使用前 396 题没有测试的 20 个目标。",
+  "related": [],
+  "other": [
+    ["我想找上次新建的那个广告位，查下它的详情", "adSpace.detail"],
+    ["把这几个在线课堂一起下线，暂时先别开放了", "onlineClassroom.batchUpdateOnline"],
+    ["这次选举的候选人资料变了，替我保存一下这个候选对象", "election.saveElectionSubject"],
+    ["帮我把这场选举的人员限制打开，只让指定的人参加", "election.updateIsLimitUser"],
+    ["本轮专家抽签里有位受邀专家的处理状态要改一下", "expertExtract.updateStatus"],
+    ["看看我们现在的协会服务费用都有哪些分类", "fee.feeTypes"],
+    ["知识竞赛第二轮的考试信息设错了，帮我修改这一轮考试", "knowledgeRace.updateRaceExamination"],
+    ["这次知识竞赛不用在前台展示了，先下线", "knowledgeRace.updateRacePublishStatus"],
+    ["我想看一下本场会议的座位列表，连空位也列出来", "meetingSeat.seatList"],
+    ["新加个供求信息的分类标签，给大家发布用", "supplyTag.add"],
+    ["帮我翻一下我之前提交的 OA 申请，有哪些记录", "oa.apply.getMyApply"],
+    ["这笔 OA 表单申请想撤销，麻烦操作一下", "oa.apply.cancel"],
+    ["消息通知里面自动发送规则的天数需要改一下", "message.config.updateRuleDays"],
+    ["我们协会现在有没有新收到的消息，查一下我收件箱里没读的那些", "message.list"],
+    ["把这项任务的截止时间改到周五下午", "task.updateEndTime"],
+    ["这条业务任务是交给哪些人做的，调一下接收人清单", "task.executorList"],
+    ["正在填公文，想先看下正式排版长什么样，给我预览一下", "document.preview"],
+    ["发文模板里有一份老模板确定不用了，把这份删掉", "document.template.remove"],
+    ["还没交申请的那个专委会活动主题，我想查下主题资料和配套申请表", "committeeActivityTopic.detail"],
+    ["活动现场表决准备开始了，我先看看有哪些表决分组能用", "activityVote.groupOptions"]
+  ]
+}

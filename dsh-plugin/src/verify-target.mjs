@@ -4,7 +4,7 @@ import { pathMatchesEntry } from './catalog.mjs';
 import { SITE_PREVIEW_OPS, writeRequirements } from './discovery.mjs';
 import { redact } from './dpapi.mjs';
 import { canonicalApprovalGroupSnapshot } from './handles.mjs';
-import { analyzeIntent, deriveFacets, DYNAMIC_FORM_PATTERNS, FUTURE_DEFERRED_RE, GROUP_CREATE_RE, GROUP_EXISTING_HINT_RE, GROUP_MUTATION_RE } from './intent.mjs';
+import { analyzeIntent, deriveFacets, DYNAMIC_FORM_PATTERNS, FUTURE_DEFERRED_RE, GROUP_CREATE_RE, GROUP_EXISTING_HINT_RE, GROUP_MUTATION_RE, switchDirection } from './intent.mjs';
 
 export const sitePreviewWrite = Symbol('sitePreviewWrite');
 export const safeWorkflowWrite = Symbol('safeWorkflowWrite');
@@ -441,6 +441,10 @@ function assertFacetCompatible(entry, intent, found) {
     stop(`任务仅调整字段属性（如取消必填/可见/可编辑/可导出限制或校验），禁止调用字段删除接口 ${entry.id}；请改用对应属性接口（如 form.isRequired / form.onShow / form.editable / form.canExport）。`);
   }
   const ef = deriveFacets(entry);
+  // C4, C13: an explicit request to enable must not execute a disable-only operation, or vice versa.
+  const transition = switchDirection(intent.positiveText);
+  if (transition && entry.evidence?.sourceChecked && ef.actions.includes('status')
+      && switchDirection(entry.summary) === -transition) stop('操作的启停方向与任务要求相反，已拦截。');
   if (intent.actor === 'admin' && ef.actor === 'mms') {
     stop(`当前任务属于协会后台管理操作，禁止调用申请人端（mms）接口 ${entry.id}。`);
   }

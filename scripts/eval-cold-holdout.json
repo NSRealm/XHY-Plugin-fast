@@ -1,0 +1,26 @@
+{
+  "description": "C4, C13：最终排序固定后追加核验。只选前 276 题没有涉及的目标操作，单列成绩。",
+  "related": [],
+  "other": [
+    ["想看看这门培训课最后一次考试的结果列表", "training.examinationResultList"],
+    ["培训班里小李这个学员参加过哪几次考试，列一下他的考试记录", "training.student.examRecords"],
+    ["给线上培训课程新建一个配套考试", "training.createExamination"],
+    ["培训课程下面这节课时要改一下内容，随堂练习也要调整", "training.onlineClassroom.update"],
+    ["麻烦把这个活动赛事里多出来的那个分组删掉", "activity.group.delete"],
+    ["把现有的展会清单给我瞧瞧，最近有哪几场", "exhibition.list"],
+    ["春季展会的开始日期有误，请改一下这场展会的信息", "exhibition.update"],
+    ["这场展会选品时那家单位勾过哪些产品，想核对下选中的编号", "exhibition.getSelectedProducts"],
+    ["请把这条企业展示从展会里移除", "exhibition.removeCompanyShow"],
+    ["会员跟进里面加错的那个分类麻烦删掉", "memberFollow.type.delete"],
+    ["我想把上月的会员跟进记录从 Excel 表里导进去", "memberFollow.import"],
+    ["帮忙给这位会员加一条新的证书记录", "cert.createMemberCert"],
+    ["查下现在有哪些证书申请要审核，列给我看", "cert.auditList"],
+    ["办证收费改了，帮我更新一下证书模板的费用和各等级的收费", "cert.updateCertFee"],
+    ["把这一期电子会刊的翻页图片重新生成一下", "periodical.toImg"],
+    ["小程序首页放的视频相册换成另一本", "album.ToMinaHome"],
+    ["这几个相册的发布终端一起改成只发到官网", "album.updateTerm"],
+    ["帮我查查相册管理里现在都有哪些相册", "album.list"],
+    ["把信息发布的产品展示里这款产品置顶一下", "product.onTop"],
+    ["有个专家风采的排序号不合适，帮我调整一下这篇的序号", "expert.guide.updateSort"]
+  ]
+}

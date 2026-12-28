@@ -3,6 +3,26 @@ import path from 'node:path';
 
 const SESSION_ID = /^session-(?:xhy-)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 
+// C1: Harness 0.4 的新会话从默认环境的主目录开始，0.3 直接使用工作区路径。
+function mainDirectory(registry, workspace) {
+  return workspace.defaultEnvironmentId === undefined
+    ? workspace.path
+    : registry.environments.mainDirectory(workspace.defaultEnvironmentId);
+}
+
+function sessionLocation(registry, sourceSessionId, cwd) {
+  const workspaces = registry.list();
+  const owner = workspaces.find(item => item.sessionIds.includes(sourceSessionId));
+  if (owner) return { workspaceId: owner.id };
+
+  // C1, C4: 多个工作区可以共用主目录。归属不明确时只沿用当前目录。
+  const matches = workspaces.filter(item => {
+    const directory = mainDirectory(registry, item);
+    return directory && path.relative(directory, cwd) === '';
+  });
+  return matches.length === 1 ? { workspaceId: matches[0].id } : { cwd };
+}
+
 // C15: Harness 默认按 UTF-8 截到 80 字节，长协会名也要保留完整的本地日期和时间。
 function associationTitle({ chamberName, shId }, maxBytes = 80) {
   const now = new Date();
@@ -50,10 +70,7 @@ export function createWorkbenchSessions({ credStore, stateDir }) {
     }
     const { session } = credStore.resolveAdminSession({ shId, branchId, adminId });
     const association = { shId, branchId, adminId, chamberName: String(session.chamberName || '') };
-    const workspaces = workspaceRegistry.list();
-    const workspace = workspaces.find(item => item.sessionIds.includes(sourceSessionId))
-      ?? workspaces.find(item => path.relative(item.path, cwd) === '');
-    const location = workspace ? { workspaceId: workspace.id } : { cwd };
+    const location = sessionLocation(workspaceRegistry, sourceSessionId, cwd);
 
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     const { sessionId } = await sessionController.create(location);
@@ -91,9 +108,11 @@ export function createWorkbenchSessions({ credStore, stateDir }) {
         const archived = new Set(workspaceRegistry.archivedSessionIds);
         const { items } = await this.list({}, new AbortController().signal);
         if (opening.size) await Promise.allSettled([...opening]);
+        const start = mainDirectory(workspaceRegistry, workspace);
         const reusable = items.find(item => {
           const preset = item.projections?.values?.agentPreset;
           return item.blank && item.origin !== 'subagent' && members.has(item.sessionId) && !archived.has(item.sessionId)
+            && (!item.cwd || !start || path.relative(start, item.cwd) === '')
             && (!request.agentPreset || typeof preset !== 'string' || preset === request.agentPreset)
             && !hasAssociation(item.sessionId);
         });

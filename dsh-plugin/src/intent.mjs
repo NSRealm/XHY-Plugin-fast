@@ -46,9 +46,16 @@ const HOW_TO_ACTION_RE = /关闭|开启|启用|停用|上线|下线|还原|回�
 const READ_NOUN_RE = /列表|名单|清单|记录|详情|情况|状态|结果|进度/;
 const PASSIVE_RESULT_RE = /(?:被|已|已经)(?:删除|禁用|启用|更新|修改|拒绝|通过|审核|导入|移除|添加|创建|发布|提交)|(?:导入|导出|上传|提交|发布|更新|修改|删除|部署)(?:任务)?(?:的)?(?:结果|记录|情况|状态|进度|成功|失败|完成)/;
 
+// C4, C5: disambiguate noun modifiers only in explicit removal clauses. Keep “分类别删” protected.
+function maskRemovalNouns(text) {
+  return text.replace(/不用了的(?=(?:收费)?套餐(?:删除|删掉|移除))/g, '闲置的')
+    .replace(/((?:把|将)[^，,。；;！!？?]*(?:打分|评分))类别(?=删除|删掉|移除)/g, '$1类目');
+}
+
 function isNegatedClause(compact) {
   if (BUSINESS_OFFLINE_RE.test(compact) || BUSINESS_PARTICIPANT_STOP_RE.test(compact)) return false;
-  if (PRE_NEGATION_BASE_RE.test(compact) || POST_NEGATION_RE.test(compact)) return true;
+  compact = maskRemovalNouns(compact);
+  if (PRE_NEGATION_BASE_RE.test(compact) || POST_NEGATION_RE.test(compact) || /不需要/.test(compact)) return true;
   const masked = compact.replace(NON_NEGATION_BIE_COMPOUND_RE, '__');
   return /别(?=[\u4e00-\u9fa5])/.test(masked);
 }
@@ -58,12 +65,81 @@ export const VOTE_PAGE_RE = /投票评选|参评选项|(?:投票|评选).*?(?:�
 export const PAGE_CODE_RE = /(?:生成|制作|做成|做一?个|出一?个|创建|拿一?个|获取一?个).{0,60}(?:二维码|小程序码|QR码)|(?:小程序|页面|入口|路径|会刊|详情页|超管|协会简报|投票评选|参评选项|(?:投票|评选).{0,24}(?:题目|选项)).{0,24}(?:出码|生成码)|(?:二维码|小程序码|QR码)生成(?:$|小程序|链接)/i;
 const NO_PAGE_CODE_RE = /(?:不|别|禁止|不要|无需|勿|暂缓|只查|只看|仅查|仅看|只想知道|怎么|如何|是否|曾经|哪里|之前|昨天|上次).{0,12}(?:生成|制作|出码)|已(?:经)?生成|(?:生成|出码)(?:了|过|没有|了吗|了没|的二维码|的小程序码)|(?:只|仅)(?:需|要)?(?:查|看|核对)|[吗呢?？]$/;
 
+// C4: a position ("第2篇") is not a batch quantity.
+export const BATCH_RE = /批量|成批|全部|一批|(?:多|几|(?<![第\d零一两二三四五六七八九十百千万])(?:[两二三四五六七八九十]|[2-9]|[1-9]\d+))[条篇个张项名道位]/;
+
+// C4, C5: rank the number of targets, not the position of a record or the number of its fields.
+export function targetCount(text) {
+  const question = /[一这那加添补1]道[^，。]{0,4}题|第[一二三四五六七八九十百\d]+道?题/.test(text);
+  const focus = question ? text.replace(/[几多一二两三四五六七八九十百\d]+(?:个|条|项)?(?:可选)?(?:答案|选项)/g, '') : text;
+  const targets = focus.replace(/[几多一二两三四五六七八九十百\d]+(?:个|条|项)?(?:字(?!段)|参数)/g, '')
+    .replace(/第[零一二两三四五六七八九十百千万\d]+(?=[条篇个张项名道位笔份门题])/g, '这');
+  if (BATCH_RE.test(targets) || /(?:这些|那些|多笔|多份|[这那整]批|一组人|[两二三四五六七八九十几多](?:人|节课))/.test(targets)) return 'many';
+  if (question || /[这那该一1][条篇个张项名道位笔份门题]|单个|单条|单独|只有一/.test(targets)) return 'one';
+  return null;
+}
+
+// C4, C5: reporting a completed deletion is not an instruction to delete again.
+const PAST_REMOVAL_RE = /(?:已经|刚才|之前|昨天|上次|曾经|刚刚|刚)(?:误|不小心)?(?:把|将)[^，。]{1,35}删了/;
+
+// C4, C5: share the action vocabulary across positive and negative clauses.
+function spokenAction(s) {
+  if (/谁|在哪|是否|有没有|(?:导|拷|克隆|复制)(?:过|了)|历史任务|(?:导成表|导个表|拷贝|克隆|复制).{0,8}的(?:那|这|记录|文件|任务|结果)/.test(s)) return '';
+  // C4, C5: keep completed actions and status enquiries separate from an explicit request to act.
+  const instruction = !/已经把|曾经|昨天|之前|上次|刚才|能否|可不可以|能不能|是否|有没有|谁|想看|想查|查一下|查看|核对|怎么|如何|[?？吗]|(?:过|了)的/.test(s);
+  if (instruction) {
+    if (/标签/.test(s) && /摘掉|摘下|摘除/.test(s) && !/摘(?:掉|下|除)(?:了|过|的|后|前)/.test(s)) return '删除';
+    if (/转正(?!了|过|后|前|的|记录)|转成正式|转为正式/.test(s) && /候选|任职/.test(s)) return '新增';
+    if (/编号|补号/.test(s) && /补上|补齐|补号|生成/.test(s)
+        && !/规则|模板|字段|(?:生成|补上|补齐|补号)[过了的]|生成过/.test(s)) return '新增';
+    if (/(?:帮我|替我|麻烦|请|给我|重新|一起|直接)存(?:一下|下|起来|好|一份)/.test(s)) return '修改';
+  }
+  if (!/(?:对调|互换|交换|离任|取消(?:掉)?|重发|补发|再发)(?:过|了|完|成功|失败|的|前|后|记录|情况|状态)|可否|能否|可不可以|能不能|想看|想查|查一下|查下|查看|核对|检查|怎么|如何|[?？吗]/.test(s)) {
+    if (/(?:把|将)[^，。]{1,16}(?:加进|拉进|添到)(?!了|过)[^，。]{0,16}(?:部门|小组|团队)/.test(s)
+        && !/已经|昨天|之前|上次|刚才|有没有|是否|完成|成功|失败|记录/.test(s)) return '新增';
+    if (/对调|互换|交换/.test(s) && /座位|座次|位子|席位/.test(s)) return '交换';
+    if (/(?:办理|办一下|办下|批量|一起|统一|让).{0,12}离任(?!人员|名单|详情|原因|日期|时间)/.test(s)) return '离任';
+    if (/短信|通知|消息/.test(s) && /重发|补发|再发(?:送)?(?:一?遍|一次|下|一下)/.test(s)) return '重发';
+    if (/短信/.test(s) && /取消/.test(s) && /定时|预约|待发|自动发|计划发/.test(s)) return '取消';
+    if (/任务/.test(s) && /催(?:办|一?下|一催)|提醒一下|发通知/.test(s)
+        && !/新建|发起|表决|创建|发过|发送记录/.test(s)) return '通知';
+  }
+  // C4, C5: only a forward request can import a file. A past result or an ability question is read-only.
+  if (/导进[来去](?:吧|一下|给我)?[。！!]*$/.test(s)
+      && !/已经|刚才|之前|上次|没(?:有)?导|未导|能否|能不能|可否|可以|怎么|如何|是否|[不别]导|想看|想查|查查|确认|检查|成功|失败/.test(s)
+      && /把|将|帮|麻烦|请|想|需要|一起|批量|从|给我/.test(s)) return '导入';
+  if (/(?:导|拉|出|做|弄|整理)(?:成|个|一份|一张|份|成个)(?:excel|表格?|电子表)(?!单|头|决)|(?:拉|导)(?:个|份|一份)[^，。]{0,24}(?:excel|花名册|名册|名单|清单|明细表|统计表|排行榜|排名表)/i.test(s)
+      && !/导入|想看|找一下|能否|可否/.test(s)) return '导出';
+  if (/拷贝|拷(?:一|个|份)|克隆|复制|做(?:个|一份)副本|照搬/.test(s) && !/复制到剪贴板|复制链接|复制地址/.test(s)) return '复制';
+  if (/(?<!参|附)(?:加|添|增设|开设)(?:一?[个条类项门场套笔]|上一个)|(?:想|再|帮我|麻烦|需要)(?:加|添)(?!入|载|密|班|上去)|补上(?:一笔|一条)|补记|补录/.test(s)) return '新增';
+  if (/(?<!打|展|离|分|解|撤)开(?:一?[个门场套]|一份)|建(?:一下|个)?档案/.test(s)) return '新增';
+  if (/(?:录到|录进|加进|加入).{0,8}库|建(?:个|份)?档|新加|新开(?:个|一)|(?:弄|做|建|搞|生成|补|添|(?<!参|附)加)一?[个张份条道门套笔项场篇章种](?!查询|统计|对比|核对|检查|汇总|分析|列表|清单|报告)/.test(s)) return '新增';
+  if (/记录|跟进|回访|走访|备注/.test(s) && /(?:统一|分别|各自?|帮忙|帮我|给[^，。]{1,12})(?:记|写)一?[条笔]/.test(s)
+      && !/过去|之前|已经|昨天|上次|上周|曾经|谁|想看|查一下/.test(s)) return '新增';
+  if (/(?:一并|一起|全部|统统|一块|帮我|给我|一次性)删(?:了|掉)?|删了吧|删干净|(?:把|将)[^，。]{1,35}删了(?:，(?:其余|其他|其它|别的|剩下)[^，。]{0,8}(?:照旧|不变|保持原样))?$/.test(s)
+      && !PAST_REMOVAL_RE.test(s)) return '删除';
+  if (/新发(?:布)?一?[条篇个张份]|(?:批量|统一|分别|各自?)增加/.test(s)) return '新增';
+  if (/改成|改为|调成|调到|改一下|改下|改名|更正|换成|换一下|换下|修正|修一下|修下/.test(s)) return '修改';
+  return '';
+}
+
 // C4: extract structured action categories from either positive or negated clauses so forbidden actions and missing positive write intent fail closed.
 export function extractActionTypes(text) {
   const raw = String(text || '').replace(/\s+/g, '');
   const actions = new Set();
   if (!raw) return actions;
-  const s = raw.replace(PAST_OR_STATE_PREDICATE_RE, ' ').replace(FUTURE_DEFERRED_RE, ' ');
+  const s = raw.replace(PAST_OR_STATE_PREDICATE_RE, ' ').replace(FUTURE_DEFERRED_RE, ' ')
+    .replace(/发证(?=(?:用的?)?模板)/g, '证书');
+  const verb = spokenAction(s);
+  if (verb === '交换' || verb === '离任' || verb === '取消') actions.add('update');
+  if (verb === '重发' || verb === '通知') actions.add('notify');
+  if (/找出|(?:对调|互换|交换|离任|重发|补发|取消)(?:过|了|的记录|的情况|的状态|成功|失败)/.test(s)) actions.add('read');
+  if (verb === '导入') actions.add('import');
+  if (verb === '导出') actions.add('export');
+  if (verb === '复制' || verb === '新增') actions.add('create');
+  if (verb === '删除') actions.add('delete');
+  if (verb === '修改') actions.add('update');
+  if (/记成|记为|标成/.test(s) && /已|完成|成功|失败/.test(s)) actions.add('status');
   if (PAGE_CODE_RE.test(s) && !NO_PAGE_CODE_RE.test(s)) actions.add('create');
   const attrMutation = isFieldAttributeMutation(s);
   const lookingUpExportRecord = /(?:找一下|找下|找找|查找|查询|查一下|查下|查看|看下|看一下|看看|在哪|还能.{0,6}下载不|谁|昨天|前天|上周|上个月|上次|历史).{0,16}导出|导出(?:(?:那|这|哪)?(?:条|份|个))?(?:任务|记录|列表|历史|进度|状态|结果)|导出[^，,。；;！!？?]{0,14}(?:(?:那|这|哪)?(?:条|份|个))?任务/.test(raw);
@@ -71,10 +147,12 @@ export function extractActionTypes(text) {
   if (/(?:批量)?导入|预检.*导入|导入.*预检/.test(s) && !/导入(?:任务)?的?(?:结果|记录|情况|状态|进度|成功|失败|完成)/.test(raw)) actions.add('import');
   if (!lookingUpExportRecord && /导出(?!任务\s*的?\s*(?:列表|记录|状态|进度|结果)|模板)|导成(?:excel|word|表格?|清单|文件)|下载.*(?:word|excel|汇总表|统计表)|拉一份.*(?:汇总表|统计表|excel)/i.test(s)) actions.add('export');
   if (/(?:通知|提醒|催办).*(?:评审|专家|审核|缴费|参会)/.test(s)) actions.add('notify');
-  if (/新增|新建|创建|添加|新录|新添|录(?:入|进去)|建档|补录|补登|补记|开具|发起|抽取|抽签|续抽|再抽|接着抽|抽一轮|排座|备份|提现|代付|发短信|群发/.test(s)) actions.add('create');
+  if (verb !== '重发' && /新增|新建|创建|添加|新录|新添|录(?:入|进去)|建档|补录|补登|补记|开具|发起|抽取|抽签|续抽|再抽|接着抽|抽一轮|排座|备份|提现|代付|发短信|群发/.test(s)) actions.add('create');
   if (!attrMutation && /删除|移除|移出(?:去)?|踢出|撤掉|撤出|拿掉|删掉|删去|去掉|只删|仅删|取消勾选|清空|清除|清掉|作废|淘汰/.test(s)) actions.add('delete');
   if (attrMutation) actions.add('update');
-  if (/排序|上移|下移|往前挪|往后挪|挪一位|挪到|拖拽|顺序/.test(s)) actions.add('sort');
+  const reschedule = /(?:日期|时间|日程).{0,6}(?:往[前后]挪|挪到)/.test(s);
+  if (reschedule) actions.add('update');
+  else if (/排序|重排|上移|下移|往[上下前后]挪|往[上下前后](?:调|移)(?:动)?[一二两三四五六七八九十百\d]+个?(?:位置|位|格|名)|挪一位|挪到|拖拽|顺序|(?:改|调|重置).{0,8}序号|序号.{0,4}(?:改|调)|排到第/.test(s)) actions.add('sort');
   if (/颁发|签发|发证/.test(s)) actions.add('issue');
   if (/上线|下线|上架|下架|启用|停用|停掉|停售|停卖|别再卖|不再卖|禁用|关闭|关掉|开启|置顶|撤下|隐藏|先藏|藏起来|标记为|标为|取消展示|停止展示|不再展示|暂(?:时)?不展示|暂停展示|先不展示|(?<!取消|停止|不再|不)展示/.test(s) || BUSINESS_OFFLINE_RE.test(raw)) actions.add('status');
   if (/修改|编辑|更新|调整|更换|更改|换给|设置(?!是什么|有|吗|呢|[?？]|列表|页面|菜单|模板|$)|保存|设为|设成|设置为|指定为|升级为|任命为|变成|变为|改为|改成|换成|转为|授予|赋予|赋权|撤销|取消.*(?:权限|管理员|授权|报名)|解除|收回|同步|放到|发到|推到|顶到|加入|推送|还原|回滚|恢复|转到|转去|转入|转会|调到|调至|换到|核销|补签|代签到|(?<!已)分配(?!情况|状态|结果|过)|指派|执行(?!前|影响)|改/.test(s)) actions.add('update');
@@ -214,7 +292,24 @@ export function computeIsReadOnlyQuery(raw, intent) {
   if (/二维码|小程序码|QR码|出码/i.test(q) && NO_PAGE_CODE_RE.test(q)) return true;
   if (intent.fullyNegated || intent.hasReadOnlyPositive || (Boolean(intent.negatedText) && !intent.hasPositiveWriteAction)) return true;
   if (IMPACT_INTENT_RE.test(q)) return true;
-  if (/(?:不要|禁止|先不|别|不需要)(?:执行|直接)?(?:删除|移除|删掉|修改|提交|发证|颁发)|仅(?:查看|检查|查询)|只[查看]/.test(q)) return true;
+  if (/(?:摘掉|摘下|摘除|转正|转成正式|补号|记成|记为|标成)/.test(q)
+      && /能不能|能否|有没有|是否|怎么|如何|不许|不要|先别|别把|昨天|上次|之前|刚才|已经把|(?:摘掉|摘下|摘除|转正|补号)(?:了|过|后|前|的)/.test(q)) return true;
+  // C4, C5: counts of past outcomes cannot authorize a fresh submission or export.
+  if (/(?:成功|失败|完成|通过|驳回)(?:了|的有|的|有)?(?:多少|几)[条笔份项人个家名次]/.test(q)
+      && !/再发|重发|补发|重新提交|导出|导成|下载/.test(q)) return true;
+  // C4, C5: questions about an existing configuration, membership or previous move are not instructions.
+  if (/(?:怎么|如何)(?:设置|配置?|安排)的[呢呀吗？?。]*$/.test(q)) return true;
+  if (/(?:加进|拉进|添到|往[上下前后][调移])/.test(q)
+      && /能不能|可否|可不可以|是否|(?:已经|昨天|上回|之前|刚才|刚把).*(?:加进|拉进|添到|往[上下前后][调移])|(?:加进|拉进|添到).{0,16}(?:小组|团队|部门)了[。！!]*$/.test(q)) return true;
+  if (/预览(?:同步|更新|修改)|只(?:想|要)?预览/.test(q) && !/(?:然后|再|后|并)(?:执行|同步|更新|修改)/.test(q)) return true;
+  // C4, C5: asking about feasibility or looking up a previous operation cannot authorize a new one.
+  if (/能不能|可不可以|想知道|需要多久/.test(q) && intent.spokenVerb) return true;
+  if (/(?:之前|昨天|上次|刚才|已经).{0,12}(?:生成|建|加|补|做).{0,24}(?:想看|想查|记录|历史|进度|状态)/.test(q)) return true;
+  if (intent.spokenVerb && /(?:上周|上月|上次|前天|昨天|刚才|之前|已经)[^，。]{0,6}(?:导|拉|新发|换)[^。]{0,28}(?:任务|历史|记录|在哪|详情|进度|状态|要看|想看)/.test(q)) return true;
+  // C4, C5: a preflight question does not authorize the later write.
+  if (/(?:同步|发布|发送|提交|导入|删除)(?:之)?前(?:先)?(?:检查|校验|核对|确认)/.test(q)
+      && !/(?:再|然后|接着|并|通过后)(?:执行|直接)?(?:同步|发布|发送|提交|导入|删除)/.test(q)) return true;
+  if (/(?:不要|禁止|先不|别|不需要)(?:执行|直接)?(?:删除|移除|删掉|修改|提交|发证|颁发)|仅(?:查看|检查|查询)|只[查看]/.test(maskRemovalNouns(q))) return true;
   // Explicit export imperative (e.g. "按公司汇总这场活动报了几个人，给我导成 Excel") is a write export ONLY when not asking a question about past exports ("今天谁导出了会员名单", "昨天导出会员名单的那条任务", "上周导出的那份会员名单还能下载不").
   if (intent.positiveActions.has('export') && !STRONG_INTERROGATIVE_RE.test(q)) return false;
   if (HOW_TO_RE.test(q)) return !HOW_TO_ACTION_RE.test(q);
@@ -230,11 +325,20 @@ export function computeIsReadOnlyQuery(raw, intent) {
   }
   // Background quantifiers (几位/几个/多少/总共几/统计) and passive states ("已经导入了") are read-only when there is no imperative write action.
   if (!intent.hasPositiveWriteAction) {
+    if (/^(?:请|麻烦|帮忙|给我|帮我|想)*查/.test(q)) return true;
+    if (PAST_REMOVAL_RE.test(q) || /想(?:一起|一块)?看|啥|瞧瞧|瞧一瞧|瞅瞅|看一眼|过目|列一下|列给我|列个单子|花名册|能不能|可不可以|几章|几节课/.test(q)) return true;
     if (SOFT_QUANTITY_READ_RE.test(q)) return true;
     if (PASSIVE_RESULT_RE.test(q)) return true;
-    if (READ_NOUN_RE.test(q)) return true;
+    if (READ_NOUN_RE.test(q) || /(?:详细|具体)(?:资料|信息|内容)/.test(q)) return true;
   }
   return false;
+}
+
+// C4, C13: only distinguish one-way transitions. A combined switch has no fixed direction.
+export function switchDirection(text) {
+  const on = /启用|开启|打开|开(?:一?[张个份])(?:[一-龥]{0,6})表(?:单)?/.test(text);
+  const off = /禁用|停用|关闭|关掉/.test(text);
+  return on === off ? 0 : on ? 1 : -1;
 }
 
 // C1, C4, C13: unified facet derivation shared between discovery filtering and write target verification.
@@ -326,6 +430,7 @@ export function analyzeIntent(rawQuery) {
     compact,
     clauses,
     positiveText,
+    spokenVerb: spokenAction(positiveText.replace(PAST_OR_STATE_PREDICATE_RE, ' ').replace(FUTURE_DEFERRED_RE, ' ')),
     negatedText,
     fullyNegated,
     positiveActions,

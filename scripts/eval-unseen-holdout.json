@@ -1,0 +1,26 @@
+{
+  "description": "C4, C13：修复候选范围后，使用前 336 题均未涉及的目标独立复核。",
+  "related": [],
+  "other": [
+    ["协会之前给短信充过几次钱，帮我查查充值流水和总额", "sms.recharge_list"],
+    ["那批群发短信里有些没发成功，只把失败的再发一遍", "sms.batch_resend"],
+    ["下周一自动发的短信先取消掉，那条定时任务不用了", "sms.schedule_cancel"],
+    ["短信按不同类型各发了几条，顺便看下还剩多少条", "sms.getRecordCountByType"],
+    ["张老师在诚信评审里得了多少分，想看一下打分详情", "honesty.userScore"],
+    ["诚信评审这次要多考察一项，帮我加个指标", "honesty.addIndicator"],
+    ["这轮诚信评审可以收尾了，结束评审并汇总下结果", "honesty.finishAssess"],
+    ["今年的活动身份标签有变，把总会职务同步过去", "activityTag.syncJob"],
+    ["我想看下相册里照片下面大家留的评论", "comment.albumComments"],
+    ["申请中心目前有哪些模板还允许提交申请，列一下", "apply.template.applyEnableTemplates"],
+    ["有些人的任职编号还空着，统一给他们补一批号", "memberOffer.batchGenOfferNo"],
+    ["帮我核对下这个任职编号有没有被别人用掉", "memberOffer.judgeOfferNo"],
+    ["想查这条任职在本届交钱的明细，每笔都列出来", "memberOffer.payStat.paymentList"],
+    ["把选中的这几个人一起办一下任职离任", "memberOffer.batchOfferDepart"],
+    ["秘书处综合部现在都有哪些人，帮我列个成员名单", "secretariatDept._id_.members"],
+    ["小赵在秘书处部门里的职务写错了，麻烦把他的部门职务改一下", "secretariatDept.member._memberId_.update"],
+    ["要在协会秘书处下面再设一个部门，帮我新建一下", "secretariatDept.add"],
+    ["产品库里那款已经过审的产品，现在让它上线", "productLib.online"],
+    ["目前我们协会开通了哪些从业类型的登记，帮忙找一下配置清单", "practitionerType.typeList"],
+    ["这批会员共同打过哪些标签，帮我一起查一下", "tag.batchGetSubjectTags"]
+  ]
+}

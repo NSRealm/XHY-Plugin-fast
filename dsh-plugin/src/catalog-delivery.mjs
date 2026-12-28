@@ -130,18 +130,34 @@ export function installCatalogDelivery(ctx, catalog) {
       messages.push(...missingMessages([...history, ...messages], selection));
       return { ...decision, messages };
     }, { prepend: true });
-    scoped.on('agent/request-error', async ({ agent, turn, step, signal }, next) => {
+    // C1, C5: 只跟随宿主已决定的重试。0.3 立即重发，0.4 还可在 beforeResend 中压缩历史。
+    async function onRequestEnd({ agent, turn, step, signal, reason }, next) {
       const selection = selectionAt(agent, turn, step);
       if (!selection) return next();
       const action = await next();
-      if (action?.kind === 'retry') {
+      if (action?.kind !== 'retry') return action;
+
+      function restore() {
         signal.throwIfAborted();
+        if (selectionAt(agent, turn, step) !== selection) return;
         for (const message of missingMessages(agent.session.deriveMessages(), selection)) {
           agent.session.append('user/message', message, { surfaceOp: 'append' });
         }
       }
+      if (action.beforeResend || (reason && reason.kind !== 'error' && reason.kind !== 'aborted')) {
+        return {
+          ...action,
+          async beforeResend() {
+            await action.beforeResend?.();
+            restore();
+          },
+        };
+      }
+      restore();
       return action;
-    }, { prepend: true });
+    }
+    scoped.on('agent/request-error', onRequestEnd, { prepend: true });
+    scoped.on('agent/request-finish', onRequestEnd, { prepend: true });
     scoped.on('llm/stream', (request, next) => {
       const selection = pending.get(request.sessionId);
       if (!selection?.api.isAgentLoopRequest(request)) return next();
@@ -157,7 +173,8 @@ export function installCatalogDelivery(ctx, catalog) {
       const window = session.requestContext?.()?.contextWindow;
       const message = failure(window ? `索引和会话内容超出模型的 ${window} token 窗口。` : '模型上下文窗口不足。', index);
       const inputTokens = window ? meter?.measure(session).totalTokens : undefined;
-      if (inputTokens !== undefined && inputTokens + (request.maxTokens ?? 0) > window) {
+      // C1: 0.4 会按剩余空间调整输出上限，只有输入已占满窗口时才提前拦截。
+      if (inputTokens !== undefined && inputTokens >= window) {
         return contextOverflow(code, message);
       }
       return reportOverflow(next(), code, message);

@@ -7,7 +7,7 @@ export function miniappPages() {
     const data = JSON.parse(fs.readFileSync(new URL('../../data/miniapp-pages.json', import.meta.url), 'utf8'));
     const byRoute = new Map(data.pages.map(p => [p.route, p]));
     const byId = new Map(data.pages.map(p => [p.id, p]));
-    if (byRoute.size !== 288 || byId.size !== 288 || data.pages.length !== 288) throw new Error('小程序页面目录不完整。');
+    if (byRoute.size !== 289 || byId.size !== 289 || data.pages.length !== 289) throw new Error('小程序页面目录不完整。');
     index = { ...data, byRoute, byId };
   }
   return index;
@@ -95,7 +95,8 @@ export function parseMiniappPath(input, extra = {}) {
   function put(key, value, fromPath) {
     const selector = page.id === 'P017' && key === 'type' && ['7', '9'].includes(String(value));
     if (!selector && page.entryReview.callerOnly?.includes(key)) throw new Error(key + ' 是上游附带字段，当前页面不会读取。' + page.entryReview.reason);
-    if (!selector && !Object.hasOwn(page.params, key) || /^(?:key|mobile|scene|webUrl|fileUrl|url|detail|attachment|shareVal|imageData|ticket|clientId|wxOpenid|\$dataKey|\$pageData)$/i.test(key)) {
+    if (!selector && !Object.hasOwn(page.params, key) || page.entryReview.scanOnly?.includes(key)
+        || /^(?:key|mobile|scene|webUrl|fileUrl|url|detail|attachment|shareVal|imageData|ticket|clientId|wxOpenid|\$dataKey|\$pageData)$/i.test(key)) {
       throw new Error('该参数不属于已核实的普通页面跳转参数，请核对页面详情。');
     }
     if (typeof value !== 'string' && typeof value !== 'boolean' && !Number.isSafeInteger(value)) {
@@ -136,6 +137,10 @@ export function pageProblem(page, fields) {
   if (page.kind === 'relay') return '这是兼容中转页，请核对其目标页面 ' + page.target + '。';
   if (review.mode === 'context') return review.reason + '不能独立出码，请先查看「' + review.via.label + '」。';
   if (review.mode === 'special' || ['P021', 'P253', 'P284'].includes(page.id)) return review.reason;
+  // C4, C16: 无参数是现场扫码入口，指定会议时不可让小程序静默忽略冲突的标识。
+  if (page.id === 'P289' && (Object.keys(fields).length > 1 || Object.values(fields).some(value => !value.trim()))) {
+    return '请仅提供一个会议码或会议编号，打开扫码入口时请省略参数。';
+  }
   const missing = (page.required || []).filter(k => !fields[k]?.trim());
   if (missing.length) return '还需要页面参数 ' + missing.join('、') + '。' + review.reason;
   if (page.oneOf && page.oneOf.filter(k => fields[k]).length !== 1) return '请在 ' + page.oneOf.join('、') + ' 中提供一个参数。';

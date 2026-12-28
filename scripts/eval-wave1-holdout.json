@@ -1,0 +1,43 @@
+{
+  "description": "C4, C13：本轮排序修改前固定的口语题。每项按唯一预期操作评分，未返回算未命中。相关业务与其他业务分开统计。",
+  "related": [
+    ["帮我瞅瞅这笔报名的东西当时要寄到哪儿", "pay_notify.shipAddress"],
+    ["有收货地址编号，能查到收件人填的详细地址吗", "pay_notify.shipAddress"],
+    ["活动报名那张单子上的邮寄地址帮我核实下", "pay_notify.shipAddress"],
+    ["我想看看报名的订单付了多少、有没有开票", "signUp.requestOrder"],
+    ["上回选好要显示哪些列了，帮我看下列表现在的配置", "listColumnConfig.getListColumns"],
+    ["后台表格的表头我勾过几项，能看看上次存的设置吗", "listColumnConfig.getListColumns"],
+    ["我想调一下列表里显示的列，帮我保存新的排列", "listColumnConfig.updateListColumns"],
+    ["这个列表里哪些字段能拿来做搜索条件呀", "listColumnConfig.searchAbleFields"],
+    ["我们协会介绍那块下面分了哪几个栏目呀", "infoApp.chamber_guide.list"],
+    ["商会概况底下现在有几栏，帮我列一下", "infoApp.chamber_guide.list"],
+    ["给你简介的栏目编号，查一下对应的商会介绍", "infoApp.chamber_guide.getDetailByCategorySn"],
+    ["广东省下面有哪些地市，给我查一级就行", "region.getChildren"]
+  ],
+  "other": [
+    ["去年办的年会连同报名设置一起给我拷一份出来", "activity.copyActivity"],
+    ["周末那场活动每个时段怎么安排的，发我看下日程", "activity.agenda_list"],
+    ["有没有还没审过的活动发布申请，帮我列出来", "activity.auditList"],
+    ["想看峰会看板上实际来参会的人数", "activity.board.attendee"],
+    ["把研讨会报名那笔还没付的钱改成两百块", "signUp.modifyTotalFee"],
+    ["这场报名再给渠道伙伴弄个分销码吧", "signUp.generateDisCode"],
+    ["有个同事重复报了名，删掉多出来的那一条活动报名记录", "activity_user.delete"],
+    ["想改一下这次活动的通行证样式和报名卡设置", "activity.updateSignUpCardConfig"],
+    ["专委会都有哪些活动主题，每个报了几个申请", "committeeActivityTopic.list"],
+    ["秘书处要新建个专委会活动主题，叫走访交流", "committeeActivityTopic.save"],
+    ["把这月发过的短信明细给我导个表", "sms.exportRecords"],
+    ["刚才给老周发的那条短信内容还能查到吗", "sms.record_list"],
+    ["麻烦找一下已登记的知识竞赛都有哪些", "knowledgeRace.getKnowledgeRaceList"],
+    ["给我翻一下现有的发证模板清单", "cert.certList"],
+    ["按证书模板查一下谁已经领过证了", "cert.searchMemberCerts"],
+    ["帮忙找一找在册会员里姓陈的有多少人", "user.memberList"],
+    ["上次线下收的那笔会费没记上，麻烦补登一下", "memberShip.add"],
+    ["把我们会员交会费的流水和合计金额调出来瞧瞧", "memberShip.list"],
+    ["初审那组现在都是谁在负责审批呀", "process.groupDetail"],
+    ["这个阶段流实例走到了哪一步，每个阶段的情况我都想看", "stage.instance.detail"],
+    ["我们新请了位评审老师，把他录到专家库里吧", "expert.save"],
+    ["最近开放的申报项目都有哪些，给我列一下", "declaration.list"],
+    ["看看网站首页的轮播图能挂到哪些栏目上", "infoApp.homeSlide.categoryList"],
+    ["把上个月发错的这几篇新闻稿一并删了吧", "infoApp.article.batchDelete"]
+  ]
+}

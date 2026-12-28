@@ -58,6 +58,7 @@ OPTIONAL = {
     'P143': 'applyId 打开已有申请，省略时查询本人当前申请。新申请提交需要 applyTemplateId。',
     'P144': '说明按协会加载，无说明时转到退会表单。新申请要从有 applyTemplateId 的入口进入。',
     'P190': '不传 id 新建产品，传 id 编辑已有产品。查看产品请选产品详情。',
+    'P289': '无参数时显示“扫会议码”。直达会议可传 meetingCode（兼容 meeting_code、code）或 meetingId（兼容 meeting_id、id），二选一。q、scene 仅供扫码解析。具体会议须核实所属协会。',
 }
 
 # C4, C16: 按真实跳转用途收录参数。分支条件不列作所有情况的必填项。
@@ -117,7 +118,8 @@ CONTEXT = {
 
 
 # C13, C16: 只有这些入口辅助函数接收页面的 options，避免把请求配置、题目选项等同名对象当作页面参数。
-HELPERS = {'P081': ('parseSeniorOptions',), 'P082': ('centralizedFromPrevPage',), 'P104': ('parseMemberTypeFromOptions',)}
+HELPERS = {'P081': ('parseSeniorOptions',), 'P082': ('centralizedFromPrevPage',), 'P104': ('parseMemberTypeFromOptions',),
+           'P289': ('parseIdentifierFromOptions', 'identifierFromQueryObject')}
 METHOD = re.compile(r'^(?P<indent>[ \t]*)(?:async\s+)?(?:function\s+)?(?P<name>\w+)\s*(?::\s*(?:async\s+)?function\s*)?\((?P<args>[^()\n]*)\)\s*\{', re.M)
 
 
@@ -152,6 +154,8 @@ def read_options(page, code):
             keys = ['opt']
         if name == 'parseSuIdFromOptions':
             keys.append('opt')
+        if name in ('parseIdentifierFromOptions', 'identifierFromQueryObject'):
+            keys.append('query')
         if page['id'] == 'P238':
             keys.append('params')
         if name == 'onLoad' and '{' in m['args']:
@@ -206,12 +210,19 @@ RELATED = {
     'P143': [('P143', 'if (!applyTemplateId)')],
     'P144': [('P144', 'this.gotoApplyPath(true)')],
     'P212': [('P212', "mode === 'wrong'")],
+    'P218': [('P218', 'params.signUserId = signUserId'), ('P218', 'params.examinationType = examinationType'),
+             ('package-training/pages/examBefore/examBefore.js', 'examinationType=1${signUserFilter}'),
+             ('components/activity/activity-btn/activity-btn.js', 'examinationType=1${signUserFilter}')],
     'P225': [('P224', 'packageDetail/packageDetail')],
     'P226': [('P225', 'educationSignUp/educationSignUp')],
     'P227': [('P226', "wx.setStorageSync('signUser'"), ('P227', 'params.signUpUsers = [signUserInfo]')],
     'P261': [('components/icon-item/icon-item.js', 'richTextDisplay/richTextDisplay?val=')],
     'P278': [('P278', 'if (!articleId && !id)')],
     'P284': [('behaviors/download.js', 'audioPreview/audioPreview?url=')],
+    'P289': [('P289.json', '会议议事'), ('P289.wxml', 'bindtap="handleScan"'),
+             ('P289', 'const identifier = parseIdentifierFromOptions(options)'),
+             ('P289', 'const direct = identifierFromQueryObject(query)'), ('P289', 'await getMeetingEntry(params)'),
+             ('api/committeeMeeting.js', "postMeetingForm('entry', buildMeetingKeyParams(identifier))")],
 }
 
 
@@ -233,8 +244,9 @@ def literal_links(page, incoming, source):
         keys = [name for name, eq, _ in pairs if eq]
         if not keys or not set(keys) <= page['params'].keys() or not set(page.get('required', [])) <= set(keys):
             continue
-        fixed = {k: v for k, _, v in pairs if v and v != '*'}
-        if not any(link['params'] == keys and link.get('fixed', {}) == fixed for link in page['links']):
+        fixed = {k: v for k, _, v in pairs if v and '*' not in v}
+        if not any(link['params'] == keys and (link['source'] == ref or link.get('fixed', {}) == fixed)
+                   for link in page['links']):
             page['links'].append(dict(params=keys, source=ref, **({'fixed': fixed} if fixed else {})))
 
 
@@ -242,18 +254,30 @@ def review_entries(root, pages):
     by_id = {p['id']: p for p in pages.values()}
     reviewed = set(by_id)
     baseline = {k: set(p['params']) for k, p in by_id.items()}
-    previous = {k for k, fields in baseline.items() if not fields}
+    added_pages = {'P289'}
+    previous = {k for k, fields in baseline.items() if not fields} - added_pages
     current = set(observed.OPTIONAL) | set(observed.NO_QUERY) | set(observed.REQUIRED) | set(observed.CONTEXT) | set(observed.SPECIAL)
-    expected = {k for k in reviewed - previous if by_id[k]['kind'] != 'relay'}
-    if len(previous) != 95 or len(reviewed) != 288 or current != expected:
+    expected = {k for k in reviewed - previous - added_pages if by_id[k]['kind'] != 'relay'}
+    if len(previous) != 95 or len(reviewed) != 289 or current != expected:
         raise ValueError(f'C16: 请复核两批页面的原始参数范围 {sorted(current ^ expected)}')
     cfg = root / 'app.json'
     if not cfg.is_file():
         raise ValueError(f'C14: 未找到小程序注册表 {cfg}，请检查 XHY_MINA')
-    app = json.loads(cfg.read_text('utf-8-sig'))
-    registered = app['pages'] + [pkg['root'].rstrip('/') + '/' + name for pkg in app['subpackages'] for name in pkg['pages']]
-    if registered != list(pages):
+    manifest = cfg.read_text('utf-8-sig')
+    app = json.loads(manifest)
+    registered = [(name, name) for name in app['pages']]
+    registered.extend((pkg['root'].rstrip('/') + '/' + name, name) for pkg in app['subpackages'] for name in pkg['pages'])
+    # C16: 校验完整注册顺序，编号与实际行号分开，避免新增分包导致后续页面错位。
+    expected_routes = list(pages)
+    expected_routes.remove(by_id['P289']['route'])
+    expected_routes.insert(expected_routes.index(by_id['P241']['route']), by_id['P289']['route'])
+    if [route for route, _ in registered] != expected_routes:
         raise ValueError('C16: 小程序注册路径或顺序有变，请核对用户端源码和页面分析包')
+    offset = 0
+    for route, name in registered:
+        token = json.dumps(name, ensure_ascii=False)
+        offset = manifest.index(token, offset) + len(token)
+        pages[route]['appLine'] = manifest.count('\n', 0, offset) + 1
 
     cache = {}
 
@@ -330,7 +354,10 @@ def review_entries(root, pages):
         if (not mode or not proof or (mode == 'no_params' and fields)
                 or (mode in ('optional', 'required') and not fields) or not set(page.get('required', [])) <= fields.keys()):
             raise ValueError(f'C16: 请重新核实 {ident} 的页面入口 {list(fields)}')
-        entry = page['entryReview'] = dict(mode=mode, group='unobserved' if ident in previous else 'observed',
+        if ident == 'P289' and set(fields) != {'meetingCode', 'meeting_code', 'code', 'meetingId', 'meeting_id', 'id', 'q', 'scene'}:
+            raise ValueError('C16: 请重新核实会议议事直达与扫码参数')
+        group = 'added' if ident in added_pages else 'unobserved' if ident in previous else 'observed'
+        entry = page['entryReview'] = dict(mode=mode, group=group,
                                           reason=reason, evidence=list(dict.fromkeys(proof)))
         if ident in observed.CONTEXT_REQUIRED:
             page['required'] = observed.CONTEXT_REQUIRED[ident].split()
@@ -395,6 +422,13 @@ def review_entries(root, pages):
             page['aliases'].append('活动日程')
         if ident == 'P212':
             page['aliases'].extend(['刷题', '错题集'])
+        if ident == 'P218':
+            # C13, C16: 正式卷固定为 1，报名人来自可选拼接的查询片段。
+            for file in ('package-training/pages/examBefore/examBefore.js', 'components/activity/activity-btn/activity-btn.js'):
+                ref(file, "const signUserFilter = signUserId ? `&signUserId=${signUserId}` : ''")
+                origin = ref(file, page['route'] + '?id=${examinationId}&examinationType=1${signUserFilter}')
+                for fields_used in (['id', 'examinationType'], ['id', 'examinationType', 'signUserId']):
+                    page['links'].append(dict(params=fields_used, fixed={'examinationType': '1'}, source=origin))
         if ident == 'P261':
             page['links'] = [dict(params=['val', 'title'], source=ref('components/icon-item/icon-item.js', 'richTextDisplay/richTextDisplay?val='))]
         if ident == 'P192':
@@ -429,10 +463,11 @@ def review_entries(root, pages):
             raise ValueError(f'C16: 缺少最小入口参数 {ident}')
         if conditional:
             entry['conditional'] = sorted(conditional - set(page.get('required', [])) - {'scene'})
+        scan_only = ['q', 'scene'] if ident == 'P289' else ['scene'] if 'scene' in fields else []
+        if scan_only:
+            entry['scanOnly'] = scan_only
         page['optional'] = [name for name in fields if name not in page.get('required', [])
-                            and name not in conditional and name != 'scene']
-        if 'scene' in fields:
-            entry['scanOnly'] = ['scene']
+                            and name not in conditional and name not in scan_only]
         added = [name for name in fields if name not in baseline[ident]]
         if added:
             entry['added'] = added

@@ -3,8 +3,10 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { fieldDiscovery } from './field-discovery.mjs';
+import { buildBehaviorIndex, buildObjectIndex } from './behavior-index.mjs';
+import { buildContractIndex } from './contract-recall.mjs';
 import { distinct, isImpact, SITE_PREVIEW_OPS, taskRoute, writeRequirements } from './discovery.mjs';
-import { analyzeIntent, deriveFacets } from './intent.mjs';
+import { analyzeIntent, BATCH_RE, deriveFacets, switchDirection, targetCount } from './intent.mjs';
 
 const DEFAULT_CATALOG_FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../data/catalog.json');
 
@@ -325,8 +327,326 @@ function tokenize(text) {
   return [...tokens];
 }
 
-function expandQuery(query) {
-  const cleaned = stripFillers(query);
+// C4, C13: preserve the original text for permissions and actions. Only normalize the search projection.
+function businessTerms(text) {
+  const payment = /缴费|付款|支付|订单|会费|年费|交钱|交费|款项/.test(text);
+  if (/论坛|帖子|主题帖/.test(text)) text = text.replace(/回复(?!了|给|消息|通知)/g, '回帖');
+  if (/考试|考生|答卷|试卷|考卷|卷子/.test(text)) {
+    text = text.replace(/卷子|试卷/g, '考卷').replace(/(?:题目|试题)(?:和|与|及)(?:作答|答案)/g, '试题与答案')
+      .replace(/分值/g, '分数').replace(/报名的考生/g, '报名考生');
+  }
+  return text
+    .replace(/分会(?=的?(?:历程|换届|届次|资料|详情))/g, '分支机构')
+    .replace(/(?:第?几届|届次)/g, '届数')
+    .replace(/选举的?投票/g, '选举')
+    .replace(/费(?:用)?的?收费(?=类型|分类)/g, '费用')
+    .replace(/还没(?:做完|办完|完成)|尚未完成/g, '未完成')
+    .replace(/怎么配的|怎么设置的|如何配置的/g, '配置')
+    .replace(/交费/g, '缴费')
+    .replace(/(?:得|必须|需)(?=缴费)/g, '需要')
+    .replace(/(?:允许|能够|还能|可以)(?:提交)?申请/g, '可申请')
+    .replace(/绑(?:着|的是|的|了)/g, '绑定的')
+    .replace(/(机构|部门|单位)的(?=[一-龥]{2})/g, '$1')
+    .replace(/(?:详细|具体)(?:信息|资料|内容)/g, '详情')
+    .replace(/排行榜|榜单/g, '排名')
+    .replace(/菜单树/g, '路由权限')
+    .replace(/报(?:上|了|过|完|好)(?:了)?名/g, '报名')
+    .replace(/(?:还没|尚未|没有|未|没)(?:填(?:写|完)?|作答|答完)(?!报|充)/g, '未提交')
+    .replace(/网课/g, '课程')
+    .replace(/(?:第?[零一二两三四五六七八九十百\d]+|这|那|每|各|几)章(?!节|程|印)/g, '章节')
+    .replace(/底版/g, '底板')
+    .replace(/证书的模板/g, '证书模板')
+    .replace(/(?:第[零一二两三四五六七八九十百\d]+|[这那一]道)题(?!目|库)/g, '题目')
+    .replace(/(?:选择|单选|多选|判断|填空|问答)题/g, '题目')
+    .replace(/线上培训/g, '在线培训')
+    .replace(/申报项目/g, '项目申报')
+    .replace(/培训的?课(?:程)?(?!时|表|包)/g, '培训课程')
+    .replace(/一?门课(?:程)?/g, '课程')
+    .replace(/(?:寄送|邮寄|快递|收件|配送)地址/g, '收货地址')
+    .replace(/学员(?:花名册|名单)?|人名(?!单)/g, '人员')
+    .replace(/花名册|列(?:个|一份|张)单子/g, '列表')
+    .replace(/(?:还没|尚未|没有|未|没)交(?:上来|齐|上)?(?!易|流|通|接|换)/g, payment ? '未支付' : '未提交');
+}
+
+// C4, C13: score object coverage in the main operation title separately from menu and parameter text.
+function objectPairs(text) {
+  const nouns = text.replace(/分页|查询|查看|获取|列表|详情|信息|资料|新增|创建|更新|修改|删除|导出|导入|指定|异步|任务|支持|名单/g, ' ');
+  return new Set([...nouns.matchAll(/(?=([一-龥]{2}))/g)].map(m => m[1]));
+}
+
+function objectWeights(text, frequencies, count) {
+  const weights = [];
+  let sum = 0;
+  for (const pair of objectPairs(text)) {
+    const n = frequencies.get(pair);
+    if (!n) continue;
+    const weight = Math.log(1 + count / n);
+    weights.push([pair, weight]);
+    sum += weight;
+  }
+  return weights.map(([pair, weight]) => [pair, weight / sum]);
+}
+
+// C4, C13: keep both ends of compound objects, e.g. 培训 / 报名人员 and 培训 / 课程 / 章节.
+function objectScope(headline, required) {
+  const noun = headline
+    .replace(/^(?:分页|查询|按关键词|按筛选条件|查看|获取|新增|更新|创建|修改|更换|编辑|删除|导入|导出|异步|提交|批量|为指定|指定|在线)+/, '')
+    .replace(/的/g, '')
+    .split(/列表|清单|名单|详情|信息|任务|及|与|或|并|、/, 1)[0];
+  const batch = /批量/.test(headline) || required?.some(key => /Ids$/.test(key));
+  return {
+    noun,
+    parent: noun.length >= 4 ? noun.slice(0, 2) : '',
+    qualifiers: noun.length >= 6 ? [...objectPairs(noun.slice(2, -2))] : [],
+    child: noun.slice(-2),
+    batch: Boolean(batch),
+  };
+}
+
+// C4, C13: use verified parameter roles for ranking only. An observed page argument need not be required.
+const OBJECT_KEYS = [
+  [/分支机构|分会/, 'branchId'], [/收纳盒/, 'boxId'], [/考卷/, 'paperId'],
+  [/课程|培训/, 'courseId'], [/章节/, 'sectionId'], [/展会/, 'exhibitionId'],
+  [/会员/, 'memberId'], [/专家/, 'expertId'], [/问卷/, 'questionnaireId'],
+  [/题目/, 'questionId'], [/活动/, 'activityId'], [/证书/, 'certId'],
+  [/相册/, 'albumId'], [/单位|公司/, 'companyId'], [/栏目/, 'categoryId'],
+];
+const CONTENT_KEYS = [
+  [/封面|配图|缩略图/, 'thumbImg'], [/底板/, 'pages'], [/标题|名字|名称/, 'title'],
+  [/排序|顺序/, 'sortOrder'], [/说明|描述|介绍/, 'description'],
+  [/(?:开始|起始)(?:时间|日期?)/, 'startTime'], [/(?:结束|截止)(?:时间|日期?)/, 'endTime'],
+];
+const REGISTRATION_DOMAINS = /继续教育|培训|活动|展会|考试/g;
+
+// C4, C13: a restricted list, a binding or a status lookup has a narrower scope than its parent menu.
+function readQualifiers(terms) {
+  const cues = terms.match(/可申请|需要缴费|绑定|换届|届数|历程|报名考生|试题|答案|配置(?!了|过|的)/g) || [];
+  return [...new Set(cues)];
+}
+
+// C4, C5: constrain only explicit operations. A general update has no authority to replace a swap or resend.
+function matchesOperation(source, verb, count, terms) {
+  const { headline, scope, profile } = source;
+  if (!profile || !headline.includes(verb)) return false;
+  if (verb === '离任') return scope.batch === (count === 'many')
+    && profile.required.has(scope.batch ? 'offerIds' : 'offerId');
+  if (verb === '通知') {
+    if (!headline.includes('任务')) return false;
+    if (/选中|勾选|指定|这几|那几/.test(terms)) return profile.required.has(count === 'many' ? 'executorIds' : 'executorId');
+    if (/所有|全部|都|一键/.test(terms)) return profile.required.has('taskId') && !profile.required.has('executorIds');
+    return profile.required.has('executorId');
+  }
+  if (verb === '重发') {
+    const scopeWords = terms.replace(/没发成功/g, '失败').match(/回执|缴费|失败/g);
+    return scopeWords ? scopeWords.every(word => headline.includes(word)) : headline.includes('短信');
+  }
+  if (verb === '交换') return !/宴会|晚宴|桌位/.test(terms) && /座位|座次|位子|席位/.test(headline);
+  if (verb === '取消') return /定时/.test(headline);
+  return true;
+}
+
+function verifiedProfile(ev, actions) {
+  if (!ev?.sourceChecked || !ev.behavior || ev.routeStatus) return null;
+  const behavior = businessTerms(positiveText(ev.behavior));
+  const required = new Set(ev.required);
+  const passed = new Set(ev.passed);
+  const fields = new Set([...required, ...passed, ...(ev.params || [])]);
+  const subject = behavior.split(/[，。；]/, 1)[0];
+  return { required, passed, fields, behavior, subject, actions };
+}
+
+// C4, C13: a shared entity can span several controllers. Only trust recurring title terms unique to one family.
+function familyOwners(sources) {
+  const terms = new Map();
+  const sizes = new Map();
+  for (const { profile, family, entity, objects, headline } of sources) {
+    if (!profile || !entity) continue;
+    sizes.set(family, (sizes.get(family) || 0) + 1);
+    for (const pair of objects) {
+      const owner = terms.get(pair);
+      if (!owner) terms.set(pair, { family, entity, titles: [headline] });
+      else if (owner.family === family && owner.entity === entity) owner.titles.push(headline);
+      else owner.family = null;
+    }
+  }
+  const owners = new Map();
+  for (const [pair, { family, entity, titles }] of terms) {
+    if (!family || titles.length < 3 || titles.length < sizes.get(family) * 0.6) continue;
+    // C4: where the pair always belongs to a longer name, require the whole name (e.g. 继续教育).
+    const first = titles[0];
+    let start = first.indexOf(pair), end = start + pair.length;
+    while (start > 0 && titles.every(t => t.includes(first.slice(start - 1, end)))) start--;
+    while (end < first.length && titles.every(t => t.includes(first.slice(start, end + 1)))) end++;
+    owners.set(pair, { family, entity, name: first.slice(start, end) });
+  }
+  return owners;
+}
+
+function requestedFamilies(owners, weights, terms) {
+  const selected = new Map();
+  for (const [word] of weights) {
+    const owner = owners.get(word);
+    if (!owner || !terms.includes(owner.name)) continue;
+    const { entity, family } = owner;
+    if (!selected.has(entity)) selected.set(entity, family);
+    else if (selected.get(entity) !== family) selected.set(entity, null);
+  }
+  return selected;
+}
+
+// C4, C13: moving one item may renumber neighbours. The input selects a position or a collection-wide rule.
+function sortScope(profile, headline) {
+  if (!profile) return null;
+  if (profile.required.has('sortBy') || /重排|重置.*排序|重新整理.*排序/.test(headline)) return 'all';
+  if (profile.required.has('id') && !/批量/.test(headline)) return 'one';
+  return null;
+}
+
+// C4, C13: only a verified operation on the same object may narrow the candidate set.
+function matchesObjectRequest(entry, source, facet, { name, detail, visibility, fields, count }) {
+  const { headline, profile, scope } = source;
+  const base = name.replace(/^业务/, '');
+  if (!headline.includes(base)) return false;
+  if (detail) return entry.effect === 'read' && headline.endsWith(base + '详情') && profile.required.has('id');
+  if (entry.effect === 'read' || !facet.actions.some(action => action === 'update' || action === 'status')) return false;
+  if (visibility) {
+    if (!/显示|展示|可见|隐藏/.test(headline) || !/显示|展示|可见|隐藏/.test(profile.subject)) return false;
+    const cardinality = entry.evidence.scope?.cardinality;
+    return count === 'many' ? cardinality === 'batch' && scope.batch
+      : cardinality === 'single' && !scope.batch && profile.required.has('id');
+  }
+  return facet.action === 'update' && count !== 'many' && profile.required.has('id')
+    && fields.length > 0 && fields.every(([cue, key]) => cue.test(headline) && profile.required.has(key) && profile.passed.has(key));
+}
+
+// C13: two list searches can share a subject without sharing an endpoint or parameter contract.
+function listSubject(headline) {
+  return headline.match(/^(?:分页)?查询(?:指定)?(?:商会|协会)?(?:后台)?的?([一-龥]{2,12})列表$/)?.[1];
+}
+
+// C4: the distance moved and the destination index do not count as additional targets.
+function requestedSortScope(terms) {
+  if (/全部|所有|整体|重置|按.{1,8}(?:重排|排序)/.test(terms)) return 'all';
+  const targets = terms.replace(/(?:挪|移|排到|调到|往[上下前后]调)(?:了|动|第)?[一二两三四五六七八九十百\d]+个?(?:位置|位|格|名)/g, '');
+  const count = targetCount(targets);
+  if (count === 'many') return null;
+  return count === 'one' || /上移|下移|往[前后上下][挪调移]|挪一位/.test(terms) ? 'one' : null;
+}
+
+function evidenceFactor(source, terms, roles, fields, count, direction, registration) {
+  const profile = source.profile;
+  if (!profile) return 1;
+  const { noun, child, parent } = source.scope;
+  const exact = noun.length >= 2 && terms.includes(noun);
+  const nested = parent && terms.includes(parent) && terms.includes(child);
+  const confirmed = noun.length >= 2 && (profile.subject.includes(noun) || profile.actions.some(action => action.includes(noun)));
+  let factor = 1;
+  // C4: the registration owner determines which parent identifier can be used.
+  if (registration && source.registration && registration !== source.registration) return 0.45;
+  if (direction === 'create') {
+    // C4, C13: a lookup with initialization or a full replacement is not an ordinary creation.
+    if (/^(?:分页)?(?:查询|获取)|^全量更新/.test(source.headline)) return 0.35;
+    if (exact && confirmed && /^(?:新建|创建|新增|添加)/.test(source.headline)) factor *= 1.6;
+  }
+  if (direction !== 'read' && confirmed && (exact || nested)) factor *= 1.25;
+  if (!exact && !nested) return factor;
+  // C4: different branches may have the same parent and leaf, such as follow-up types and service types.
+  if (direction !== 'read' && source.scope.qualifiers.some(word => terms.includes(word) && profile.subject.includes(word))) factor *= 1.5;
+  for (const [cue, key] of roles) {
+    if (!cue.test(profile.subject) && !cue.test(source.headline)) continue;
+    if (count === 'many' && profile.required.has(key + 's')) factor *= 1.4;
+    if (!nested || !cue.test(profile.subject)) continue;
+    if (profile.required.has(key) && profile.passed.has(key)) factor *= 2;
+    else if (profile.required.has(key) || profile.passed.has(key)) factor *= 1.4;
+    else if (direction !== 'read') factor *= 1.25;
+  }
+  for (const [cue, key] of fields) {
+    if (!profile.fields.has(key)) continue;
+    factor *= cue.test(profile.behavior) ? 1.85 : 1.45;
+  }
+  return Math.min(factor, 3);
+}
+
+// C4, C13: distinguish the object following the creation verb from a parent given earlier in the request.
+function creationTarget(text) {
+  const tail = text.split(/新建|新增|创建|添加|新加|增设|加上|(?<!参|附)[加添建](?=[一个场条份项门])/).at(-1);
+  if (!tail || tail === text) return [];
+  const noun = tail.split(/[，。！？、]|叫|名为|标题|名称|并|用来/, 1)[0]
+    .replace(/^(?:这|那|一)?[个份场期篇条门项套种张道节]/, '').replace(/^新的?/, '');
+  const pairs = [...objectPairs(noun.replace(/小程序|官网|网站|后台|管理端/g, ' '))];
+  const distinct = pairs.filter(pair => !text.slice(0, -tail.length).includes(pair));
+  return distinct.length ? distinct : pairs;
+}
+
+function prioritizeCreationTarget(scored, terms, roles, sourceText, idxByEntry) {
+  const focus = creationTarget(terms);
+  if (!focus.length) return;
+  const matches = [];
+  let best = 0;
+  for (const item of scored) {
+    best = Math.max(best, item.score);
+    const source = sourceText[idxByEntry.get(item.entry)];
+    if (!source.profile || !/^(?:新增|创建|添加|新建)/.test(source.headline)) continue;
+    if (roles.length && !roles.some(([cue, key]) => cue.test(source.headline) || source.profile.fields.has(key))) continue;
+    if (focus.includes(source.scope.child) && source.scope.qualifiers.length
+        && !source.scope.qualifiers.some(word => terms.includes(word))) continue;
+    if (focus.some(pair => source.headline.includes(pair) && source.profile.subject.includes(pair))) {
+      const parentBound = roles.some(([cue, key]) => source.profile.passed.has(key) || source.profile.required.has(key)
+        || (focus.includes(source.scope.child) && cue.test(source.scope.parent) && cue.test(source.profile.subject)));
+      matches.push({ item, parentBound });
+    }
+  }
+  for (const { item, parentBound } of matches) {
+    if (item.score >= best * 0.2 || parentBound && item.score >= best * 0.1) item.score += best * 0.9;
+  }
+}
+
+// C4, C13: normalize the object being looked up without changing intent, service or write filters.
+function normalizeSearchTerms(query, verb, collection) {
+  const terms = [];
+  if (verb) terms.push(verb);
+  if (verb === '取消' && /短信/.test(query)) terms.push('定时任务');
+  if (collection) terms.push('列表');
+  if (/发布审批|发布审核/.test(query) && /大会|活动|峰会|论坛|年会/.test(query)) terms.push('活动发布审核记录');
+  if (/在册的?会员|会员花名册/.test(query)) terms.push('在册会员名单');
+  if (/年费|会费/.test(query) && /缴费记录|明细|流水|补录|补上|补记/.test(query)) {
+    terms.push('会员会费缴纳记录');
+    if (/总共|汇总|总额|合计/.test(query)) terms.push('金额汇总');
+  }
+  if (/抽中|中奖|获奖/.test(query) && /人员|名单|人名|谁/.test(query)) terms.push('中奖人员名单');
+  if (/专家/.test(query) && /打分|评分/.test(query) && /分类|类别|一类/.test(query)) terms.push('专家评审打分类别');
+  if (/继续教育/.test(query)) {
+    if (/考试/.test(query)) terms.push('继续教育考试');
+    if (/课程|培训课|门课|什么课|哪些课/.test(query)) terms.push('继续教育培训课程');
+  }
+  if (/年会|峰会|论坛|研讨会|沙龙|讲座|大会/.test(query)) terms.push('活动');
+  if (/日程|议程|时段安排/.test(query)) terms.push('活动日程');
+  if (/新闻稿|稿件|新闻动态/.test(query)) terms.push('文章');
+  if (/专家库|评审老师/.test(query)) terms.push('专家信息');
+  if (/发证(?:用的?)?模板|办证(?:用的?)?模板/.test(query)) terms.push('证书模板');
+  if (/持证人|领过证|已经?领(?:到|了)?证/.test(query)) terms.push('持证记录');
+  if (/省市区|省辖|地市|行政区划|下辖区县/.test(query)) terms.push('下一级行政区划');
+  if (/列表|表格|名单/.test(query) && /搜索条件|筛选条件|用于搜索|可搜索|可筛选|列.*(?:筛选|搜索)/.test(query)
+      && /列|字段|表头/.test(query)) terms.push('可用于搜索的字段', '列配置');
+  if (/报名/.test(query) && /订单|开票|付了多少/.test(query)) terms.push('报名订单');
+  if (/没付|未付|待付|未支付|待支付/.test(query)) terms.push('待支付订单');
+  if (/总价|多少钱|金额|那笔钱|[\d一二三四五六七八九十百千万][块元]/.test(query) && /报名|订单|缴费/.test(query)) terms.push('金额');
+  if (/明细|流水/.test(query)) terms.push('记录');
+  if (/短信/.test(query) && /发过|发的|发送|发给/.test(query)) terms.push('短信发送记录');
+  if (BATCH_RE.test(query) && /删除|移除|删掉|清掉/.test(verb || query)) terms.push('批量删除');
+  if (/(?:寄送|邮寄|快递|收件|配送)地址|寄(?:往|到|去)哪(?:儿|里)?/.test(query)) terms.push('收货地址');
+  if (/(?:协会|商会|社团)(?:概况|介绍|简介)/.test(query)) {
+    const collection = /下一级|下级|子栏目|各栏|几栏|哪些栏|多少栏|栏目列表|下面|底下/.test(query)
+      && !/详情|正文|编号|序号|[iI][dD]/.test(query);
+    terms.push(collection ? '商会简介列表' : '商会简介');
+  }
+  if (/(?:显示|可见|展示)(?:的|哪些|哪几)?列(?!表)|表头(?:列)?|列显隐/.test(query)
+      && !/导入|导出|Excel|模板/i.test(query)) terms.push('展示列配置');
+  return [query, ...terms].join(' ');
+}
+
+function expandQuery(query, verb, collection) {
+  const cleaned = stripFillers(normalizeSearchTerms(query, verb, collection));
   const base = tokenize(cleaned || query);
   const extra = new Set(base);
   const lower = String(query || '').toLowerCase();
@@ -335,7 +655,7 @@ function expandQuery(query) {
       for (const a of alts) for (const t of tokenize(a)) extra.add(t);
     }
   }
-  return { base, expanded: [...extra] };
+  return { base, expanded: [...extra], cleaned };
 }
 
 const ACTION_CUES = [
@@ -386,6 +706,7 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
   const summaryTokens = [];
   const entryFacets = [];
   const sourceText = [];
+  const objectFrequency = new Map();
   const bmFields = [];
   const conceptSets = [];
   const entryEntities = [];
@@ -412,12 +733,25 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
     const entKey = e.entity || e.evidence?.entity || '';
     const entLabel = entKey ? (entityLabels[entKey] || '') : '';
     const aliases = e.evidence?.aliases || [];
+    const wave = e.evidence?.wave1;
+    // C13: only the published retrieval projection can improve ranking, never unknowns or sibling variants.
+    const projection = wave?.retrievalText || wave?.summary;
     // C13: exclude raw backend comment titles (evidence.title and mirrored action[0]); index audited UI actions, menus and positive verified behavior.
+    const headline = businessTerms((e.summary || '').split(/[（(。；，]/, 1)[0]);
+    const objects = objectPairs(e.kind === 'workflow' ? (e.summary || '').split(/[。；]/, 1)[0] : headline.split(/[或及与]/, 1)[0]);
+    for (const pair of objects) objectFrequency.set(pair, (objectFrequency.get(pair) || 0) + 1);
     sourceText.push({
+      objects,
+      headline,
+      registration: headline.includes('报名') ? headline.match(REGISTRATION_DOMAINS)?.[0] : null,
+      scope: objectScope(headline, e.evidence?.required),
+      family: e.id.split('.', 1)[0],
+      profile: verifiedProfile(e.evidence, auditedActions),
       actions: auditedActions.join(' '),
       pages: allPages.join(' '),
       pagesLower: allPages.map(p => p.toLowerCase()),
       behavior: positiveText(e.evidence?.behavior || ''),
+      waveTokens: projection ? new Set(tokenize(positiveText(projection))) : null,
       aliases,
       entity: entKey,
       entityLabel: entLabel,
@@ -492,6 +826,9 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
     return idf * ((tf * (k1 + 1)) / (tf + k1 * (1 - b + b * (field.len / (avg || 1)))));
   };
   const domains = [...byDomain.keys()].sort();
+  const ownersByTerm = familyOwners(sourceText);
+  const resolveObject = buildObjectIndex(entries, sourceText);
+  let behaviorIndex, contractIndex;
   const domainCounts = Object.fromEntries(domains.map(domain => [domain, byDomain.get(domain).length]));
   const services = [...new Set(entries.map(entry => entry.service))].sort();
 
@@ -576,6 +913,39 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
     );
     const route = natural && taskRoute(qStr, question);
     if (route) {
+      // C4, C5, C13: require a single verified object/action match and run it through the original filters.
+      if (route.referent && !question && effect !== 'read') {
+        const { noun, verb } = route.referent;
+        const removal = verb === '删除';
+        const matches = entries.filter((entry, i) => {
+          const { profile, headline, scope } = sourceText[i];
+          if (!profile || scope.batch || entry.effect === 'read' || entry.discoveryOnly || entry.supersededBy) return false;
+          if (!profile.subject.includes(noun) || ![...profile.required].some(key => /^(?:id|.+Id)$/.test(key) && key !== 'shId')) return false;
+          return removal
+            ? entryFacets[i].action === 'delete' && headline.replace(/^(?:逻辑|软)?删除(?:指定)?/, '') === noun
+            : entryFacets[i].action === 'status' && headline.replace(/^(?:切换|设置)/, '').replace(/(?:上下线|上线或下线)(?:状态)?$/, '') === noun;
+        });
+        if (matches.length === 1) {
+          const result = find({ query: verb + noun, domain, service, effect, page, entity, action, channel, limit: 1 });
+          if (result.items[0] === matches[0]) return { ...result, routed: true, totalMatched: 1,
+            note: '已定位到' + noun + '的' + verb + '操作。执行前请核对当前协会及具体记录编号。' };
+        }
+      }
+      // C4, C13: resolve a shared batch action by its exact input keys and verified upstream reads.
+      if (route.binding && !question && !impact && !route.readOnly) {
+        const targets = entries.filter((entry, i) => {
+          const { profile } = sourceText[i];
+          return profile && !entry.discoveryOnly && !entry.supersededBy && !entry.evidence.duplicateOf
+            && entryFacets[i].action === 'delete' && entry.evidence.scope?.cardinality === 'batch'
+            && profile.required.size === route.binding.length && route.binding.every(key => profile.required.has(key) && profile.passed.has(key))
+            && route.ids.some(id => entry.evidence.relatedReads?.includes(id));
+        });
+        if (targets.length === 1 && matchesFilters(targets[0])) route.ids.unshift(targets[0].id);
+        else {
+          route.readOnly = true;
+          route.note = '当前范围内未唯一匹配所选对象的操作，请核对报名名单和目标范围。';
+        }
+      }
       const items = route.ids.map(id => byId.get(id)).filter(e => {
         if (!e || !matchesFilters(e)) return false;
         if (!route.readOnly) return true;
@@ -644,18 +1014,66 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
     }
 
     const intentObj = analyzeIntent(qStr);
-    const searchQuery = natural && intentObj.positiveText ? intentObj.positiveText : qStr;
+    // C4, C5: resolve a pronoun only to the object of a preceding state clause. Never restore its action.
+    const antecedent = intentObj.positiveText.includes('它')
+      && intentObj.clauses[0]?.compact.match(/^[这那该][笔个条张份]([一-龥]{2,10})不用再处理了?$/)?.[1];
+    const searchQuery = natural && intentObj.positiveText
+      ? (antecedent ? intentObj.positiveText.replace('它', antecedent) : intentObj.positiveText) : qStr;
     const politeStripped = stripPolitePrefix(searchQuery);
     const politeLower = politeStripped.toLowerCase();
-    const { base, expanded } = expandQuery(searchQuery);
+    const departureEdit = intentObj.action === 'update' && /改|编辑|更新/.test(searchQuery)
+      && /离任(?:的)?(?:日期|时间|原因|备注|附件|详情|记录)/.test(searchQuery);
+    const verb = natural && !question ? (departureEdit ? '离任' : intentObj.spokenVerb) : '';
+    const terms = natural ? businessTerms(searchQuery) : searchQuery;
+    const collection = question && /哪些|都有谁|哪几|清单|列一下|列出来|都有什么|都有啥|列表/.test(terms)
+      && !/详情|明细|单个|[这那某该](?:一?[个条份场项篇]|笔)|编号|字段|筛选|权限|流程|配置|盘点|和|以及|指派|分配|查不到|找不到|核对|比对/.test(searchQuery);
+    const { base, expanded, cleaned } = expandQuery(terms, verb, collection);
+    const weights = natural ? objectWeights(cleaned, objectFrequency, N) : [];
+    const detail = question && /详情|这门|那门|该课|编号/.test(terms) && !collection;
+    const continuing = /继续教育/.test(searchQuery);
+    const educationObject = continuing && !/表单|字段|小程序|二维码|页面|路径|导入|导出模板/.test(searchQuery)
+      ? /报名/.test(terms) || /学员/.test(searchQuery) ? /报名/
+        : /套餐/.test(searchQuery) ? /套餐/
+        : /考试/.test(searchQuery) ? /考试/
+        : /课程|培训课|门课|什么课|哪些课/.test(terms) ? /课程/ : null
+      : null;
+    const ordinaryTraining = !continuing && /培训课|在线培训|普通培训/.test(terms);
+    const direction = !question && intentObj.action;
+    const transition = natural && !question && switchDirection(intentObj.positiveText);
+    // C4, C13: generating a code or a file can update an existing record. Reserve the extra weight for record edits.
+    const creating = direction === 'create' && (verb === '新增' || /新增|新建|新添|创建|添加|补录|录入/.test(searchQuery));
+    const updating = direction === 'update' && /改|换|编辑|更新|更正|修正|修一下|挪|调到|调至/.test(searchQuery);
+    const editing = (creating || updating) && !(intentObj.positiveActions.has('create') && intentObj.positiveActions.has('update'));
+    const preciseVerb = ['交换', '离任', '重发', '取消', '通知'].includes(verb);
+    const stateChange = !question && terms.match(/必修|选修|回避/)?.[0];
+    const visibility = (direction === 'status' || direction === 'update') && /隐藏|显示|展示|可见|藏起来|先藏/.test(terms);
+    const count = editing || direction === 'delete' || direction === 'audit' || visibility || preciseVerb || stateChange ? targetCount(searchQuery) : null;
+    const qualifiers = question ? readQualifiers(terms) : [];
+    const sharedTags = question && /共同|共有|都有的/.test(terms) && /标签/.test(terms);
+    const sorting = direction === 'sort' ? requestedSortScope(terms) : null;
+    const families = requestedFamilies(ownersByTerm, weights, terms);
+    const soleOwner = families.size === 1 && families.values().next().value;
+    const roles = OBJECT_KEYS.filter(([cue]) => cue.test(terms));
+    const fields = editing ? CONTENT_KEYS.filter(([cue]) => cue.test(terms)) : [];
+    const aggregate = question && /多少|总量|总数|人数|合计|统计|汇总|分布/.test(terms) && !/明细|逐条/.test(terms);
+    const joinGroup = creating && terms.match(/(?:加进|拉进|添到)[^，。]{0,16}(部门|小组|团队)/)?.[1];
+    const object = natural && !impact && !intentObj.fullyNegated && (detail || visibility && count || updating && fields.length)
+      ? resolveObject(terms) : null;
+    const owners = terms.includes('报名') ? new Set(terms.match(REGISTRATION_DOMAINS)) : null;
+    const registration = owners?.size === 1 ? owners.values().next().value : null;
+    const exportList = direction === 'export' && /名单|列表|清单|筛选/.test(terms) && !/图片|扫描件|附件/.test(terms);
     const qConcepts = natural ? extractConcepts(searchQuery) : [];
     const qEntKeys = qConcepts.filter(t => t.startsWith('__entity_')).map(t => t.slice(9));
     const qActConcepts = qConcepts.filter(t => t.startsWith('__act_'));
     const filteredIdSet = new Set(filteredIdx.map(i => entries[i].id));
     const intent = ACTION_CUES.find(([, cue]) => cue.test(searchQuery));
     const context = intent ? tokenize(stripFillers(searchQuery).replace(intent[1], '')) : [];
-    const scored = [];
+    let scored = [];
     const suppressedByTwin = new Set();
+    const semantic = natural && !impact && !intentObj.fullyNegated && (question || updating)
+      ? (behaviorIndex ??= buildBehaviorIndex(sourceText)).retrieve(terms) : null;
+    const contract = natural && !impact && !intentObj.fullyNegated && (question || direction)
+      ? (contractIndex ??= buildContractIndex(entries, sourceText)).retrieve(terms, question ? 'read' : direction, count) : null;
 
     for (const i of filteredIdx) {
       const e = entries[i];
@@ -669,6 +1087,31 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
 
       // C4, C5: hard facet exclusion (not soft score reduction) for strictly incompatible actors, directions, channels, and structured distinguish rules.
       if (natural) {
+        const source = sourceText[i];
+        if (transition && source.profile && e.effect !== 'read' && ef.actions.includes('status')
+            && switchDirection(source.headline) === -transition) continue;
+        if (departureEdit && count === 'many' && e.effect !== 'read') continue;
+        if (preciseVerb && e.effect !== 'read' && !matchesOperation(source, verb, count, terms)) continue;
+        if (stateChange && count && source.profile && e.effect !== 'read'
+            && source.headline.includes(stateChange) && source.scope.batch !== (count === 'many')) continue;
+        if (sharedTags && source.profile) {
+          const signUp = /报名|参会|活动身份/.test(terms);
+          if (signUp && source.profile.required.has('subjectIds')) continue;
+          if (!signUp && /会员|单位|个人/.test(terms) && source.profile.required.has('signUserIds')) continue;
+        }
+        if (sorting === 'one' && ef.action === 'sort' && sortScope(source.profile, source.headline) === 'all') continue;
+        // C4, C13: updates to counters after deletion do not make a delete endpoint an editor.
+        if (ef.action === 'delete' && !intentObj.positiveActions.has('delete')
+            && /^(?:批量|逻辑|软)*(?:删除|移除)/.test(e.summary)) continue;
+        // C4, C13: do not rank a destructive alternative for a creation request, even as a fallback.
+        // C4, C13: a verified single departure ends an appointment, even when its storage uses a soft delete.
+        if (ef.action === 'delete' && !(verb === '离任' && source.profile?.required.has('offerId'))
+            && !ef.actions.includes(direction) && !intentObj.positiveActions.has('delete') && !question
+            && (direction === 'create' || /删除|移除|清空|清除/.test(e.summary))) continue;
+        if (direction === 'delete' && ef.actions.includes('create') && !ef.actions.includes('delete')) continue;
+        if (educationObject && (!e.id.startsWith('continueEducation.') || !educationObject.test(e.summary))) continue;
+        if (continuing && /^(?:training|examination|dailyAnswer)\./.test(e.id)) continue;
+        if (ordinaryTraining && e.id.startsWith('continueEducation.')) continue;
         if (intentObj.actor === 'admin' && ef.actor === 'mms') continue;
         if (intentObj.action === 'import' && ef.action === 'export' && !ef.actions?.includes('import')) continue;
         if (intentObj.action === 'export' && ef.action === 'import' && !ef.actions?.includes('export')) continue;
@@ -710,8 +1153,16 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
       })) score += 28;
 
       // C1, C4: field-weighted BM25 across summary, aliases/keywords, audited UI actions, console pages, and detail/behavior.
+      const waveTokens = natural && sourceText[i].waveTokens;
+      let waveScore = 0, waveHits = 0;
       for (const tok of base) {
         const idf = Math.log(1 + N / (1 + (df.get(tok) || 1)));
+        if (waveTokens && tok.length >= 2 && waveTokens.has(tok)) {
+          waveHits++;
+          // C13: a phrase in a conditional branch alone must not get the title boost.
+          const card = e.evidence.wave1.answerCard;
+          waveScore += idf * (tok.length >= 3 && (!card || card.title.includes(tok)) ? 2.5 : 1);
+        }
         const sScore = bm25Term(bf.summary, avgLen.summary, tok, idf, 0.1) * 2.6;
         const aScore = bm25Term(bf.alias, avgLen.alias, tok, idf, 0.1) * 2.5;
         const acScore = bm25Term(bf.action, avgLen.action, tok, idf, 0.15) * 0.9;
@@ -754,6 +1205,8 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
         }
         score += Math.min(behaviorBonus, 5);
       }
+      // C4, C13: a semantic-only match can supply a read candidate, never a new write.
+      if (score <= 0 && question && e.effect === 'read' && (semantic?.scores.get(i) >= 0.25 || contract?.has(i))) score = 1;
       if (score <= 0) continue;
 
       // C1, C4, C13: reward summary/action coverage rather than relying on exact-string memorization or crushing unmatched routes.
@@ -763,6 +1216,7 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
         const coverage = sumHits / base.length;
         const precision = sSet.size ? sumHits / Math.max(sSet.size, base.length) : 0;
         score *= (0.65 + 0.85 * coverage + 0.25 * Math.min(precision, 1));
+        if (waveHits >= 3) score += waveScore * (0.8 + waveHits / base.length);
       }
       if (politeLower && sumLow === politeLower && (!e.discoveryOnly || e.evidence?.frontendUsage?.status === 'reachable')) score += 25;
 
@@ -785,10 +1239,86 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
 
       if (natural) {
         const idSum = `${e.id} ${e.summary || ''}`;
+        if (weights.length) {
+          const { objects, headline, scope } = sourceText[i];
+          let coverage = 0, hits = 0;
+          for (const [pair, weight] of weights) if (objects.has(pair)) {
+            coverage += weight;
+            hits++;
+          }
+          const shape = detail ? /详情/.test(headline) : collection && /列表|清单|名单|分页查询/.test(headline);
+          const precision = hits / Math.max(1, objects.size);
+          const exactObject = shape && hits >= 2 && precision === 1;
+          score *= 1 + coverage * (shape ? 0.4 + precision * (exactObject ? 5 : 2) : 0.15);
+          if (scope.parent && terms.includes(scope.parent) && terms.includes(scope.child)
+              && (shape || ef.actions.includes(direction))) score *= 1.35;
+          if (exportList && ef.action === 'export' && /扫描件|附件|单张|单份/.test(headline)) score *= 0.5;
+          if (count && ef.actions.includes(direction) && scope.batch) score *= count === 'many' ? 1.65 : 0.4;
+          const { profile, family, entity } = sourceText[i];
+          // C13: distinguish a grouped result from a list of raw records with a total count.
+          if (aggregate && profile && e.evidence.scope?.cardinality === 'aggregate'
+              && /统计|汇总|人数|分布/.test(headline) && !/明细|分页/.test(headline)
+              && weights.some(([word]) => objects.has(word) && !/统计|汇总|人数|分布|数据|协会|总数|数量/.test(word))) {
+            const period = /上月|上个月|本月|去年|今年|近.{1,4}[天月年]/.test(terms);
+            score *= period && profile.required.has('startTime') && profile.required.has('endTime') ? 1.8 : 1.45;
+          }
+          // C13: a specialised grouping or mode needs evidence in the request.
+          if (question && profile && ef.action === 'read') {
+            const group = headline.match(/^按([一-龥]{2,8})分组查询/)?.[1];
+            if (group && !terms.includes(group) && !/分组|分开/.test(terms)
+                && [...profile.fields].some(key => /Mode$|^groupBy$/.test(key))) score *= 0.6;
+          }
+          if (profile && stateChange && ef.actions.includes('status') && headline.includes(stateChange)) score *= 3;
+          if (question && profile && /组.{0,8}(?:谁|成员|人员)/.test(terms) && profile.required.has('groupId')) score *= 1.5;
+          if (profile && qualifiers.length && ef.action === 'read') {
+            const hits = qualifiers.filter(word => headline.includes(word));
+            if (hits.length) {
+              const bound = roles.some(([, key]) => profile.required.has(key));
+              const confirmed = hits.some(word => profile.subject.includes(word) || profile.actions.some(a => a.includes(word)));
+              score *= 1 + Math.min(2, hits.length) * 0.6 + (bound ? 0.6 : 0) + (confirmed ? 0.6 : 0);
+            }
+          }
+          const owner = families.get(entity);
+          if (profile && families.size && !hasStructuredFilter) {
+            if (owner && owner !== family) score *= 0.3;
+            else if (ef.actions.includes(direction) && fields.some(([, key]) => profile.passed.has(key))) {
+              // C4: a date or name alone cannot establish ownership of the record being edited.
+              if (family === owner) score *= 2;
+              else if (soleOwner && !families.has(entity)) score *= 0.5;
+            }
+          }
+          if (sorting && ef.action === 'sort' && sortScope(profile, headline) === sorting) {
+            score *= sorting === 'one' && profile.required.has('sortOrder') ? 2 : 1.6;
+          }
+          // C13: a nested edit targets the child mentioned in both the title and the checked behaviour.
+          if (updating && ef.action === 'update' && profile && roles.some(([cue, key]) => {
+            const parent = profile.subject.match(cue)?.[0];
+            return parent && profile.passed.has(key) && weights.some(([word]) =>
+              headline.includes(word) && profile.subject.includes(parent + word) && !roles.some(([re]) => re.test(word)));
+          })) score *= 1.4;
+          if ((editing && ef.actions.includes(direction)) || (question && ef.action === 'read')) {
+            score *= evidenceFactor(sourceText[i], terms, roles, fields, count, question ? 'read' : direction, registration);
+          }
+        }
+        // C4, C13: rank the requested action within a business object, after the normal scope filters.
+        if (verb) {
+          const aligned = preciseVerb ? e.effect !== 'read'
+            : direction === 'sort' ? ef.actions.includes('sort')
+            : verb === '复制' ? /复制/.test(e.summary)
+            : verb === '新增' ? ef.actions.includes('create')
+            : verb === '修改' ? ef.actions.includes('update')
+            : verb === '导出' ? ef.actions.includes('export')
+            : verb === '导入' ? ef.actions.includes('import') : ef.actions.includes('delete');
+          if (aligned) score *= preciseVerb || verb === '复制' ? 2.5 : 1.6;
+        }
         if (intentObj.actor === 'mms' && ef.actor === 'mms') score *= 1.4;
         if (intentObj.action && ef.action) {
           const actMatch = intentObj.action === ef.action || ef.actions?.includes(intentObj.action);
-          if (actMatch) score *= 1.25;
+          // C4, C13: a sort or status change can also update data without being a general edit.
+          if (editing && actMatch && ['sort', 'status', 'notify'].includes(ef.action)
+              && !(updating && /^(?:修改|编辑)/.test(e.summary) && ef.action === 'status')) score *= 0.5;
+          else if (actMatch) score *= editing ? 1.8 : 1.25;
+          else if (editing && (ef.action === 'create' || ef.action === 'update')) score *= 0.5;
           else if (['create', 'delete', 'export', 'import', 'audit', 'status', 'sort', 'notify'].includes(intentObj.action) && ef.action === 'read') score *= 0.5;
           else if (intentObj.action === 'import' && ef.action === 'template') score *= 0.25;
           else if ((intentObj.action === 'delete' && ef.action === 'create') || (intentObj.action === 'create' && ef.action === 'delete')) score *= 0.2;
@@ -807,6 +1337,7 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
       scored.push({ entry: e, score });
     }
 
+    if (natural && creating && editing && count !== 'many') prioritizeCreationTarget(scored, terms, roles, sourceText, idxByEntry);
     if (suppressedByTwin.size) {
       for (const item of scored) {
         if (suppressedByTwin.has(item.entry.id)) {
@@ -816,7 +1347,130 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
         }
       }
     }
+    if (semantic?.scores.size) {
+      const best = scored.reduce((a, b) => !a || a.score < b.score ? b : a, null);
+      // C1, C13: preserve exact catalog names and aliases even if a neighbouring action is semantically similar.
+      const exactName = best && [best.entry.summary, ...(best.entry.keywords || []), ...sourceText[idxByEntry.get(best.entry)].aliases]
+        .some(name => name === searchQuery || name === politeStripped);
+      if (best && !exactName && sourceText[idxByEntry.get(best.entry)].profile && best.entry.kind !== 'workflow'
+          && !suppressedByTwin.has(best.entry.id)) {
+        const leader = idxByEntry.get(best.entry);
+        const lead = semantic.scores.get(leader) || 0;
+        const peak = best.score;
+        for (const item of scored) {
+          const i = idxByEntry.get(item.entry);
+          const similarity = semantic.scores.get(i) || 0;
+          if (similarity < 0.25 || similarity <= lead || item.score < peak * 0.1 || suppressedByTwin.has(item.entry.id)) continue;
+          if (question ? item.entry.effect !== 'read' : entryFacets[i].action !== direction || item.entry.effect === 'read') continue;
+          // C4: do not transfer an edit to another business because the fields have similar names.
+          if (!question && sourceText[i].family !== sourceText[leader].family) {
+            if (soleOwner && sourceText[leader].family === soleOwner) continue;
+            if (!fields.some(([, key]) => sourceText[i].profile.required.has(key)
+                && !sourceText[leader].profile.passed.has(key))) continue;
+          }
+          if (!semantic.addsEvidence(i, leader, best.entry.summary)) continue;
+          if (['记录', '详情', '列表'].some(shape => terms.includes(shape) && best.entry.summary.includes(shape) && !item.entry.summary.includes(shape))) continue;
+          item.score += peak * Math.min(1.2, 11 * (similarity - lead));
+        }
+      }
+    }
+    // C4, C13: contract evidence can only rerank operations that passed every normal filter.
+    if (contract?.size && scored.length) {
+      const best = scored.reduce((a, b) => a.score >= b.score ? a : b);
+      if (![best.entry.summary, ...sourceText[idxByEntry.get(best.entry)].aliases, ...(best.entry.keywords || [])].includes(politeStripped)) {
+        const peak = best.score;
+        for (const item of scored) {
+          const confidence = contract.get(idxByEntry.get(item.entry));
+          if (!confidence || suppressedByTwin.has(item.entry.id)) continue;
+          if (!question && (item.entry.effect === 'read' || item.score < peak * 0.15)) continue;
+          item.score += peak * confidence;
+        }
+      }
+    }
     scored.sort((a, b) => b.score - a.score);
+    // C4, C5: a matched transition cannot be replaced by creating its parent or editing a different record.
+    if (!question && scored.length && contract?.get(idxByEntry.get(scored[0].entry)) >= 0.85) {
+      const family = sourceText[idxByEntry.get(scored[0].entry)].family;
+      scored = scored.filter(({ entry }) => {
+        const i = idxByEntry.get(entry);
+        return sourceText[i].family === family && contract.has(i) && !suppressedByTwin.has(entry.id);
+      });
+    }
+    if (object && (!detail || terms.replace(/的/g, '').includes(object.name + '详情'))
+        && !/下面|下属|关联的|底下|所属的/.test(terms)) {
+      const matched = scored.filter(({ entry }) => {
+        const i = idxByEntry.get(entry);
+        return !suppressedByTwin.has(entry.id) && object.matches(i, question)
+          && matchesObjectRequest(entry, sourceText[i], entryFacets[i], { name: object.name, detail, visibility, fields, count });
+      });
+      if (matched.length && (visibility || matched[0].score >= scored[0].score * 0.2)) {
+        scored = matched;
+      }
+    }
+    // C4, C5: adding a person needs identifiers for both sides of the relationship.
+    if (joinGroup && count !== 'many') {
+      const targets = scored.filter(({ entry }) => {
+        const i = idxByEntry.get(entry);
+        const { profile, headline } = sourceText[i];
+        return profile && entryFacets[i].action === 'create' && !suppressedByTwin.has(entry.id)
+          && headline.includes(joinGroup + '成员') && profile.required.has('id')
+          && ['userId', 'memberId'].some(key => profile.required.has(key) && profile.passed.has(key));
+      });
+      if (targets.length === 1 && targets[0].score >= scored[0].score * 0.5) {
+        scored = targets;
+      }
+    }
+    // C4: when an explicit destination matches a verified move, exclude edits and other objects.
+    if (sorting === 'one' && scored.length) {
+      const i = idxByEntry.get(scored[0].entry);
+      const { family, profile } = sourceText[i];
+      if (profile?.required.has('sortOrder') && entryFacets[i].action === 'sort') {
+        const moves = scored.filter(({ entry }) => {
+          const j = idxByEntry.get(entry);
+          return sourceText[j].family === family && entryFacets[j].action === 'sort'
+            && sortScope(sourceText[j].profile, sourceText[j].headline) === 'one';
+        });
+        if (moves.length) scored = moves;
+      }
+    }
+    // C13: keep a named report or service separate from unrelated totals.
+    if (aggregate && scored[0]?.entry.evidence?.scope?.cardinality === 'aggregate') {
+      const headline = sourceText[idxByEntry.get(scored[0].entry)].headline.toLowerCase();
+      const report = terms.toLowerCase().match(/[a-z]{2,}|看板/g)?.find(word => headline.includes(word));
+      if (report) {
+        scored = scored.filter(({ entry }) => sourceText[idxByEntry.get(entry)].headline.toLowerCase().includes(report));
+      }
+    }
+    const first = scored[0]?.entry;
+    if (question && first?.evidence?.routeStatus === 'frontend-only'
+        && first.evidence.frontendUsage?.alternative?.relation !== 'current'
+        && !hasStructuredFilter && politeStripped !== first.summary) {
+      const old = sourceText[idxByEntry.get(first)];
+      const subject = listSubject(old.headline);
+      if (subject && old.entity && terms.includes(subject)) {
+        const same = scored.filter(({ entry }) => {
+          const candidate = sourceText[idxByEntry.get(entry)];
+          return entry.effect === 'read' && candidate.profile && candidate.entity === old.entity
+            && entry.service === first.service && !suppressedByTwin.has(entry.id)
+            && listSubject(candidate.headline) === subject;
+        });
+        if (same.length === 1) scored = [same[0], scored[0]];
+      }
+    }
+    // C4, C5, C13: a checked child with an explicit delete action takes precedence over its container.
+    if (natural && direction === 'delete' && count === 'one' && soleOwner) {
+      const target = terms.match(/(?:删除|删掉|移除)(?:这|那|一|该)(?:一)?[篇条项个份张]([一-龥]{2,8})[。！!]*$/)?.[1];
+      if (target) {
+        const matches = scored.filter(({ entry }) => {
+          const i = idxByEntry.get(entry);
+          const { family, profile, headline } = sourceText[i];
+          return family === soleOwner && entryFacets[i].action === 'delete' && !sourceText[i].scope.batch
+            && /^(?:逻辑|软)?删除/.test(headline) && headline.endsWith(target)
+            && profile?.required.has('id') && profile.subject.includes(target);
+        });
+        if (matches.length === 1) scored.splice(0, scored.length, matches[0]);
+      }
+    }
     const scores = new Map(scored.map(x => [x.entry.id, x.score]));
     const ranked = scored.map(x => x.entry);
     // C4, C13: never substitute an unmatched route with an unrelated operation; surface audited current/related guidance.
@@ -843,7 +1497,14 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
       const note = `${top.id} ${statusText}，不能改用其他业务的同名接口。${fu?.reason || ''}`.trim();
       return { totalMatched: 1, items: [top], readOnly: question, note };
     }
-    const items = natural ? distinct(ranked) : ranked;
+    // C4, C5, C13: a verified sync may itself add or remove records. Keep unrelated manual writes out of its alternatives.
+    const sync = natural && direction === 'update' && intent?.[0] === 'sync' && searchQuery.includes('同步')
+      && ranked[0]?.evidence?.sourceChecked && ranked[0].summary.includes('同步');
+    // C4, C13: alternatives for a scoped change must preserve the requested operation and cardinality.
+    const scopedAction = sync ? '同步' : stateChange || (antecedent && direction === 'status' && terms.includes('关闭') ? '关闭' : null);
+    const candidates = scopedAction && ranked[0]?.evidence?.sourceChecked && ranked[0].summary.includes(scopedAction)
+      ? ranked.filter(entry => entry.effect === 'read' || entry.summary?.includes(scopedAction)) : ranked;
+    const items = natural ? distinct(candidates) : ranked;
     return { totalMatched: items.length, items: items.slice(0, k), scores,
       ...(question ? { readOnly: true } : {}),
       ...(impact ? { note: '仅做影响核查，候选不能证明完整影响范围。未核实的关联需说明。' } : {}) };
@@ -985,7 +1646,7 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
   }
   const ACTION_RANKING = [
     [/导入模板|下载.*模板/, /模板|template|getImportExcel/i],
-    [/导入|批量导入/, /导入|import/i],
+    [/导入|导进[来去]/, /导入|import/i],
     [/导出|批量导出|导成(?:表|excel|word|清单|文件)/i, /导出|export/i],
     [/新增|新建|创建|添加|补录|补登|新添|录进去/, /新增|新建|创建|添加|补录|保存|create|add|save/i],
     [/更新|修改|调整/, /更新|修改|调整|update|edit/i],
@@ -1126,6 +1787,9 @@ export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
       ...((entry.distinguishFrom || evidence?.distinguishFrom) ? { distinguishFrom: entry.distinguishFrom || evidence.distinguishFrom } : {}),
       ...(fu ? { frontendUsage: fu } : {}),
       ...(evidence?.behavior && !fieldGuide ? { behavior: evidence.behavior.slice(0,170) } : {}),
+      ...(evidence?.wave1 && !fieldGuide ? { wave1: evidence.wave1.answerCard
+        ? '静态依据含条件及未知项，按 ops 查看完整说明。'
+        : evidence.wave1.summary } : {}),
       ...(evidence?.issues?.includes('signature-gap') ? { contractNote: '旧签名有缺项，按 ops 查看源码入参及前端传参。' } : {}),
       usage,
       ...(sig ? { sig } : {}),

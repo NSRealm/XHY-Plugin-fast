@@ -1,4 +1,4 @@
-import { analyzeIntent, FUTURE_DEFERRED_RE, GROUP_EXCLUDE_RE, GROUP_MUTATION_RE, GROUP_NOUN_RE, PAGE_CODE_RE, VOTE_PAGE_RE } from './intent.mjs';
+import { analyzeIntent, BATCH_RE, FUTURE_DEFERRED_RE, GROUP_EXCLUDE_RE, GROUP_MUTATION_RE, GROUP_NOUN_RE, PAGE_CODE_RE, VOTE_PAGE_RE } from './intent.mjs';
 
 // C10: direct writes to website public settings or modules (including order/visibility) must go through local-preview workflows.
 export const SITE_PREVIEW_OPS = new Set([
@@ -57,13 +57,28 @@ const categories = [
   [/活动(?:$|[，。！？?]|的?影响|后|前|会影响|有何)/, 'activity._id_.delete', ['activity._id_.detailV3','activity_user.list','activity.list']],
   [/文章(?:的)?(?:栏目|分类)|新闻栏目|官网栏目|自定义栏目/, 'infoApp.category.delete', ['infoApp.category.categoryList','infoApp.article.list_2']],
   [/会员等级|会员职务/, 'job.delete', ['job.listV2','user.memberList','memberOffer.offerList']],
-  [/活动报名(?:人员|记录|名单|用户)|参会者|报名人/, 'activity_user.delete', ['activity_user.list','activity._id_.detailV3'], 'activity_user.batchDelete'],
-  [/(?:文章|新闻动态)(?!的?(?:评论|模板|封面|附件|作者|图片|标签|推荐|轮播|关联|栏目|分类))/, 'infoApp.article._id_.delete', ['infoApp.article.list_2','infoApp.article._id_.detail'], 'infoApp.article.batchDelete'],
+  [/活动报名(?:人员|记录|名单|用户|删了|删掉)|参会者|报名人/, 'activity_user.delete', ['activity_user.list','activity._id_.detailV3'], 'activity_user.batchDelete'],
+  [/(?:文章|新闻动态|新闻稿|稿子)(?!的?(?:评论|模板|封面|附件|作者|图片|标签|推荐|轮播|关联|栏目|分类))/, 'infoApp.article._id_.delete', ['infoApp.article.list_2','infoApp.article._id_.detail'], 'infoApp.article.batchDelete'],
   [/会员(?:资格|记录|账号|会籍)?(?:$|[，。！？?]|的?影响|后|前|会(?!费|员)|有何影响)|从会员名单/, 'user.deleteMember', ['user.memberList']],
 ];
 
 export function isImpact(q) {
   return /影响|后果|波及|风险|连带|依赖关系|被哪些.*使用|删除前|删掉后|能否删除|删除后|删除会(?!员)|删了会/.test(q);
+}
+
+// C4, C5: resolve only a single retired object followed by an affirmative command.
+// An explicit prohibition, multiple objects or a question must not yield a write suggestion.
+function retiredObject(intent, readOnly) {
+  const [state, command] = intent.clauses;
+  if (readOnly || intent.clauses.length !== 2 || !state.negated || command.negated
+      || intent.forbiddenActions.size || /[不要请勿别禁删或和及、]/.test(state.compact.split('不用')[0])) return null;
+  const match = state.compact.match(/^(?:[这那该][次份条个场项张])?([一-龥]{2,12}?)(?:里有一[个份条张]([一-龥]{2,8}?))?(?:确定)?不用(?:在前台展示|再展示)?了$/);
+  if (!match) return null;
+  const [, noun, item] = match;
+  if (item && !noun.endsWith(item.replace(/^(?:老|旧)/, ''))) return null;
+  if (/^(?:请|先|直接)*下线$/.test(command.compact)) return { noun, verb: '下线' };
+  if (/^(?:请|先|直接)*(?:把|将)?(?:这[份条张个]|它)(?:删掉|删除)$/.test(command.compact)) return { noun, verb: '删除' };
+  return null;
 }
 
 export function taskRoute(query, readIntent) {
@@ -73,9 +88,58 @@ export function taskRoute(query, readIntent) {
   const pos = intent.positiveText;
   const effectiveRead = Boolean(readIntent || intent.fullyNegated);
   const impact = isImpact(q);
-  const removing = Boolean(pos) && /删除|移除|移出(?:去)?|踢出|撤掉|撤出|拿掉|删掉|删去|清除|清掉/.test(pos);
-  const batch = /批量|多条|多篇|多个|全部|一批/.test(pos || q);
+  const removing = intent.spokenVerb === '删除' || /删除|移除|移出(?:去)?|踢出|撤掉|撤出|拿掉|删掉|删去|清除|清掉|去掉/.test(pos);
+  const batch = BATCH_RE.test(pos || q);
   const read = (ids, note) => ({ ids, readOnly: true, note });
+  const clarify = note => ({ ...read([], note), referent: retiredObject(intent, effectiveRead || impact) });
+  // C4, C5: a pronoun left after negation filtering does not identify a record or authorize a bulk change.
+  const unresolved = pos.replace(/(?:[这那该](?:一|几)?[份条张个项篇位名场笔组]|这些|那些|它们?)/g, '');
+  if (/^(?:麻烦|请|帮我|帮忙|直接|先|把|将|给我|都|一起|全部)*(?:下线|上线|停用|启用)(?:一下|吧|了)*$/.test(unresolved))
+    return clarify('请明确要调整状态的业务对象。');
+  // C4, C13: the product chooser searches association companies without filtering by registration.
+  if (!removing && !impact && (!intent.hasPositiveWriteAction || intent.action === 'export') && /展会|展览会/.test(pos)
+      && /单位|公司|企业/.test(pos) && /报(?:了|过|上)?名|参展单位/.test(pos)
+      && !/产品|选品|企业展示|发布单位|候选|搜索框|小程序|二维码/.test(pos)) {
+    return read(['exhibition.exhibitionUsers'],
+      '未找到直接返回展会报名单位的接口。用 exhibitionId 逐页读取 data.list，按 data.total 核对总数，核对协会与展会后按 companyName 汇总报名时填写的名称。空名称单列，同名不代表同一单位。选品搜索不按报名筛选。');
+  }
+  // C4, C13: only carry a discarded noun into an explicit follow-up removal with a known scope.
+  if (removing) {
+    const bareRemoval = /^(?:麻烦|请|帮我|帮忙|给我|劳烦|一块|一并|一起|全部|统统|直接|先|把|将)*(?:删除|删掉|移除|清掉|去掉|清除|拿掉|移出|撤掉)(?:一下|吧|了)*$/.test(unresolved);
+    const previous = intent.clauses.at(-2)?.compact || '';
+    const subject = previous.match(/^(.+?)都?不要(?:留)?了$/)?.[1];
+    const object = bareRemoval && intent.clauses.length === 2 && intent.clauses.at(-1).compact === pos
+      && subject && !/不|别|勿|禁止|保留|删|移除|去掉|以及|和|或|、/.test(subject) ? subject : pos;
+    // C4, C13: keep a scoped deletion paired only with the relevant lookup.
+    if (/继续教育/.test(object) && /套餐/.test(object) && !/课程|考试|报名|费用项|字段|表单/.test(object)
+        && (!bareRemoval || /套餐$/.test(object))) {
+      const checks = ['continueEducation.packageList', 'continueEducation.packageDetail'];
+      if (effectiveRead || impact || batch || BATCH_RE.test(object) || /这些|那些|所有/.test(object)) return read(checks);
+      return { ids: ['continueEducation.package.delete', ...checks], readOnly: false };
+    }
+    if (/申报|专家评审/.test(pos) && /(?:打分|评分)类别/.test(pos) && !/评分项|分值|成员|字段/.test(pos)) {
+      const checks = ['declaration.expert.score.category.allCategory', 'declaration.expert.score.category.list'];
+      if (effectiveRead || impact || batch) return read(checks);
+      return { ids: ['declaration.expert.score.category.delete', ...checks], readOnly: false };
+    }
+    if (bareRemoval && (object === pos || !/问卷.*(?:题目|道题|问题)$/.test(object))) return clarify('请明确要移除的业务对象。');
+    if (/问卷/.test(object) && /题目|道题|问题/.test(object) && !/选项|分值|字段|得分/.test(object)) {
+      const checks = ['questionnaire.questionsList'];
+      if (/答案|答卷|提交记录/.test(object)) return read(checks, '删除答案和删除题目影响范围不同，请先明确目标用户和提交记录。');
+      if (effectiveRead || impact) return read(checks);
+      return { ids: [BATCH_RE.test(object) ? 'questionnaire.batchDeleteQuestion' : 'questionnaire.deleteQuestion', ...checks] };
+    }
+    if (/专家/.test(pos) && !/评审|申报|项目|组|分配|申请|分类|抽取|抽签|标签|风采|字段|证书|打分|评分|模板|活动|报名|表单/.test(pos)) {
+      if (/手机|号码|电话|邮箱|照片|职称|职位|职务|任职|头像|地址|单位|附件/.test(pos)
+          || !/专家(?:资料|信息|档案|记录|库)?(?:$|[，。！？?]|一次性|一并|批量|全部|一起|删|移除|清掉|去掉)/.test(pos))
+        return read(['expert.list', 'expert.formPages'], '核对专家的具体字段，不能删除整条专家记录。');
+      if (effectiveRead || impact) return read(['expert.list']);
+      return { ids: [batch ? 'expert.batchDelete' : 'expert.delete', 'expert.list'] };
+    }
+  }
+  // C13: available carousel categories are distinct from eligible articles or existing slides.
+  if (effectiveRead && /轮播|焦点图/.test(pos) && /栏目/.test(pos) && /可选|可关联|能挂|哪些|栏目树/.test(pos)
+      && !/文章|下线|删除|移除/.test(pos)) return read(['infoApp.homeSlide.categoryList']);
   // C13, C16: keep page codes distinct from login, signature, scene and attendance codes.
   if (!removing && !/短信|scene|场景参数|场景码|短链|登录|签名|签到|签退|打卡|现场码|收款|报名二维码|首页和报名页|(?:证书|表决|名片|从业人员|服务窗口|协会|任职投票)(?:相关)?的?小程序(?:二维)?码/i.test(q)
       && (!/官网|网站|网页/.test(q) || /小程序/.test(q))) {
@@ -96,6 +160,11 @@ export function taskRoute(query, readIntent) {
       return read(/题目|选项/.test(q) ? ['questionnaire.questionsWithOptions', 'questionnaire.questionnaireList'] : ['questionnaire.questionnaireList'],
         '按 type=2 核对评选，再用 questionnaireId 查看题目和选项。');
     }
+  }
+  // C4, C13: creating the questionnaire itself does not add questions or assign respondents.
+  if (!effectiveRead && !impact && !removing && intent.action === 'create' && /问卷/.test(pos)
+      && !/题目|道题|问题|选项|参与|人员|指定|答卷|答案|记录|导入|复制|拷|克隆|副本|照搬|表单|字段|投票|题库|分组|二维码|分类|链接/.test(pos)) {
+    return { ids: ['questionnaire.addQuestionnaire', 'questionnaire.questionnaireList'], readOnly: false };
   }
   // C4, C5, C13
   if (!impact && !removing && !intent.negatedText && !intent.hasReadOnlyPositive) {
@@ -131,11 +200,26 @@ export function taskRoute(query, readIntent) {
     if (impact || effectiveRead) return { ...read(['expert.list', 'expert.formPages'], note), inspect: 'expert.updateSingleFieldAns' };
     return { ids: ['expert.updateSingleFieldAns', 'expert.save', 'expert.list'], readOnly: false, note };
   }
-  if (!removing && /(?:新增|新建|创建|添加|新录|录入|修改|编辑|更新|保存)(?:一个|一名|一位|这个|这位|该)?专家(?:的)?(?:资料|信息)?(?:$|[，。！？?]|的?影响|前|后|会)/.test(pos || q)
-      && !/页签|字段|排序|风采|标签|编号|证书|分类|申请|导入|导出|抽签|抽取|离库|表单|工作组|打分|评审/.test(q)) {
+  // C4, C13: an expert profile and a project assignment have different targets.
+  const profile = /(?:新增|新建|创建|添加|新录|录入|修改|编辑|更新|保存)(?:一个|一名|一位|这个|这位|该)?(?:评审)?专家(?:的)?(?:资料|信息|档案)?(?:$|[，。！？?]|的?影响|前|后|会)/.test(pos || q)
+    || /专家/.test(pos) && /建(?:一下|个)?档/.test(pos);
+  if (!removing && profile
+      && !/页签|字段|排序|风采|标签|编号|证书|分类|申请|导入|导出|抽签|抽取|离库|表单|组|打分|评分|评审(?!专家)|申报|项目|分配|指派/.test(q)) {
     const note = '专家编辑页统一使用 expert.save，编辑传 expertId，新增和修改都要组装 formPages。';
     if (impact || effectiveRead) return { ...read(['expert.list', 'expert.formPages'], note), inspect: 'expert.save' };
     return { ids: ['expert.save', 'expert.formPages'], readOnly: false, note };
+  }
+  // C4, C13: adding a category and changing an existing one use separate console operations.
+  if (!removing && /自定义栏目|栏目.{0,12}自定义/.test(pos)
+      && !/模块|文章|新闻稿|绑定|排序|顺序|移动|上移|下移|轮播|模板|子站|批量/.test(pos)) {
+    const newTarget = /设[成为][^，。]{0,10}一?个新(?:的)?自定义栏目/.test(pos) && !/修改|编辑|更新|更名|改名|已有/.test(pos);
+    const adding = newTarget || intent.positiveActions.has('create');
+    const editing = !newTarget && intent.positiveActions.has('update');
+    if (adding || editing) {
+      const checks = ['infoApp.category.categoryList'];
+      if (impact || effectiveRead || adding === editing) return read(checks);
+      return { ids: [adding ? 'infoApp.category.add' : 'infoApp.category.update', ...checks], readOnly: false };
+    }
   }
   if (/商会指南/.test(q) && /排序|顺序|上移|下移|往前|往后|挪|拖拽/.test(q)) {
     const note = '商会指南排序和拖拽都取行内 categoryId 作为 id，传入 sortOrder。不要传文章 id。';
@@ -279,6 +363,25 @@ export function taskRoute(query, readIntent) {
     return { ids: [op, ...list], readOnly: false };
   }
   if (removing || impact) {
+    // C4, C5, C13: removing a binding needs both keys. Never fall through to deleting the parent.
+    if (/报名人|参会者|参会人|活动报名|报名名单|报名记录/.test(pos) && /标签|活动身份/.test(pos)) {
+      const checks = ['activityTag.getCommonTags', 'signUp.existTags'];
+      if (/继续教育|培训|展会|考试/.test(pos)) return read([], '请确认报名业务及标签归属，活动身份不能直接套用到其他报名名单。');
+      if (impact || effectiveRead || !batch || /定义|字典|全部|所有|多个标签|标签都|所有标签/.test(pos)
+          || !/(?:标签|身份).{0,6}(?:摘掉|摘除|摘下|移除|去掉|删掉)|(?:移除|摘掉|摘下|摘除|去掉).{0,22}(?:标签|身份)/.test(pos))
+        return read(checks, '请核对选择的报名人和要解除的具体身份标签，不能据此删除报名记录。');
+      return { ids: checks, binding: ['signUserIds', 'tagId'], readOnly: false,
+        note: '仅解除所选报名人与指定标签的关系。先按当前活动核对报名人员编号和标签编号。' };
+    }
+    // C4, C13: the registration page can call a shared service. Only a verified link to its own list is valid.
+    if (/继续教育|培训/.test(pos) && /报名/.test(pos) && !/退会|删除.*(?:套餐|模板|文章|问卷|章节)/.test(pos)) {
+      const checks = [/继续教育/.test(pos) ? 'continueEducation.signUserList' : 'training.trainingUsers'];
+      if (effectiveRead || impact || !batch || !/报名(?:的)?(?:人员?|记录|名单|学员)|报名.{0,12}(?:选中|勾选|勾的)/.test(pos)
+          || /申请|请求|课程本身|表单|字段|标签|费用|全部|所有|考试|展会/.test(pos))
+        return read(checks, '请先区分要删除的是所选报名人员、整笔报名请求还是其他配置。');
+      return { ids: checks, binding: ['signUserIds'], readOnly: false,
+        note: '仅删除本次选择的报名人员记录，会影响报名名额。请核对所属课程和报名人员编号。' };
+    }
     if (/退会申请.*模板/.test(pos) && !effectiveRead && !impact) return { ids:['memberDepartApplyType.updateDocTemplate'], readOnly:false };
     if (/会员的?(?:个人信息|资料|信息)$/.test(q)) return read(['user.memberList'], '请明确要移除会员资格、关联用户还是某项资料。');
     if (/(?:删除|移除|删掉)(?:这个|一张|该)?证书(?:$|[，。！？?]|后|前|会|的?影响)/.test(q))

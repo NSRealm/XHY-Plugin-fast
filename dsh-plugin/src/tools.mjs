@@ -58,6 +58,10 @@ export function localPreviewImageFiles(value, stateDir) {
 }
 
 function findCatalog(catalog, requestIndex, { mode, domain, query, service, effect, page, entity, action, channel, limit, offset, entryMode, entryGroup, ops, catalogRev, includeDetails }, exec) {
+  // C1: PTC 不支持 minItems 和 minLength，入口仍校验非空的操作 ID。
+  if (ops !== undefined && (!Array.isArray(ops) || !ops.length || ops.some(id => typeof id !== 'string' || !id.trim()))) {
+    return '用法：详情请求传非空 ops 数组，可附 catalogRev。';
+  }
   if (mode === 'miniapp') return JSON.stringify(findMiniappPages({ query: query || page, limit, offset, entryMode, entryGroup }));
   if (entryMode || entryGroup) return 'entryMode 和 entryGroup 仅用于 mode="miniapp" 筛选小程序页面。';
   if (offset !== undefined) return 'offset 仅用于 mode="miniapp" 分页浏览小程序页面。';
@@ -81,7 +85,7 @@ function findCatalog(catalog, requestIndex, { mode, domain, query, service, effe
   }
 
   if (mode === 'details' || (!mode && hasOps)) {
-    if (hasSearch || hasDomain || !Array.isArray(ops) || !ops.length || ops.some(id => typeof id !== 'string' || !id.trim())) {
+    if (hasSearch || hasDomain || !hasOps) {
       return '用法：详情请求传非空 ops 数组，可附 catalogRev。';
     }
     if (catalogRev !== undefined && catalogRev !== catalog.catalogRev) {
@@ -106,7 +110,27 @@ function findCatalog(catalog, requestIndex, { mode, domain, query, service, effe
 }
 
 // C1: self-contained 5-tool surface with compact outputs and zero dependency on host source files or external docs.
-export function createXhyTools({ catalog, credStore, authService, http, workflows, ledger, workbenchSessions, requestApproval, askUser, requestIndex, getAttachments, allowSuperPrompt = true }) {
+export function createXhyTools({ catalog, credStore, authService, http, workflows, ledger, workbenchSessions, requestApproval, askUser, requestIndex, getAttachments, allowSuperPrompt = true, mcpSchema = false }) {
+  // C1: Harness 的 PTC 只识别部分 JSON Schema。两种入口都在执行前检查范围，MCP 仍声明上下限。
+  function integerOption(name, minimum, maximum, description) {
+    const range = maximum === undefined ? `不小于 ${minimum}` : `${minimum} 至 ${maximum}`;
+    return {
+      schema: {
+        type: 'integer', description: `${description}，取值为${range}的整数。`,
+        ...(mcpSchema && { minimum, ...(maximum !== undefined && { maximum }) }),
+      },
+      check(args) {
+        const value = args?.[name];
+        if (value !== undefined && (!Number.isInteger(value) || value < minimum || (maximum !== undefined && value > maximum))) {
+          throw new RangeError(`${name} 必须是${range}的整数。`);
+        }
+      },
+    };
+  }
+  const findOffset = integerOption('offset', 0, undefined, '仅供 mode="miniapp" 按 nextOffset 继续浏览');
+  const findLimit = integerOption('limit', 1, 15, '候选条数，默认 12（includeDetails 时默认 3，小程序页面默认 8）');
+  const readMaxItems = integerOption('maxItems', 0, 200, '返回样本条数，分页与本地步骤传 0 表示不返回样本');
+  const authLimit = integerOption('limit', 1, 50, 'status 最多返回条数，默认 10');
   const outSpec = { schema: { type: 'object', additionalProperties: true }, render: (_a, v) => compactText(v) };
   // C1, C10: only attach the two locally captured page images as DSH attachment references.
   function renderWorkflow(args, value) {
@@ -186,11 +210,15 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
         properties: {
           domain: { type: 'string', description: '单独传一个概览中的准确域名取该域全表，例如 activity、member、expert、training、exam、approval、message。与关键词或筛选参数同用时只限定候选范围。' },
           mode: { type: 'string', enum: ['domain', 'pages', 'miniapp', 'details', 'index'], description: 'miniapp 离线查询小程序页面路径与参数，可传 query 名称、编号或路径。pages 浏览后台菜单，domain 取域全表，details 等价于 ops，index 显式请求全库兜底。' },
-          offset: { type: 'integer', minimum: 0, description: '仅供 mode="miniapp" 按 nextOffset 继续浏览。' },
-          entryGroup: { type: 'string', enum: ['observed', 'unobserved'], description: 'miniapp 复核批次，observed 为原有参数的 193 页，unobserved 为原空表的 95 页。' },
+          offset: findOffset.schema,
+          entryGroup: { type: 'string', enum: ['observed', 'unobserved', 'added'], description: 'miniapp 复核批次，observed 为原有参数的 193 页，unobserved 为原空表的 95 页，added 为新增的会议议事页。' },
           entryMode: { type: 'string', enum: ['reviewed', 'no_params', 'optional', 'required', 'context', 'special', 'relay', 'placeholder'],
-            description: 'miniapp 按入口筛选。依次为全部核对页、无需参数、有可选参数、需要参数、依赖前序流程、专用扫码、中转、占位。默认检索 288 页。' },
-          ops: { type: 'array', minItems: 1, items: { type: 'string', minLength: 1 }, description: '从域表、页面树或候选中选出的准确操作 ID，也可直接填写已知 ID。' },
+            description: 'miniapp 按入口筛选。依次为全部核对页、无需参数、有可选参数、需要参数、依赖前序流程、专用扫码、中转、占位。默认检索 289 页。' },
+          ops: {
+            type: 'array', ...(mcpSchema && { minItems: 1 }),
+            items: { type: 'string', ...(mcpSchema && { minLength: 1 }) },
+            description: '至少一个非空的操作 ID，可从域表、页面树或候选中选择，也可直接填写已知 ID。',
+          },
           catalogRev: { type: 'string', description: '选出 ops 时的目录版本，直接查已知 ID 可省略。' },
           query: { type: 'string', description: '补查用的业务原话、口语描述、关键词或接口路径。仅传空白 query 等同无参。' },
           page: { type: 'string', description: '可选：按协会后台真实菜单/页面名称定位（如「会员管理/会员列表」「项目申报记录」「管理账号」），把候选范围直接收窄到该页面实际调用的接口。' },
@@ -200,7 +228,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
           includeDetails: { type: 'boolean', description: '与任务原话 query 或结构化筛选条件同用时返回紧凑候选契约（含 ID、用途、必要参数、易混区分 distinguishFrom、writeCheck 与执行限制），默认展示 3 项。' },
           service: { type: 'string', enum: ['all', ...catalog.services], description: '候选服务过滤，默认 all。' },
           effect: { type: 'string', enum: ['all', 'read', 'write'], description: '候选读写过滤，默认 all。' },
-          limit: { type: 'integer', minimum: 1, maximum: 15, description: '仅用于候选条数，默认 12（includeDetails 时默认 3）。' },
+          limit: findLimit.schema,
         },
       },
       output: textSpec,
@@ -208,6 +236,8 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
       timeoutMs: 10000,
       async execute(args, exec) {
         exec?.signal?.throwIfAborted?.();
+        findOffset.check(args);
+        findLimit.check(args);
         return findCatalog(catalog, requestIndex, args ?? {}, exec);
       },
     },
@@ -230,7 +260,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
           userId: { type: 'string', description: '可选 MMS 申请人 userId' },
           params: { type: 'object', additionalProperties: true, description: '接口请求参数对象' },
           pickFields: { type: 'array', items: { type: 'string' }, description: '可选：仅保留指定字段以保持上下文干净（只影响返回样本，不影响后续步骤与导出）' },
-          maxItems: { type: 'integer', minimum: 0, maximum: 200, description: '可选：限制返回样本条数；分页与本地步骤传 0 表示不返回样本' },
+          maxItems: readMaxItems.schema,
           paginate: {
             type: 'object',
             additionalProperties: true,
@@ -249,6 +279,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
       timeoutMs: 120000,
       execute: wrapObj(async (args, exec) => {
         exec?.signal?.throwIfAborted?.();
+        readMaxItems.check(args);
         return http.executeRead(args || {}, associationPicker(exec), defaultAssociation(exec), exec?.signal);
       }),
     },
@@ -270,8 +301,8 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
           adminId: { type: 'string' },
           userId: { type: 'string' },
           params: {
-            anyOf: [{ type: 'object', additionalProperties: true }, { type: 'array', items: { type: 'object', additionalProperties: true } }],
-            description: '按详情传文本字段或 JSON 请求体。',
+            oneOf: [{ type: 'object', additionalProperties: true }, { type: 'array', items: { type: 'object', additionalProperties: true } }],
+            description: '按接口详情传参数对象，批量请求体可传对象数组。',
           },
           query: { type: 'object', additionalProperties: true, description: '仅在详情列出 queryFields 时提供这些 URL 参数。' },
           files: { type: 'object', additionalProperties: true, description: '需要文件的 multipart 接口使用本地文件映射，例如 { file: "D:/data.xlsx" }（禁止传凭证或私钥路径）。' },
@@ -297,6 +328,12 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
       timeoutMs: 180000,
       execute: wrapObj(async (args, exec) => {
         exec?.signal?.throwIfAborted?.();
+        // C1, C5: 单条和批量请求只接收声明的对象或对象数组。
+        const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+        const params = args?.params;
+        if (params !== undefined && !(Array.isArray(params) ? params.every(isObject) : isObject(params))) {
+          throw new TypeError('params 必须是参数对象或对象数组。');
+        }
         const approve = requestApproval && exec?.agent
           ? ({ reason, signal }) => requestApproval({ agent: exec.agent, toolName: 'xhy_write', callId: exec.callId, reason, signal })
           : undefined;
@@ -320,7 +357,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
           mobile: { type: 'string', description: '可选 11 位登录手机号（不同协会可传不同手机号）' },
           kind: { type: 'string', enum: ['all', 'admin', 'super', 'mms'], description: 'status 范围，默认 all' },
           includeExpired: { type: 'boolean', description: 'status 是否包含已过期会话，默认 false' },
-          limit: { type: 'integer', minimum: 1, maximum: 50, description: 'status 最多返回条数，默认 10' },
+          limit: authLimit.schema,
         },
       },
       output: outSpec,
@@ -328,6 +365,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
       timeoutMs: 660000,
       execute: wrapObj(async (args, exec) => {
         exec?.signal?.throwIfAborted?.();
+        authLimit.check(args);
         const a = args || {};
         if (a.action === 'status') {
           const kind = a.kind || 'all';

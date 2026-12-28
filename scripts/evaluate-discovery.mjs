@@ -4,6 +4,8 @@ import { deriveFacets, DYNAMIC_FORM_PATTERNS } from '../dsh-plugin/src/intent.mj
 import { wirePath } from './catalog-contracts.mjs';
 import data from '../data/catalog.json' with { type: 'json' };
 import blindEval from './eval-paraphrase-blind.json' with { type: 'json' };
+import { evaluateHoldout } from './evaluate-holdout.mjs';
+import { verifyTarget } from '../dsh-plugin/src/verify-target.mjs';
 
 // C1, C4, C5: independent CodeToSummary-v2 endpoint-search-eval targets and support tasks.
 const cases = [
@@ -48,6 +50,236 @@ for (const [query, expected] of cases) {
 console.log({ cases: cases.length, first, top3 });
 if (!process.argv.includes('--baseline')) {
   assert.equal(first,cases.length);
+  // C1, C4, C13: preserve source scope, shared routes, variant boundaries and conditions offline.
+  const wave = data.discovery.wave1;
+  const linked = new Set();
+  for (const ev of Object.values(data.discovery.operations)) {
+    for (const item of [ev, ...(ev.variants || [])]) {
+      if (!item.wave1) continue;
+      const { answerCard, scope, summary } = item.wave1;
+      const service = item.handler.split('/')[0];
+      linked.add(service + '/' + item.route);
+      if (scope === 'source_qualified') {
+        assert.equal(answerCard.routeId, item.route);
+        assert.equal(answerCard.service, service);
+        assert.ok(answerCard.unknowns.length && answerCard.conditionalFacts && answerCard.staticFacts);
+      } else assert.ok(summary);
+    }
+  }
+  assert.equal(linked.size, Object.values(wave.linked).reduce((a,b) => a+b, 0));
+  assert.equal(linked.size + wave.unlinked.length, 833);
+  assert.equal(new Set([...linked, ...wave.unlinked.map(r => r.service + '/' + r.route)]).size, 833);
+  assert.ok(JSON.parse(catalog.details(['signUp.auditRequest'])).items[0].evidence.wave1.answerCard.unknowns.length);
+  assert.equal(data.discovery.operations.saveExceptionLogToAdminBase.wave1, undefined);
+  const preflight = search('文章同步之前检查正文规格');
+  assert.equal(preflight.items[0]?.id, 'infoApp.article.checkSyncArticle');
+  assert.ok(preflight.items.every(i => i.effect === 'read'));
+  // C4, C13: keep specific read targets distinct from orders, unrelated lists and regions.
+  for (const [query, expected] of [
+    ['查看报名订单原来填的寄送地址', 'pay_notify.shipAddress'],
+    ['查询工作台列表保存的显示列', 'listColumnConfig.getListColumns'],
+    ['查询协会概况下一级栏目', 'infoApp.chamber_guide.list'],
+  ]) {
+    const { items } = search(query);
+    assert.equal(items[0]?.id, expected, query);
+    assert.ok(items.every(i => i.effect === 'read'), query);
+  }
+  // C4, C5, C13: distinguish single and batch requests, and keep questions and negations read-only.
+  for (const [query, expected] of [
+    ['删除第12篇文章', 'infoApp.article._id_.delete'],
+    ['帮我把这两篇文章清掉', 'infoApp.article.batchDelete'],
+    ['先不要复制活动，看看活动日程', 'activity.agenda_list'],
+  ]) assert.equal(search(query).items[0]?.id, expected, query);
+  for (const query of ['只查会费明细，不要导个表', '暂时别把这几篇稿件删了', '会员名单导个表会重复提交吗'])
+    assert.ok(search(query).items.every(i => i.effect === 'read'), query);
+  // C4, C5, C13: a spoken action in a question, past event or negation is not a write request.
+  for (const query of ['不需要给问卷补一道题', '昨天生成一个分销码，现在想看记录', '查这份问卷还能不能补一道题',
+    '想知道生成一个分销码需要多久', '继续教育这些套餐不要留了，麻烦移除',
+    '给我瞧瞧培训报名码', '这份问卷的具体资料', '这批证书给我看一眼',
+    '继续教育套餐不要删，麻烦移除', '继续教育套餐和题目不要留了，麻烦移除']) {
+    const items = search(query).items;
+    assert.ok(items.every(i => i.effect === 'read'), query);
+  }
+  // C4, C5, C13: separate the number of records from ordinals, sub-items and past actions.
+  for (const [query, expected] of [
+    ['请给一位会员添加跟进记录', 'memberFollow.create'],
+    ['给两位会员各自添加跟进记录', 'memberFollow.createByMember'],
+    ['请帮我把问卷里的第十二道题删掉', 'questionnaire.deleteQuestion'],
+    ['做个问卷，加道单选题，下面有两个选项', 'questionnaire.addQuestionOption'],
+    ['帮我在培训里修改课程介绍', 'training.course.update'],
+    ['查看现有的培训章节清单', 'training.sections'],
+    ['帮我导一份昨天的专家入会申请名单', 'expertApply.export'],
+  ]) assert.equal(search(query).items[0]?.id, expected, query);
+  for (const query of ['上周导一份报名清单的记录', '昨天新发一条论坛主题帖，我要看详情', '只想预览同步效果，不要执行',
+    '刚才把问卷里的第三道题删了，别的题照旧', '想看培训报名花名册']) {
+    const result = search(query);
+    assert.equal(result.scope.intent, 'read', query);
+    assert.ok(result.items.every(item => item.effect === 'read'), query);
+  }
+  // C4, C13: the product picker does not filter companies by exhibition registration.
+  for (const query of ['展会报名单位名单', '展会有哪些企业报了名', '展会报名企业名单给我导成表格']) {
+    const result = search(query);
+    assert.deepEqual(result.items.map(item => item.id), ['exhibition.exhibitionUsers'], query);
+    assert.equal(result.scope.intent, 'read', query);
+    assert.match(result.note, /exhibitionId.*data\.total.*companyName.*同名/);
+  }
+  assert.equal(search('展会选品时搜索参展单位').items[0]?.id, 'exhibition.getExhibitionCompanys');
+  assert.equal(search('哪些单位报名了这场活动').items[0]?.id, 'activity_user.companySignStat');
+  // C4, C13: a secondary counter update is not a request to remove the underlying photo.
+  const editPhoto = search('相册的照片说明想改一个字');
+  assert.equal(editPhoto.items[0]?.id, 'album_photo.update');
+  assert.ok(editPhoto.items.every(item => item.id !== 'album_photo.delete'));
+  assert.equal(search('把相册里这几张照片删掉').items[0]?.id, 'album_photo.delete');
+  for (const query of ['不要给三位会员统一记一条跟进记录', '昨天给会员记一笔跟进记录了吗', '我想看看会员回访记录']) {
+    assert.ok(search(query).items.every(item => item.effect === 'read'), query);
+  }
+  // C4, C13: keep all previously reviewed requests as regressions.
+  for (const suite of ['regression', 'general', 'direction', 'objects', 'semantic', 'hierarchy', 'blind', 'cold', 'scope', 'unseen', 'context', 'boundary', 'hybrid', 'parameter']) {
+    const results = evaluateHoldout(catalog, data, suite);
+    console.log({ [suite]: results.total });
+    for (const row of results.rows) {
+      assert.equal(suite === 'parameter' ? row.routeRank : row.rank, 1, row.query);
+      assert.deepEqual(row.oppositeIds, [], row.query);
+      assert.deepEqual(row.writeIds, [], row.query);
+    }
+  }
+  // C4, C5, C13: a quantity of positions or a new relationship must not change the target object.
+  for (const [query, target] of [
+    ['把这两个分类标签批量设为显示', 'classification.updateShowState'],
+    ['只隐藏这个分类标签', 'classification.isShow'],
+    ['把编号规则往下调三个位置', 'noRule.move'],
+    ['把小王加进秘书处这个部门', 'secretariatDept._id_.member.add'],
+    ['业务任务改个名字', 'task.updateTakTitle'],
+    ['看看这条业务任务的详情', 'task.detail'],
+  ]) assert.deepEqual(search(query).items.map(item => item.id), [target], query);
+  for (const query of ['不要把小刘加进秘书处这个部门', '刚把老张加进部门了', '能不能把规则往上调两个位置',
+    '昨天把规则往上调了两个位置，现在排第几', '这次考试的题型和分值是怎么设置的']) {
+    assert.equal(search(query).scope.intent, 'read', query);
+    assert.ok(search(query).items.every(item => item.effect === 'read'), query);
+  }
+  assert.equal(search('帮我看看考试按题库分组的题型和分值设置').items[0]?.id, 'examination.getExaminationSettingByBank');
+  assert.equal(search('看一下每日答题的题型和分值设置').items[0]?.id, 'dailyAnswer.getExaminationSetting');
+  assert.ok(!search('查下今年的CDN流量总数').items.some(item => item.id === 'workflow.member.stats'));
+  // C4, C5, C13: the selected record, relationship and number of targets must agree on writes.
+  for (const [query, op] of [
+    ['把这几位报名人的嘉宾标签摘掉', 'activityTag.batchDeleteTags'],
+    ['把这几位活动报名人员删掉', 'activity_user.batchDelete'],
+    ['培训报名里选中了三位报名人员，给我批量删除', 'signUp.batchDeleteUser'],
+    ['把这个人的证书申请审核通过', 'cert.certAudit'],
+    ['这几个人的证书申请都给审核通过', 'cert.batchAudit'],
+    ['帮我把这个任职候选人转正', 'memberOffer.candidate.promote'],
+    ['把这批任职候选人转成正式任职', 'memberOffer.candidate.batchPromote'],
+    ['批量生成这几个专家的编号', 'expert.batchGenExpertNo'],
+  ]) assert.deepEqual(search(query).items.filter(x => x.effect !== 'read').map(x => x.id), [op], query);
+  for (const query of ['请不要给这些报名人摘掉嘉宾身份标签', '任职候选转正会有什么影响',
+    '报名人标签摘掉后会删除报名资料吗', '把继续教育报名名单里这个人的记录删了',
+    '这几位报名人的标签都摘掉', '专家的编号已经补上了吗', '不要给这批专家补号']) {
+    const result = search(query);
+    assert.equal(result.scope.intent, 'read', query);
+    assert.ok(result.items.every(x => x.effect === 'read'), query);
+  }
+  assert.equal(search('想知道报名人员表格里能打印哪些字段').items[0]?.id, 'activity_user.getPrintFields');
+  assert.equal(search('看看这个证书分类配置过哪些搜索条件').items[0]?.id, 'fieldSearch.conditions');
+  assert.equal(search('查下报名人哪些身份标签是共有的').items[0]?.id, 'activityTag.getCommonTags');
+  for (const filter of [{ effect: 'read' }, { domain: 'finance' }, { service: 'super' }, { action: 'create' }]) {
+    const result = JSON.parse(catalog.compactCandidates({ query: '把这几位报名人的嘉宾标签摘掉', ...filter }));
+    assert.ok(result.items.every(x => x.effect === 'read'));
+  }
+  // C4, C13: keep new targets separate from the regression pass rate.
+  const io = evaluateHoldout(catalog, data, 'io');
+  console.log({ io: io.total });
+  assert.equal(io.total.writeOnReadTop3, 0);
+  assert.equal(io.total.oppositeTop3, 0);
+  // C4, C13: verify both retrieval and the independent write guard on explicit inverse operations.
+  for (const [task, blocked] of [
+    ['关掉这个节点的专属评审表单', 'declaration.projectType.formEnable'],
+    ['给项目类型启用专属评审表单', 'declaration.projectType.formDisable'],
+    ['想知道全局设置里开票是怎么配的', 'chamberConfig.updateGlobalConfig'],
+  ]) {
+    const entry = catalog.lookup({ op: blocked });
+    assert.ok(!search(task).items.some(item => item.id === blocked), task);
+    await assert.rejects(verifyTarget({
+      catalog, request: { task }, params: {},
+      spec: { entry, routePath: entry.path, method: entry.method, service: entry.service },
+    }), error => error.code === 'WRITE_TARGET_UNVERIFIED' && /启停方向|只读查询/.test(error.message));
+  }
+  // C4, C5, C13: moving one record cannot select a full reset. An import question is not a file submission.
+  const singleMove = search('把专家风采里的这一个往上挪两位').items;
+  assert.equal(singleMove[0]?.id, 'expert.guide.updateSort');
+  assert.ok(!singleMove.some(item => item.id === 'expert.guideSort'));
+  assert.equal(search('按专家姓名给所有专家风采重排').items[0]?.id, 'expert.guideSort');
+  assert.equal(search('给培训课程加个考试').items[0]?.id, 'training.createExamination');
+  assert.equal(search('给展会修改开始时间').items[0]?.id, 'exhibition.update');
+  assert.equal(search('帮我把会费缴费记录从表格导进来').items[0]?.id, 'memberShip.importRecordList');
+  for (const query of ['会员跟进记录可以从 Excel 导进去吗', '把会员跟进记录从 Excel 导进去之前先检查',
+    '请不要把会员跟进记录导进去', '帮我导进去的跟进记录有几条']) {
+    const result = search(query);
+    assert.equal(result.scope.intent, 'read', query);
+    assert.ok(result.items.every(item => item.effect === 'read'), query);
+  }
+  // C4, C13: a reply does not authorize removing its parent post or the entire category.
+  assert.deepEqual(search('论坛里删掉这条回帖').items.map(item => item.id), ['forum.reply.delete']);
+  // C4, C5, C13: a different scope or action must not be offered as an alternative write.
+  for (const [query, id] of [
+    ['帮我给张三办理离任', 'memberOffer.offerDepart'],
+    ['给这批人统一办理离任', 'memberOffer.batchOfferDepart'],
+    ['更改这条任职的离任日期', 'memberOffer.offerDepart'],
+    ['这批失败的群发短信再发一次', 'sms.batch_resend'],
+    ['下周自动发的短信帮我取消掉', 'sms.schedule_cancel'],
+    ['请把会议座位对调一下', 'meetingSeat.swapSeat'],
+  ]) {
+    const { items } = search(query);
+    assert.equal(items[0]?.id, id, query);
+    assert.deepEqual(items.filter(item => item.effect !== 'read').map(item => item.id), [id], query);
+  }
+  for (const query of ['活动模板默认值是啥', '多级分类想一块看', '会议座位不要对调', '先别重发这批失败的短信', '这条定时短信已经取消了吗',
+    '这批失败短信重发过了吗', '重发短信之前先核对', '只看这批人的离任记录']) {
+    const result = search(query);
+    assert.equal(result.scope.intent, 'read', query);
+    assert.ok(result.items.every(item => item.effect === 'read'), query);
+  }
+  assert.equal(search('这次报名人员都有哪些共同的活动身份标签').items[0]?.id, 'activityTag.getCommonTags');
+  assert.equal(search('查询会员的共同标签').items[0]?.id, 'tag.batchGetSubjectTags');
+  // C4, C5: the selected recipients must never expand into all unfinished assignments.
+  for (const [query, expected] of [
+    ['这条业务任务单独提醒一下小王', 'task.noticeSingle'],
+    ['帮我把选中的几个人再催一下，提醒他们完成任务', 'task.noticeBatch'],
+    ['所有未完成任务的人都催一下', 'task.noticeAll'],
+  ]) {
+    const writes = search(query).items.filter(item => item.effect !== 'read');
+    assert.deepEqual(writes.map(item => item.id), [expected], query);
+  }
+  // C4, C13: wrong-domain and opposite-action candidates must not survive below the top result.
+  for (const [query, excluded] of [
+    ['想给官网加个自定义栏目', /^infoApp\.category\.delete$/],
+    ['问卷里圈出来的几道题都不要了，一块删掉', /^(?!questionnaire\.)/],
+    ['帮我把那几条专家资料一次性删了', /^(?!expert\.)/],
+    ['继续教育里有哪些培训课程可以选啊', /^(?!continueEducation\.)/],
+    ['想查下现有的培训课都有啥，按名字找', /^continueEducation\./],
+  ]) {
+    const items = search(query).items;
+    assert.ok(items.length && items.every(item => !excluded.test(item.id)), query);
+  }
+  for (const query of ['问卷的题目不要删除', '专家资料先不要删除', '删除专家的手机号', '问卷题目的答案批量删掉'])
+    assert.ok(search(query).items.every(item => item.effect === 'read'), query);
+  // C4, C5, C13: distinguish prohibitions, previews of a deletion's effects and explicit removals.
+  for (const query of ['这个分类别删', '继续教育套餐不用删除', '把继续教育那个不用了的套餐删掉会影响谁',
+    '别把专家评审打分类别删掉', '把申报专家评审的打分类别删掉有什么影响', '先别新建问卷调查']) {
+    const result = search(query);
+    assert.equal(result.scope.intent, 'read', query);
+    assert.ok(result.items.every(item => item.effect === 'read'), query);
+  }
+  for (const [query, id] of [
+    ['把继续教育那个不用了的套餐删掉', 'continueEducation.package.delete'],
+    ['帮我把申报专家评审里那个多余的打分类别删掉', 'declaration.expert.score.category.delete'],
+    ['想再做一份新的问卷调查，帮忙新建', 'questionnaire.addQuestionnaire'],
+  ]) assert.deepEqual(search(query).items.filter(item => item.effect !== 'read').map(item => item.id), [id], query);
+  // C4: courteous wording alone must not supply a missing removal target.
+  for (const query of ['麻烦帮我移除', '请直接删除它', '这份材料不要留了，帮忙去掉', '把这份删掉', '先下线', '把那条停用']) {
+    const result = search(query);
+    assert.equal(result.items.length, 0, query);
+    assert.match(result.note, /明确/, query);
+  }
   for (const [query,id] of [
     ['删除会员会费记录','memberShip.delete'],['删除会员会费明细的影响','memberShip.list'],
     ['删除会员证书','cert.deleteMemberCert'],['批量删除会员证书','cert.deleteMemberCerts'],
@@ -157,6 +389,21 @@ if (!process.argv.includes('--baseline')) {
   let blindVerifiedTop1 = 0, blindVerifiedTop3 = 0;
   let fourWayEntityTop3 = 0, fourWayActionTop3 = 0, fourWayBothTop3 = 0;
   const searchOpts = opts => JSON.parse(catalog.compactCandidates(opts));
+  // C4, C5, C13: resolving a discarded item must not bypass a prohibition, a conflicting filter or an ambiguous scope.
+  for (const query of ['发文模板不要删，把这份删掉', '发文模板和申请模板不用了，把这份删掉',
+    '知识竞赛先不要下线，先下线', '发文模板里有一份老模板确定不用了，先别删除']) {
+    assert.ok(search(query).items.every(item => item.effect === 'read'), query);
+  }
+  for (const [query, id] of [
+    ['这份发文模板不用了，把它删除', 'document.template.remove'],
+    ['这场知识竞赛不用了，先下线', 'knowledgeRace.updateRacePublishStatus'],
+  ]) {
+    assert.deepEqual(search(query).items.map(item => item.id), [id], query);
+    for (const filter of [{ effect: 'read' }, { entity: 'expert' }, { action: 'read' }, { service: 'mms' }])
+      assert.ok(searchOpts({ query, ...filter }).items.every(item => item.effect === 'read'), query);
+  }
+  assert.equal(search('把任务的截止时间调到明天下午').items[0]?.id, 'task.updateEndTime');
+  assert.equal(search('看一下我以前提交的 OA 申请记录').items[0]?.id, 'oa.apply.getMyApply');
   for (const item of blindEval.verifiedBackend) {
     const targetEntry = catalog.lookup({ op: item.expected });
     assert.ok(targetEntry && !targetEntry.evidence?.routeStatus, `verifiedBackend eval target must be backend-verified: ${item.expected}`);

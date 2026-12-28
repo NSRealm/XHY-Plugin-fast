@@ -11,6 +11,7 @@ from pathlib import Path
 import os
 from catalog_enrichment import PROCESS_WORKFLOWS, enrich_catalog
 from frontend_usage import review_usage
+from wave1 import apply_wave1
 from source_review import READ_HANDLERS, SIDE_EFFECTS, SourceReview, executable, request_contract, signature
 from workflow_review import check_workflows, source_dirs
 from miniapp_pages import build_pages, miniapp_operations
@@ -18,6 +19,8 @@ from miniapp_lookups import add_lookups
 
 # C13: replace legacy summaries that contradicted executable backend behavior or hid write side effects.
 SUMMARY_CORRECTIONS = {
+    "exhibition.getExhibitionCompanys": "按名称搜索展会选品用的协会单位候选（最多 100 条，不按展会报名筛选）",
+    "exhibition.exhibitionUsers": "分页查询展会报名人员及报名时填写的单位名称",
     "stat.memberFeeResults": "按年份区间查询各等级会员年度人数统计（非会费金额），查缺记录的历史年度时可能重算并保存",
     "activity_user.increase": "查询指定时间后新增的活动报名记录数（非待审核人数）",
     "cert.getMemberCertsByCertId": "查询指定模板下待颁发的会员证书候选列表（非全部已生效证书）",
@@ -161,11 +164,42 @@ patch = review / "v2-backend"
 # C1, C14: use the same logical source names for separate checkouts and bundled review inputs.
 console_key = Path("console-main (1)/console")
 java_key = Path("xhy-main (1)/xhy")
-java, console = source_dirs(source)
-miniapp_pages = build_pages(source, java, console)
-miniapp_ops = miniapp_operations(java)
-check_workflows(java, console)
 catalog_file = root / "data/catalog.json"
+
+
+def key(method, path):
+    return method, re.sub(r"\{[^/{}]+\}", "{}", path.rstrip("/"))
+
+
+def emit(catalog_file, text):
+    if "--check" in sys.argv:
+        if not catalog_file.is_file() or text != catalog_file.read_text("utf8"):
+            raise ValueError(f"源码与生成文件不一致 {catalog_file.name}")
+        return
+    temporary = catalog_file.with_suffix(f".{os.getpid()}.tmp")
+    try:
+        temporary.write_bytes(text.encode())
+        temporary.replace(catalog_file)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def imports_records(summary, ev):
+    # C13: "导入会员跟进记录" accepts a workbook. "导入记录" alone can mean history.
+    return (ev.get("sourceChecked") and "file" in (ev.get("required") or [])
+            and re.search(r"导入[^，。；]+记录", summary) and not re.search(r"结果|模板|预检|预览", summary))
+
+
+def write_catalog(catalog):
+    # C13: carry verified summary corrections into incremental builds as well.
+    for entry in catalog["entries"]:
+        if entry["id"] in SUMMARY_CORRECTIONS:
+            entry["summary"] = SUMMARY_CORRECTIONS[entry["id"]]
+        ev = catalog["discovery"]["operations"].get(entry["id"], {})
+        if imports_records(entry.get("summary", ""), ev):
+            ev["facets"] = entry_facets(entry, ev)
+    apply_wave1(catalog, source, key)
+    emit(catalog_file, json.dumps(catalog, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 
 def load(path):
@@ -178,10 +212,6 @@ def digest(b):
 
 def unique(seq):
     return list(dict.fromkeys(x for x in seq if x))
-
-
-def key(method, path):
-    return method, re.sub(r"\{[^/{}]+\}", "{}", path.rstrip("/"))
 
 
 def clean(s):
@@ -247,7 +277,8 @@ def entry_facets(op, ev=None):
             actions.append("template")
         if re.search(r"导出|export", f"{summary} {search_action} {leaf_text}", re.I) and not re.search(r"导出任务.*(?:列表|记录|状态|进度)|导出模板", summary):
             actions.append("export")
-        if re.search(r"导入|预检.*导入|import", f"{summary} {leaf_text}", re.I) and not re.search(r"导入.*(?:结果|记录|历史|模板)", summary):
+        if imports_records(summary, ev or {}) or (re.search(r"导入|预检.*导入|import", f"{summary} {leaf_text}", re.I)
+                and not re.search(r"导入.*(?:结果|记录|历史|模板)", summary)):
             actions.append("import")
         if (
             re.search(r"审核|评审|审批|复核|终评|会审|通过或淘汰|驳回|拒绝.*退款|audit|review|approve|reject|refuse", f"{summary} {leaf_text}", re.I)
@@ -340,6 +371,15 @@ def entry_facets(op, ev=None):
         out["channels"] = channels
     return out
 
+
+if "--wave1-only" in sys.argv:
+    write_catalog(json.loads(catalog_file.read_bytes()))
+    sys.exit(0)
+
+java, console = source_dirs(source)
+miniapp_pages = build_pages(source, java, console)
+miniapp_ops = miniapp_operations(java)
+check_workflows(java, console)
 
 # C1: bind the generated index to the matched console and server review.
 raw = b"".join(p.read_bytes() for p in sorted((review / "v2-console").glob("*.zip.part-*")))
@@ -841,20 +881,7 @@ catalog["interfaceSource"] = dict(release=review.name, frozenAt="2026-12-14", st
 catalog["discovery"] = dict(source=index["sourceSnapshot"], actionCoverage=index["actionCoverage"]["status"],
                             entriesWithPageActions=index["counts"]["entriesWithPageActions"], sourceDigest=digest(json.dumps(checked_files, sort_keys=True).encode()),
                             audit=audit, pages=enriched["pages"], entities=enriched["entities"], operations=evidence)
-def emit(catalog_file, text):
-    if "--check" in sys.argv:
-        if not catalog_file.is_file() or text != catalog_file.read_text("utf8"):
-            raise ValueError(f"源码与生成文件不一致 {catalog_file.name}")
-        return
-    temporary = catalog_file.with_suffix(f".{os.getpid()}.tmp")
-    try:
-        temporary.write_bytes(text.encode())
-        temporary.replace(catalog_file)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
 add_lookups(miniapp_pages, entries, evidence, java, console)
-emit(catalog_file, json.dumps(catalog, ensure_ascii=False, separators=(",", ":")) + "\n")
+write_catalog(catalog)
 emit(catalog_file.with_name("miniapp-pages.json"), json.dumps(miniapp_pages, ensure_ascii=False, indent=2) + "\n")
 emit(catalog_file.with_name("unmatched-routes.json"), json.dumps(unresolved, ensure_ascii=False, indent=2) + "\n")
