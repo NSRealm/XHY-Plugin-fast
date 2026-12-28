@@ -68,6 +68,7 @@ For a technical requirement, ask why and record only the real need behind it. Fo
 - C23. 删除 Edge 启动方式，Windows 和 MacBook 统一使用 Google Chrome，未安装时给出明确提示 — 因为技术支持人员需要在两种电脑上使用同一种浏览器打开后台、登录和预览官网。
 - C24. 独立 MCP 客户端无需系统原生弹窗，使用本机已有的超管凭证或仅供当前会话使用的临时凭证 — 因为使用 MCP 时通常不需要超管登录，技术支持也不会用 MCP 部署 SSL 证书。
 - C25. 把接口搜索和改前快照从工作台界面去掉，保留底层能力 — 因为技术支持人员在工作台上几乎用不上这两块内容，仍需在对话中搜索接口、查看和还原改前快照。
+- C26. 插件开启的 Chrome 浏览器要像 `D:\xhy-AutoLogin-AvaloniaUI` 开启的浏览器一样可以正常下载文件 — 因为技术支持人员需要在浏览器关闭后仍能找到并打开从协会后台下载的文件。
 
 ## 交接
 

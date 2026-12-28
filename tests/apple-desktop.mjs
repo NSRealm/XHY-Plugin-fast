@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createAdminWindows } from '../dsh-plugin/src/admin-windows.mjs';
-import { launchChrome } from '../dsh-plugin/src/chrome.mjs';
 import { ADMIN_ORIGIN } from '../dsh-plugin/src/sign.mjs';
 
 if (process.platform !== 'darwin' || process.arch !== 'arm64' || process.env.GITHUB_ACTIONS !== 'true') {
@@ -24,7 +23,7 @@ async function observe(check, label) {
 // C4 C19 T1: only the dashboard document is a fixture. Use real headed Chrome, the plugin
 // window registry, browser identities and the operating system foreground process.
 test('C4 C19 C23 T1: two real Chrome instances alternate by association, including a minimized window', async t => {
-  const windows = createAdminWindows(() => launchChrome({ headless: false }));
+  const windows = createAdminWindows();
   t.after(() => windows.closeAll());
   async function open(shId) {
     const session = { shId, branchId: '0', adminId: '1', token: 'offline-' + shId };

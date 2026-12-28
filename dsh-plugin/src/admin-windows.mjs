@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { ADMIN_ORIGIN } from './sign.mjs';
 import { adminSessionKey } from './credentials.mjs';
 import { activateMacChrome } from './macos.mjs';
+import { launchChrome } from './chrome.mjs';
 
 const STORAGE_KEYS = ['username', 'mobile', 'logo', 'address', 'branchName', 'branchType', 'haveBranch', '_ClientId_'];
 
@@ -42,7 +43,7 @@ export async function captureAdminPage(page) {
   }, STORAGE_KEYS);
 }
 
-// C2, C6: restore only the console's login fields in an isolated, in-memory context.
+// C2, C6: restore only the console's login fields in the association's isolated window.
 function adminBrowserState(session) {
   const values = {
     name: session.chamberName || '',
@@ -167,18 +168,24 @@ export function createAdminWindows(launchBrowser) {
 
   async function launch({ forRestore = false } = {}) {
     if (disposed) throw new Error('协会易工作台已关闭。');
-    const browser = await launchBrowser();
+    const browser = await launchChrome({ headless: false }, launchBrowser);
     const entry = { browser, close };
     windows.add(entry);
     function close() {
       entry.key = null;
       return entry.closing ??= Promise.resolve().then(() => browser.close()).finally(() => windows.delete(entry));
     }
-    browser.once('disconnected', () => windows.delete(entry));
+    browser.once('disconnected', () => { void close().catch(() => {}); });
     try {
       if (disposed) throw new Error();
-      const context = await browser.newContext({ viewport: null });
-      const page = await context.newPage();
+      // C4, C19, C26: only the fresh default tab keeps Chrome's native download handling.
+      const contexts = browser.contexts?.();
+      if (contexts && contexts.length !== 1) throw new Error();
+      const context = contexts ? contexts[0] : await browser.newContext({ viewport: null });
+      const page = contexts
+        ? context.pages()[0] ?? await context.waitForEvent('page', { timeout: 15000 })
+        : await context.newPage();
+      if (contexts && (context.pages().length !== 1 || page.url() !== 'about:blank')) throw new Error();
       const watch = tab => tab.once('close', () => {
         if (!context.pages().length) void close().catch(() => {});
       });

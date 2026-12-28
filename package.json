@@ -59,7 +59,7 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "test": "node --test tests/platform.test.mjs tests/constraints.test.mjs tests/processes.test.mjs tests/slider-login.test.mjs",
+    "test": "node --test tests/platform.test.mjs tests/constraints.test.mjs tests/processes.test.mjs tests/slider-login.test.mjs tests/admin-downloads.test.mjs",
     "discovery:build": "node scripts/generate-catalog.mjs",
     "discovery:check": "node scripts/generate-catalog.mjs --check",
     "discovery:eval": "node scripts/evaluate-discovery.mjs",

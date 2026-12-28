@@ -61,6 +61,7 @@ jobs:
           echo "archive=$PWD/$archive" >> "$GITHUB_OUTPUT"
           target="$(mktemp -d)"
           npm install --prefix "$target" --ignore-scripts --no-audit --no-fund "./$archive"
+          echo "plugin=$target/node_modules/shanghuiyi-admin-tools" >> "$GITHUB_OUTPUT"
           "$target/node_modules/.bin/xhy-mcp" --version
           cd "$target"
           node --input-type=module <<'JS'
@@ -73,6 +74,16 @@ jobs:
           assert.ok(server.tools.some(tool => tool.name === 'xhy_find'));
           console.log(runtime.catalog.total, 'catalog operations,', server.tools.length, 'MCP tools');
           JS
+      - name: C1 C4 C6 C19 C26 用安装包验证可见 Chrome 的文件下载与协会隔离
+        if: ${{ !cancelled() && inputs.desktop && steps.package.outcome == 'success' }}
+        env:
+          PLUGIN: ${{ steps.package.outputs.plugin }}
+          XHY_HEADED_DOWNLOAD_TEST: '1'
+        run: |
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "/Applications/Google Chrome.app/Contents/Info.plist"
+          mkdir -p "$PLUGIN/tests"
+          cp tests/admin-downloads.test.mjs "$PLUGIN/tests/"
+          node --test "$PLUGIN/tests/admin-downloads.test.mjs"
       - name: C1 C2 C6 C9 安装官方 Harness 并验收工作台内置弹窗
         if: ${{ !cancelled() && inputs.desktop && steps.package.outcome == 'success' }}
         env:

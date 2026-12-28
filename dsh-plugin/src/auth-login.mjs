@@ -122,8 +122,7 @@ export function createAuthService({
     }
   }
 
-  const openVisibleChrome = () => launchChrome({ headless: false }, launchBrowser);
-  const windows = createAdminWindows(openVisibleChrome);
+  const windows = createAdminWindows(launchBrowser);
   const opening = new Map();
 
   async function openAdmin({ chamber, shId, branchId, adminId } = {}, dialog) {
@@ -322,7 +321,7 @@ export function createAuthService({
       resolvedMobile = { mobile: await promptMobile('MMS 申请人', { shId: targetShId }, dialog), source: 'dialog' };
     }
     let superSession = await ensureSuperSession(dialog);
-    const browser = await openVisibleChrome();
+    const browser = await launchChrome({ headless: false, nativeDownloads: false }, launchBrowser);
     try {
       const context = await browser.newContext();
       const page = await context.newPage();
