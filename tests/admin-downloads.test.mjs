@@ -11,7 +11,7 @@ import { createAdminWindows } from '../dsh-plugin/src/admin-windows.mjs';
 
 const launch = () => launchChrome({ headless: process.env.XHY_HEADED_DOWNLOAD_TEST !== '1', nativeDownloads: true });
 
-// C1, C26: include redirected Windows Downloads folders.
+// C1, C32: include redirected Windows Downloads folders.
 function downloadsFolder() {
   if (process.platform === 'darwin') return path.join(os.homedir(), 'Downloads');
   return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
@@ -19,7 +19,7 @@ function downloadsFolder() {
   ], { encoding: 'utf8', windowsHide: true }).trim();
 }
 
-test('C4 C6 C19 C26: closing the last tab removes only its association profile', async t => {
+test('C4 C6 C19 C32: closing the last tab removes only its association profile', async t => {
   const windows = createAdminWindows(launch);
   t.after(() => windows.closeAll());
   async function open() {
@@ -45,7 +45,7 @@ test('C4 C6 C19 C26: closing the last tab removes only its association profile',
   assert.equal(fs.existsSync(second.profile), false);
 });
 
-test('C1 C4 C6 C19 C26: restored Chrome saves attachments, duplicates, Blob and popup downloads beyond window closure', async t => {
+test('C1 C4 C6 C19 C32: restored Chrome saves attachments, duplicates, Blob and popup downloads beyond window closure', async t => {
   const directory = downloadsFolder();
   const prefix = 'xhy-' + randomUUID();
   const direct = prefix + '-会员名单.csv', blob = prefix + '-活动.csv', popup = prefix + '-附件.txt';
@@ -77,7 +77,7 @@ test('C1 C4 C6 C19 C26: restored Chrome saves attachments, duplicates, Blob and 
   });
   t.after(async () => {
     await windows.closeAll();
-    // C26: only remove files from this test's unique set, never the downloads directory.
+    // C32: only remove files from this test's unique set, never the downloads directory.
     for (const name of files()) fs.unlinkSync(path.join(directory, name));
   });
   assert.equal(await windows.restore({

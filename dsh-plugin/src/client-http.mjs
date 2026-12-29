@@ -161,7 +161,7 @@ function resolveUrlParams(spec, query, params, ctx) {
   return result;
 }
 
-export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = fetch, onEvent = () => {} }) {
+export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = fetch, onEvent = () => {}, renewSuperSession }) {
   const lookupVersion = createConsoleVersionLookup(fetcher);
   let superVersion;
 
@@ -222,6 +222,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
     try {
       return resolveExecutionContext(target);
     } catch (err) {
+      if (err.code === 'SUPER_EXPIRED' && await renewSuperSession?.()) return resolveExecutionContext(target);
       if (err.code !== 'ASSOCIATION_CONFIRMATION_REQUIRED' || typeof chooseAssociation !== 'function') throw err;
       const shId = await chooseAssociation(err);
       const selected = err.candidates.find(candidate => candidate.shId === shId);
@@ -246,6 +247,24 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
   }
 
   async function dispatchRaw(options) {
+    try {
+      return await dispatchRequest(options);
+    } catch (error) {
+      // C4, C5, C29: only a confirmed read may be replayed once. Directory pagination restarts with its own scope.
+      if (error.code !== 'SUPER_EXPIRED' || !renewSuperSession || options.directorySync) throw error;
+      options.signal?.throwIfAborted();
+      const session = await renewSuperSession();
+      if (!session) throw error;
+      if (options.effect !== 'read') {
+        throw Object.assign(new Error('超管凭证已更新，原操作未自动重发，请核对结果后再操作。'), { code: 'SUPER_RENEWED' });
+      }
+      options.signal?.throwIfAborted();
+      Object.assign(options.session, session);
+      return dispatchRequest(options);
+    }
+  }
+
+  async function dispatchRequest(options) {
     const { service, authKind, session, params, consoleVersion, expectedShId, onExpired, timeoutMs, signal, associationOnly } = options;
     // C4: a contract with association-wide scope must not answer a branch-scoped request.
     if (associationOnly && String(session.branchId) !== '0') {

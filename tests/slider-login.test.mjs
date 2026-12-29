@@ -5,6 +5,7 @@ import {
   findPuzzleOffset, attemptSlider, challengeFrame, imageHasContent,
   waitForChallengeImages, outlineFromSprite, decodeScreenshot, moveSlider,
 } from '../dsh-plugin/src/captcha-slider.mjs';
+import { loginSuperWithPassword } from '../dsh-plugin/src/super-login.mjs';
 import { createRandom } from '../dsh-plugin/src/human-input.mjs';
 
 function fixture(gaps = [165]) {
@@ -134,4 +135,72 @@ test('C23: rendered slider fixture exercises iframe coordinates, screenshot deco
     assert.equal(decoded.width, 180); assert.equal(decoded.height, 140);
     assert.deepEqual(decoded.data, expected, 'chunked byte transfer preserves every pixel and transparency');
   } finally { await browser.close(); }
+});
+
+test('slider confirmation follows a caller completion signal without SMS text', async () => {
+  let confirmed = false;
+  const result = await attemptSlider({
+    url: () => 'https://www.shanghuiyi.com/super/#/login',
+    frames: () => [],
+  }, {
+    discoveryTimeout: 1000,
+    wait: async () => { confirmed = true; },
+    isConfirmed: () => confirmed,
+    confirmedStatus: 'confirmed',
+  });
+  assert.deepEqual(result, { status: 'confirmed' });
+});
+
+test('C27 C28: super password login attempts the shared slider once and waits for the login request', { timeout: 30000 }, async t => {
+  const browser = await launchChrome({ headless: true });
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  t.after(() => context.close().catch(() => {}));
+  const sketch = await context.newPage();
+  const sprite = Buffer.from(await sketch.evaluate(() => {
+    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 60;
+    const ctx = canvas.getContext('2d'); ctx.fillStyle = 'white'; ctx.fillRect(10, 10, 40, 40);
+    return canvas.toDataURL('image/png').split(',')[1];
+  }), 'base64');
+  await sketch.close();
+  const transparent = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==', 'base64');
+  const form = { username: 'fixture-user', mobile: '13900000001', password: 'fixture-pw & +' };
+  const main = '<body><input placeholder="请输入用户名"><input placeholder="请输入手机号"><input type="password"><button id="login" type="button">登录</button><iframe src="https://turing.captcha.gtimg.com/1/template/drag_ele.html" style="margin:40px;width:360px;height:360px"></iframe><script>let clicked=false,passed=false;setTimeout(()=>{window.TencentCaptcha=function(){}},500);function submitLogin(){if(!clicked||!passed)return;const [user,phone,secret]=document.querySelectorAll("input");fetch("/superAdmin/chamber/login",{method:"POST",body:new URLSearchParams({shId:"0",username:user.value,mobile:phone.value,password:secret.value,ticket:"fixture-ticket",randStr:"fixture-rand"})});}document.querySelector("#login").onclick=()=>{if(typeof window.TencentCaptcha!=="function")return;clicked=true;submitLogin();};addEventListener("message",e=>{if(e.data==="fixture-passed"){passed=true;submitLogin();}});</script></body>';
+  const challenge = '<style>body{margin:0}.area{position:relative;width:340px;height:240px}#slideBg{position:absolute;width:340px;height:240px;background:rgb(210,210,210)}.shape{position:absolute;left:10px;top:10px;width:36px;height:36px;border:2px solid white;background:rgb(60,60,60)}.tc-fg-item{position:absolute;left:25px;top:80px;width:60px;height:60px}.tc-slider-normal{top:250px;width:60px;height:30px;background:blue}</style><span id="instructionText">拖动下方滑块完成拼图</span><div class="area"><div id="slideBg"></div><div style="position:absolute;left:165px;top:80px;width:60px;height:60px"><div class="shape"></div></div><div class="tc-fg-item" id="piece"><div class="shape"></div></div><div class="tc-fg-item tc-slider-normal" id="handle"></div></div><script>let start=null;handle.addEventListener("mousedown",e=>{start=e.clientX;});addEventListener("mousemove",e=>{if(start!==null){foreground.style.left=(25+(e.clientX-start)*1.1)+"px";}});const foreground=piece;foreground.remove();setTimeout(()=>document.querySelector(".area").append(foreground),300);addEventListener("mouseup",()=>{if(start!==null&&Math.abs(parseFloat(foreground.style.left)-165)<3)parent.postMessage("fixture-passed","*");start=null;});</script>';
+  const withImages = challenge.replace('background:rgb(210,210,210)}.shape', 'background:rgb(210,210,210);background-image:url("https://turing.captcha.gtimg.com/background.png")}.shape')
+    .replace('.tc-fg-item{', '.tc-fg-item{background-size:60px 60px;background-position:0px 0px;')
+    .replace('const foreground=piece;', 'const foreground=piece;setTimeout(()=>{foreground.style.backgroundImage="url(\\"https://turing.captcha.gtimg.com/piece.png\\")";},600);');
+  const records = [];
+  let imagesLoaded = 0;
+  context.request.get = async url => {
+    assert.equal(url, 'https://turing.captcha.gtimg.com/piece.png');
+    return { ok: () => true, body: async () => sprite };
+  };
+  await context.route('**/*', async route => {
+    const req = route.request(), url = req.url();
+    if (url.endsWith('.png')) {
+      await new Promise(resolve => setTimeout(resolve, 400));
+      imagesLoaded++;
+      return route.fulfill({ contentType: 'image/png', body: url.endsWith('/piece.png') ? sprite : transparent });
+    }
+    if (url === 'https://www.shanghuiyi.com/super/') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: main });
+    if (url === 'https://turing.captcha.gtimg.com/1/template/drag_ele.html') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: withImages });
+    if (url === 'https://www.shanghuiyi.com/superAdmin/chamber/login') {
+      records.push(Object.fromEntries(new URLSearchParams(req.postData())));
+      return route.fulfill({ json: { errno: 0, data: { token: 'fixture-super-slider',
+        chamber: { username: form.username, mobile: form.mobile } } } });
+    }
+    return route.abort();
+  });
+  const result = await loginSuperWithPassword(form, {
+    signal: new AbortController().signal,
+    launchBrowser: async () => ({
+      newContext: async () => context,
+      close: async () => { await context.close(); },
+    }),
+  });
+  assert.equal(result.token, 'fixture-super-slider');
+  assert.equal(result.slider.status, 'confirmed', JSON.stringify(result.slider));
+  assert.ok(imagesLoaded >= 2);
+  assert.deepEqual(records, [{ shId: '0', ...form, ticket: 'fixture-ticket', randStr: 'fixture-rand' }]);
 });

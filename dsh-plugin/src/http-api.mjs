@@ -25,6 +25,7 @@ export function createApiHandler({ catalog, credStore, authService, dialogs, led
     try {
       const url = new URL(req.url, 'http://127.0.0.1');
       const p = url.pathname.replace(/^\/api\/xhy-admin/, '') || '/';
+      const dialog = { windowId: req.headers?.['x-xhy-window'] };
       if (req.method === 'GET' && p === '/workbench-settings') {
         return sendJson(res, 200, workbenchSettings.load());
       }
@@ -60,14 +61,16 @@ export function createApiHandler({ catalog, credStore, authService, dialogs, led
       }
       if (p === '/overview' && (req.method === 'GET' || req.method === 'POST')) {
         const superStatus = credStore.superStatus();
+        const superLogin = credStore.superLoginStatus();
         // C21: the GET after polling reads the completed directory without starting another sync.
-        if (req.method === 'POST' && superStatus.present && !superStatus.expired) void chamberDirectory.sync();
+        if (req.method === 'POST' && superStatus.present && (!superStatus.expired || superLogin?.enabled)) void chamberDirectory.sync(dialog);
         return sendJson(res, 200, {
           frontendVersion: catalog.frontendVersion,
           observedAt: catalog.observedAt,
           catalogRelease: catalog.catalogRelease,
           catalogTotal: catalog.total,
           super: superStatus,
+          superLogin,
           maskedDefaultMobile: maskMobile(credStore.loadDefaultMobile()),
           admin: listSessions(),
           mms: credStore.listMms({ includeExpired: true, limit: 50 }),
@@ -80,7 +83,7 @@ export function createApiHandler({ catalog, credStore, authService, dialogs, led
         return sendJson(res, 200, listSessions(chamberQuery, Number.isSafeInteger(offset) && offset >= 0 ? offset : 0));
       }
       if (p === '/chamber-directory' && (req.method === 'GET' || req.method === 'POST')) {
-        if (req.method === 'POST') void chamberDirectory.sync();
+        if (req.method === 'POST') void chamberDirectory.sync(dialog);
         return sendJson(res, 200, chamberDirectory.status());
       }
       if (req.method === 'GET' && p === '/find') {
@@ -95,7 +98,16 @@ export function createApiHandler({ catalog, credStore, authService, dialogs, led
       if (req.method === 'GET' && p === '/writes') {
         return sendJson(res, 200, { items: ledger.listWrites(30) });
       }
-      const dialog = { windowId: req.headers?.['x-xhy-window'] };
+      // C6, C29: settings accept only a record reference and a command. No password is returned.
+      if (req.method === 'POST' && p === '/auth/super-settings') {
+        res.setHeader('Cache-Control', 'no-store');
+        if (!/^application\/json(?:;|$)/i.test(req.headers?.['content-type'])) {
+          return sendJson(res, 415, { error: '请求格式无效。' });
+        }
+        const { id, action } = await readBody(req).catch(() => null) ?? {};
+        const account = authService.changeSuperLogin(id, action);
+        return sendJson(res, 200, { ok: true, account });
+      }
       if (dialogs && req.method === 'GET' && p === '/auth/dialogs') {
         return dialogs.connect(res);
       }

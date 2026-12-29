@@ -1,6 +1,6 @@
 {
   "name": "shanghuiyi-admin-tools",
-  "version": "1.17.0",
+  "version": "1.19.2",
   "type": "module",
   "description": "协会易 DeepSeek Harness 插件与通用 MCP Server",
   "repository": {
@@ -49,6 +49,7 @@
       "platform": "web",
       "immediately": true,
       "inject": [
+        "@deepseek-ai/dsh-client-connection",
         "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-ui-sidebar-right",
         "@deepseek-ai/dsh-client-ui-workspace"
@@ -70,6 +71,7 @@
     "cos-nodejs-sdk-v5": "3.0.0",
     "jsep": "1.4.0",
     "parse5": "7.3.0",
-    "patchright": "1.63.0"
+    "patchright": "1.63.0",
+    "ws": "8.23.4"
   }
 }

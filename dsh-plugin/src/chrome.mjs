@@ -4,7 +4,7 @@ import { launchAdminChrome } from './admin-chrome.mjs';
 const require = createRequire(import.meta.url);
 const launchInstalled = options => require('patchright').chromium.launch(options);
 
-// C1, C6, C23, C26: keep native downloads in interactive Chrome and keep launch logs private.
+// C1, C6, C23, C32: keep native downloads in interactive Chrome and keep launch logs private.
 export async function launchChrome({ headless, nativeDownloads = !headless }, launchBrowser = nativeDownloads ? launchAdminChrome : launchInstalled) {
   try {
     return await launchBrowser({ channel: 'chrome', headless });

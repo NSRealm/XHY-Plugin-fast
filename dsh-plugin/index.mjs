@@ -20,9 +20,9 @@ export const name = 'xhy-admin';
 export const inject = [];
 
 // C1: concise fallback prompt note; all tools remain fully self-contained even if host omits systemPrompt injection.
-const SYSTEM_NOTE = '用 xhy_find 发现协会易操作：参数齐全的已知工作流直接执行；不知道操作时用任务原话 query 并传 includeDetails=true 取紧凑用法（可附结构化筛选 page/entity/action/channel，关注易混区分 distinguishFrom），需要时再用 ops 批量取详情；仍缺项可传 mode="pages" 按后台真实菜单页定位或按细分 domain 取全表，最后才显式传 mode="index"。无参看域概览。查小程序页面路径用 workflow.miniapp.resolve_page，离线浏览用 xhy_find(mode="miniapp")。看 entryReview 核对必填参数、扫码人身份和前序步骤，依赖前页的入口不能独立出码。为指定页面出码直接用 workflow.miniapp.generate_qrcode，query 传页面名，具体内容用 itemName 或 pageParams，方形码用 codeType=qrcode，返回多个候选时先让用户选定。投票评选按 voteName、题目按 questionName、选项按 optionName，可单传或组合，无需 query 或编号。题目打开所属评选页，选项直达详情，路径不加 .html。域表外存时用 read 从缺少的首行分段补齐，每页从实际返回的末行加一续读，按原序核对同一选择请求中的域名、catalogRev 和完整条数。补不齐时报告域名、预期条数及原因。字段池按 fieldGuide 区分源池与业务表单，删除前先只读核对影响。后端未匹配入口按 frontendUsage 与 alternative（current 为当前页面做法须按说明传参，related 仅供分辨）核对，不套用其他业务同名接口。仅供发现的接口待核实，已迁移接口按替代 ID 取详情。相互独立的只读查询可在同一步提交；需要全量数据时由工具分页并核对 complete/stopReason，会员名单核对用 xhy_workflow(workflow.member.reconcile)。遇到缺页、身份歧义或证据冲突时说明具体问题，不扩大查询范围。xhy_read 支持分页、多步串联、本地表格及对高危对象自动签发带类型句柄（handles）；字段删除、管理员/单位管理员、审批组增量维护与轮播渠道变更优先用 xhy_workflow 单义安全工作流（workflow.field.* / admin.* / company_admin.transfer / approval_group.* / carousel.*）；直调 xhy_write 写入前自动留存改前快照并按 writeCheck 传 task 和查询回执（可附 targetHandle/personHandle/intentSpec）；xhy_auth 管理凭证，协会后台登录自动尝试滑块验证，未通过时人工完成；xhy_workflow 运行组合与安全流程。任职名单导入用 workflow.offer.import，按证书编号更新图片用 workflow.cert.update_images，项目申报搭建、MMS 测试、Word 导出分别用 workflow.declaration.project、.test、.export，stage=help 查看输入，按原 runId 继续。官网搭建先 site.inspect(view="design")，自主绘制行业 SVG，用 site.local_preview 看图反复精修，通过后再写入，最后 site.preview 检查真实官网。';
+const SYSTEM_NOTE = '用 xhy_find 发现协会易操作：参数齐全的已知工作流直接执行；不知道操作时用任务原话 query 并传 includeDetails=true 取紧凑用法（可附结构化筛选 page/entity/action/channel，关注易混区分 distinguishFrom），需要时再用 ops 批量取详情；仍缺项可传 mode="pages" 按后台真实菜单页定位或按细分 domain 取全表，最后才显式传 mode="index"。无参看域概览。查小程序页面路径用 workflow.miniapp.resolve_page，离线浏览用 xhy_find(mode="miniapp")。看 entryReview 核对必填参数、扫码人身份和前序步骤，依赖前页的入口不能独立出码。为指定页面出码直接用 workflow.miniapp.generate_qrcode，query 传页面名，具体内容用 itemName 或 pageParams，方形码用 codeType=qrcode，返回多个候选时先让用户选定。投票评选按 voteName、题目按 questionName、选项按 optionName，可单传或组合，无需 query 或编号。题目打开所属评选页，选项直达详情，路径不加 .html。域表外存时用 read 从缺少的首行分段补齐，每页从实际返回的末行加一续读，按原序核对同一选择请求中的域名、catalogRev 和完整条数。补不齐时报告域名、预期条数及原因。字段池按 fieldGuide 区分源池与业务表单，删除前先只读核对影响。后端未匹配入口按 frontendUsage 与 alternative（current 为当前页面做法须按说明传参，related 仅供分辨）核对，不套用其他业务同名接口。仅供发现的接口待核实，已迁移接口按替代 ID 取详情。相互独立的只读查询可在同一步提交；需要全量数据时由工具分页并核对 complete/stopReason，会员名单核对用 xhy_workflow(workflow.member.reconcile)。遇到缺页、身份歧义或证据冲突时说明具体问题，不扩大查询范围。xhy_read 支持分页、多步串联、本地表格及对高危对象自动签发带类型句柄（handles）；字段删除、管理员/单位管理员、审批组增量维护与轮播渠道变更优先用 xhy_workflow 单义安全工作流（workflow.field.* / admin.* / company_admin.transfer / approval_group.* / carousel.*）；直调 xhy_write 写入前自动留存改前快照并按 writeCheck 传 task 和查询回执（可附 targetHandle/personHandle/intentSpec）；xhy_auth 管理凭证，协会后台登录与超管账号密码登录自动尝试滑块验证，未通过时人工完成；xhy_workflow 运行组合与安全流程。任职名单导入用 workflow.offer.import，按证书编号更新图片用 workflow.cert.update_images，项目申报搭建、MMS 测试、Word 导出分别用 workflow.declaration.project、.test、.export，stage=help 查看输入，按原 runId 继续。官网搭建先 site.inspect(view="design")，自主绘制行业 SVG，用 site.local_preview 看图反复精修，通过后再写入，最后 site.preview 检查真实官网。';
 
-export function createRuntime({ credRoot, stateDir, catalogFile, fetcher, protectFn, temporarySuperToken, promptSuper, promptMobile, launchBrowser, COS, sliderAttempt, autoSlider } = {}) {
+export function createRuntime({ credRoot, stateDir, catalogFile, fetcher, protectFn, temporarySuperToken, promptSuper, promptMobile, onSuperUpdated, windowSignal, launchBrowser, COS, sliderAttempt, autoSlider } = {}) {
   const catalog = createCatalogIndex(catalogFile);
   const credStore = createCredentialStore({
     credRoot,
@@ -33,14 +33,20 @@ export function createRuntime({ credRoot, stateDir, catalogFile, fetcher, protec
   const ledger = createWriteLedger({ stateDir });
   const workbenchSettings = createWorkbenchSettings({ stateDir });
   const workbenchSessions = createWorkbenchSessions({ credStore, stateDir: ledger.stateDir });
-  const http = createHttpExecutor({ credStore, catalog, ledger, fetcher, COS });
-  const chamberDirectory = createChamberDirectory({ credStore, http });
+  const renewSuperSession = promptSuper && temporarySuperToken === undefined
+    ? dialog => authService.renewSuperSession(dialog) : undefined;
+  const http = createHttpExecutor({ credStore, catalog, ledger, fetcher, COS, renewSuperSession });
+  const chamberDirectory = createChamberDirectory({ credStore, http, renewSuperSession });
   const authService = createAuthService({
     credStore,
     fetcher,
     promptSuper,
     promptMobile,
-    onSuperUpdated: () => { void chamberDirectory.sync(); },
+    windowSignal,
+    onSuperUpdated: dialog => {
+      if (!dialog?.syncingDirectory) void chamberDirectory.sync(dialog, { allowRenew: false });
+      onSuperUpdated?.(dialog);
+    },
     launchBrowser,
     sliderAttempt,
     autoSlider,
@@ -66,11 +72,13 @@ export function createRuntime({ credRoot, stateDir, catalogFile, fetcher, protec
 
 export function apply(ctx, config = {}) {
   const logger = ctx.logger ?? console;
-  const dialogs = createAuthDialogs();
+  const dialogs = createAuthDialogs(ctx);
   ctx.effect?.(() => dialogs.dispose, 'xhy-admin: Harness login dialogs');
   const runtime = createRuntime({
     promptSuper: dialogs.promptSuper,
     promptMobile: dialogs.promptMobile,
+    onSuperUpdated: dialogs.superUpdated,
+    windowSignal: dialogs.windowSignal,
     credRoot: config?.credRoot,
     stateDir: config?.stateDir,
     catalogFile: config?.catalogFile,
@@ -121,6 +129,7 @@ export function apply(ctx, config = {}) {
     ctx.inject(['tools'], scoped => {
       const tools = createXhyTools({
         ...runtime,
+        dialogWindowFor: dialogs.windowFor,
         requestApproval: req => requestApproval?.(req) ?? 'unavailable',
         askUser: req => askUser?.(req),
         requestIndex,
@@ -131,6 +140,9 @@ export function apply(ctx, config = {}) {
     });
 
     ctx.inject(['webServer'], scoped => {
+      if (scoped.webServer.registerUpgrade) {
+        scoped.effect(() => dialogs.registerSocket(scoped.webServer), 'xhy-admin: web dialog channel');
+      }
       scoped.effect(() => scoped.webServer.register({
         kind: 'prefix',
         path: '/api/xhy-admin',

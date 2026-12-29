@@ -241,7 +241,7 @@ export function createWorkflowService({
     const decision = await requestApproval({ reason: `部署官网 HTTPS 证书（不可逆）\n域名: ${cleanDomain}\nsiteId: ${cleanSiteId}\n来源: ${yunType}\n证书到期: ${cert.validTo}`, signal });
     if (!isHostApproved(decision)) return { ok: false, cancelled: true, message: '技术支持已取消 HTTPS 证书部署。' };
 
-    const ctx = http.resolveExecutionContext({ service: 'super' });
+    const ctx = await http.resolveConfirmedContext({ service: 'super' });
     const uploadAsset = async (isCert, bytes, filePath) => {
       const auth = await http.dispatchRaw({
         service: 'resource',

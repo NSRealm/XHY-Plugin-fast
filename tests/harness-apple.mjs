@@ -85,12 +85,13 @@ await desktop(async page => {
   await panel.getByText('暂无已保存的协会会话。').waitFor({ timeout: 10000 });
   console.log('C1 C21: opened workbench, refreshed empty profile and searched associations');
 
-  // C1 C2 C6 T1: use the installed plugin in the real renderer. No secrets, model calls or SMS.
+  // C1 C2 C6 C27 T1: use the installed plugin in the real renderer. No secrets, model calls or SMS.
   await page.bringToFront();
   page.setDefaultTimeout(12000);
   const update = panel.getByRole('button', { name: '更新超管凭证' });
   const dialog = name => page.getByRole('dialog', { name, exact: true });
   const superDialog = dialog('更新超管凭证');
+  const paste = superDialog.getByRole('button', { name: '粘贴凭证', exact: true });
   const password = superDialog.getByLabel('超管授权凭证', { exact: true });
   const mobileDialog = dialog('确认登录手机号');
   const phone = mobileDialog.getByLabel('登录手机号', { exact: true });
@@ -98,6 +99,10 @@ await desktop(async page => {
   assert.equal(fs.existsSync(file), false);
   await update.click();
   await superDialog.waitFor();
+  assert.equal(await superDialog.getByLabel('登录密码', { exact: true }).getAttribute('type'), 'password');
+  await superDialog.getByRole('button', { name: '登录并保存' }).click();
+  await superDialog.getByRole('alert').waitFor();
+  await paste.click();
   assert.equal(await password.getAttribute('type'), 'password');
   assert.equal(await superDialog.getAttribute('aria-modal'), 'true');
   await superDialog.getByRole('button', { name: '加密保存' }).click();
@@ -124,6 +129,7 @@ await desktop(async page => {
   await phone.fill('13900000002');
   await phone.press('Enter');
   await superDialog.waitFor();
+  await paste.click();
   assert.equal(await password.inputValue(), '');
   await superDialog.getByRole('button', { name: '取消' }).click();
   assert.equal(await login, 'USER_CANCELLED');
@@ -134,6 +140,7 @@ await desktop(async page => {
   const marker = '离线验收专用';
   assert.throws(() => new Headers({ Authorization: 'Bearer ' + marker }), TypeError);
   await update.click();
+  await paste.click();
   await password.fill('Bearer ' + marker);
   await superDialog.getByRole('button', { name: '加密保存' }).click();
   await superDialog.waitFor({ state: 'detached' });

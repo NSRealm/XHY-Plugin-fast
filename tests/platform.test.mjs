@@ -4,13 +4,17 @@ import childProcess, { spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { PassThrough } from 'node:stream';
 import { createServer } from 'node:http';
+import { EventEmitter, on } from 'node:events';
+import { WebSocket } from 'ws';
 import { createAuthDialogs } from '../dsh-plugin/src/auth-dialogs.mjs';
+import { launchChrome } from '../dsh-plugin/src/chrome.mjs';
+import { loginSuperWithPassword } from '../dsh-plugin/src/super-login.mjs';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createCredentialStore } from '../dsh-plugin/src/credentials.mjs';
-import { createRuntime } from '../dsh-plugin/index.mjs';
+import { createRuntime, createXhyTools } from '../dsh-plugin/index.mjs';
 import { createApiHandler } from '../dsh-plugin/src/http-api.mjs';
 import { createMcpServer } from '../mcp/server.mjs';
 import { localCredRoot, invalidateDpapiCache } from '../dsh-plugin/src/dpapi.mjs';
@@ -245,6 +249,388 @@ test('C1 C2 C4 C6: Harness accepts only a single private answer from the selecte
   await stream.cancel();
   await aborted;
   assert.equal(runtime.credStore.loadSuperSession().token, 'fixture-only');
+});
+
+test('C1 C4 C6 C26: Web dialogs follow the consumed message across tabs, queues and disconnects', { timeout: 10000 }, async t => {
+  const root = isolated(t);
+  const hooks = {};
+  const dialogs = createAuthDialogs({ on: (name, handle) => { hooks[name] = handle; } });
+  const runtime = createRuntime({
+    credRoot: root, stateDir: path.join(root, 'state'), protectFn: createMacProtection(root, keychain().run),
+    promptSuper: dialogs.promptSuper, promptMobile: dialogs.promptMobile,
+    fetcher: async () => { throw Error('offline'); },
+    launchBrowser: async () => { throw Error('unexpected login'); },
+  });
+  const auth = createXhyTools({ ...runtime, dialogWindowFor: dialogs.windowFor }).find(tool => tool.name === 'xhy_auth');
+  const server = createServer();
+  const route = '/api/xhy-admin/auth/dialogs';
+  const unregister = dialogs.registerSocket({
+    registerUpgrade({ path, auth, handler }) {
+      assert.equal(auth, 'required');
+      assert.equal(path, route);
+      server.on('upgrade', handler);
+      return () => server.off('upgrade', handler);
+    },
+  });
+  t.after(() => { dialogs.dispose(); unregister(); server.close(); });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  async function openTab() {
+    const socket = new WebSocket('ws://127.0.0.1:' + server.address().port + route);
+    const messages = on(socket, 'message');
+    const next = async () => JSON.parse((await messages.next()).value[0].toString());
+    const { windowId } = await next();
+    return { windowId, next, close: () => socket.close(),
+      answer: (id, action, value) => socket.send(JSON.stringify({ id, action, value })) };
+  }
+  const [a, b] = await Promise.all([openTab(), openTab()]);
+  assert.notEqual(a.windowId, b.windowId);
+  const agent = { id: randomUUID(), session: {} };
+  const event = (type, data) => hooks['session/event'](agent.session, { type, data });
+  async function enqueue(tab, kind = 'user') {
+    const message = { id: randomUUID(), source: { kind, rpcId: randomUUID() } };
+    const request = { method: 'POST', url: '/api/session/prompt', headers: { 'x-xhy-window': tab.windowId } };
+    await hooks['connection/request'](request, {}, async () => {
+      await Promise.resolve();
+      hooks['agent/inbox/inserted']({ agent, message });
+    });
+    return message;
+  }
+  const [first, queued] = await Promise.all([enqueue(a), enqueue(b)]);
+  event('turn/start');
+  event('user/message', first);
+  event('user/message', { source: { kind: 'runtime-context' } });
+  const prompt = { action: 'prompt_super' };
+  const cancelled = { code: 'USER_CANCELLED' };
+  const chat = assert.rejects(auth.execute(prompt, { agent }), cancelled);
+  const workbench = dialogs.promptMobile('乙协会', { shId: '102', defaultMobileHint: '139****0022' }, b);
+  const [question, other] = await Promise.all([a.next(), b.next()]);
+  assert.equal(question.kind, 'super');
+  assert.equal(other.kind, 'mobile');
+  assert.throws(() => dialogs.reply(b.windowId, { id: question.id, action: 'cancel' }), /已结束/);
+  assert.throws(() => dialogs.reply(a.windowId, { id: question.id, action: 'cancel' }), /已结束/);
+  b.answer(other.id, 'default');
+  assert.deepEqual(await workbench, { useDefault: true });
+  assert.deepEqual(await b.next(), { closed: other.id });
+  a.answer(question.id, 'cancel');
+  await chat;
+  assert.deepEqual(await a.next(), { closed: question.id });
+  event('turn/end');
+  event('turn/start');
+  event('user/message', queued);
+  const login = assert.rejects(auth.execute({ action: 'login_admin', chamber: '甲协会', shId: '101' }, { agent }), cancelled);
+  const phone = await b.next();
+  assert.equal(phone.kind, 'mobile');
+  assert.equal(phone.chamber, '甲协会');
+  b.answer(phone.id, 'submit', '13900000001');
+  assert.deepEqual(await b.next(), { closed: phone.id });
+  assert.equal((await b.next()).kind, 'super');
+  b.close();
+  await login;
+  await assert.rejects(auth.execute(prompt, { agent }), /发起操作的 Harness 页面/);
+  event('turn/end');
+  const retry = await enqueue(a, 'retry');
+  event('turn/start');
+  event('user/message', retry);
+  const controller = new AbortController();
+  const pending = assert.rejects(auth.execute(prompt, { agent, signal: controller.signal }), cancelled);
+  const last = await a.next();
+  assert.equal(last.kind, 'super');
+  controller.abort();
+  await pending;
+  assert.deepEqual(await a.next(), { closed: last.id });
+});
+
+test('C2 C4 C5 C6 C21 C23 C26 C27 C28 C29: super login saves only a matching successful token and keeps secrets out of Harness', { timeout: 30000 }, async t => {
+  const root = isolated(t);
+  const chrome = await launchChrome({ headless: true });
+  const dialogs = createAuthDialogs();
+  t.after(async () => { dialogs.dispose(); await chrome.close(); });
+  const response = new EventEmitter();
+  response.writeHead = () => {};
+  response.write = line => response.emit('dialog', line);
+  response.end = () => response.emit('close');
+  const events = on(response, 'dialog');
+  async function next() {
+    const [line] = (await events.next()).value;
+    assert.doesNotMatch(line, /fixture-|13900000001/);
+    return JSON.parse(line.slice(6));
+  }
+  void dialogs.connect(response);
+  const { windowId } = await next();
+  const form = { username: 'fixture-user', mobile: '13900000001', password: ' fixture-pw & + ' };
+  const identity = { username: form.username, mobile: form.mobile };
+  const token = 'fixture-super-new';
+  const records = [];
+  const opened = [];
+  const verifying = Promise.withResolvers();
+  const closed = Promise.withResolvers();
+  let result;
+  const sliderCalls = [];
+  const runtime = createRuntime({
+    credRoot: root, stateDir: path.join(root, 'state'), protectFn: createMacProtection(root, keychain().run),
+    promptSuper: dialogs.promptSuper, onSuperUpdated: dialogs.superUpdated,
+    fetcher: async () => Response.json({ errno: 0, data: { total: 1, list: [{ id: 123, name: '测试协会' }] } }),
+    sliderAttempt: async (page, options) => {
+      sliderCalls.push({ page, options });
+      throw new Error('fixture slider failure');
+    },
+    launchBrowser: async options => {
+      opened.push(options);
+      const context = await chrome.newContext();
+      await context.route('**/*', async route => {
+        const req = route.request();
+        if (req.url().split('#')[0] === 'https://www.shanghuiyi.com/super/') {
+          return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `
+            <input placeholder="请输入用户名"><input placeholder="请输入手机号"><input type="password">
+            <div hidden><input placeholder="请输入用户名"><button>登录</button></div>
+            <button id="login">登录</button><script>
+              window.TencentCaptcha = function() {}
+              document.querySelector('#login').onclick = () => {
+                const [user, phone, secret] = document.querySelectorAll('input')
+                fetch('/superAdmin/chamber/login', { method: 'POST', body: new URLSearchParams({
+                  shId: '0', username: user.value, mobile: phone.value, password: secret.value
+                }) })
+              }
+            </script>` });
+        }
+        if (req.url() !== 'https://www.shanghuiyi.com/superAdmin/chamber/login') return route.abort();
+        records.push(Object.fromEntries(new URLSearchParams(req.postData())));
+        if (!result) { verifying.resolve(); return; }
+        await route.fulfill({ json: result });
+      });
+      return { newContext: async () => context, close: async () => {
+        await context.close();
+        if (!result) closed.resolve();
+      } };
+    },
+  });
+  runtime.credStore.saveSuperSession({ token: 'fixture-previous' });
+  const auth = createXhyTools({ ...runtime, dialogWindowFor: dialogs.windowFor }).find(tool => tool.name === 'xhy_auth');
+  assert.doesNotMatch(JSON.stringify(auth.parameters), /password|username|ticket|randStr/);
+  const start = () => auth.execute({ action: 'prompt_super' }, {});
+  const update = start();
+  const { id } = await next();
+  const submit = (value = form) => dialogs.reply(windowId, { id, action: 'login', value });
+  submit({ ...form, mobile: '' });
+  assert.match((await next()).loginError, /手机号/);
+  assert.equal(opened.length, 0);
+  result = { errno: -1, errmsg: 'fixture-sensitive-message', data: { token } };
+  submit();
+  submit();
+  assert.match((await next()).loginError, /登录未通过/);
+  assert.equal(opened.length, 1);
+  assert.deepEqual(opened[0], { channel: 'chrome', headless: false });
+  assert.equal(sliderCalls.length, 1);
+  assert.equal(sliderCalls[0].options.confirmedStatus, 'confirmed');
+  assert.equal(typeof sliderCalls[0].options.isConfirmed, 'function');
+  assert.equal(typeof sliderCalls[0].options.waitForConfirmed, 'function');
+  assert.deepEqual(records, [{ shId: '0', ...form }]);
+  result = { errno: 0, data: { token, chamber: { ...identity, username: 'fixture-other' } } };
+  submit();
+  assert.match((await next()).loginError, /不一致/);
+  result = { errno: 0, data: { chamber: identity } };
+  submit();
+  assert.match((await next()).loginError, /没有有效/);
+  assert.equal(runtime.credStore.loadSuperSession().token, 'fixture-previous');
+  result = { errno: 0, data: { token, chamber: identity } };
+  submit();
+  assert.deepEqual(await next(), { closed: id });
+  assert.deepEqual(await next(), { superUpdated: true });
+  assert.doesNotMatch(JSON.stringify(await update), /fixture-|13900000001/);
+  assert.equal(runtime.credStore.loadSuperSession().token, token);
+  assert.equal(await runtime.chamberDirectory.sync(), true);
+  assert.equal(runtime.credStore.listWorkbenchAdmin().items[0].chamberName, '测试协会');
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'super-session.dpapi'), 'utf8'), /fixture-|13900000001/);
+  result = null;
+  const cancelled = assert.rejects(start(), { code: 'USER_CANCELLED' });
+  const waiting = await next();
+  dialogs.reply(windowId, { id: waiting.id, action: 'login', value: form });
+  await verifying.promise;
+  dialogs.reply(windowId, { id: waiting.id, action: 'cancel' });
+  await Promise.all([cancelled, closed.promise]);
+  assert.deepEqual(await next(), { closed: waiting.id });
+  assert.equal(runtime.credStore.loadSuperSession().token, token);
+  assert.equal(sliderCalls.length, 5);
+
+  // C6, C26, C29: explicit opt-in, no persistence on failure, no password in a dialog or tool response.
+  const passwordFile = path.join(root, 'super-login.dpapi');
+  assert.equal(fs.existsSync(passwordFile), false);
+  const remembered = start();
+  const question = await next();
+  const login = (id, value) => dialogs.reply(windowId, { id, action: 'login', value: { ...value, remember: true } });
+  result = { errno: -1, errmsg: '找不到管理员信息,仔细检查账号密码手机号' };
+  login(question.id, form);
+  assert.match((await next()).loginError, /账号、手机号或密码有误/);
+  assert.equal(fs.existsSync(passwordFile), false);
+  result = { errno: 0, data: { token, chamber: identity } };
+  login(question.id, form);
+  assert.deepEqual(await next(), { closed: question.id });
+  assert.deepEqual(await next(), { superUpdated: true });
+  assert.doesNotMatch(JSON.stringify(await remembered), /fixture-|13900000001/);
+  await runtime.chamberDirectory.sync();
+  const cipher = fs.readFileSync(passwordFile, 'utf8');
+  assert.doesNotMatch(cipher, /fixture-|13900000001/);
+  const store = runtime.credStore;
+  const account = store.superLoginStatus();
+  assert.equal(account.enabled, true);
+  assert.equal(account.mobileHint, '139****0001');
+  assert.doesNotMatch(JSON.stringify([account, store.superStatus()]), /fixture-|13900000001/);
+  const before = opened.length;
+  await runtime.authService.ensureSuperSession({ windowId });
+  assert.equal(opened.length, before);
+  store.expireSuperSession(store.loadSuperSession());
+  result = { errno: 0, data: { token: 'fixture-renewed', chamber: identity } };
+  const [first, second] = await Promise.all([
+    runtime.authService.ensureSuperSession({ windowId }),
+    runtime.authService.ensureSuperSession({ windowId: randomUUID() }),
+  ]);
+  assert.equal(first.token, 'fixture-renewed');
+  assert.equal(second.token, first.token);
+  assert.equal(opened.length, before + 1);
+  assert.deepEqual(records.at(-1), { shId: '0', ...form });
+  assert.deepEqual(await next(), { superUpdated: true });
+  await runtime.chamberDirectory.sync();
+  store.expireSuperSession(first);
+  result = { errno: -1, errmsg: 'fixture-temporary' };
+  await assert.rejects(runtime.authService.ensureSuperSession({ windowId }), /登录未通过/);
+  assert.deepEqual(store.superLoginStatus(), account);
+  assert.equal(fs.readFileSync(passwordFile, 'utf8'), cipher);
+  result = { errno: -1, errmsg: '找不到管理员信息,仔细检查账号密码手机号' };
+  const correcting = runtime.authService.ensureSuperSession({ windowId });
+  const correction = await next();
+  assert.equal(correction.rejected, true);
+  assert.equal(correction.mobileHint, account.mobileHint);
+  assert.equal(store.superLoginStatus().enabled, false);
+  result = { errno: 0, data: { token: 'fixture-corrected', chamber: identity } };
+  login(correction.id, { username: '', mobile: '', password: 'fixture-new-password' });
+  assert.deepEqual(await next(), { closed: correction.id });
+  assert.deepEqual(await next(), { superUpdated: true });
+  assert.equal((await correcting).token, 'fixture-corrected');
+  await runtime.chamberDirectory.sync();
+  const updated = store.superLoginStatus();
+  assert.equal(updated.enabled, true);
+  assert.equal(store.readSuperLogin(updated.id).password, 'fixture-new-password');
+  assert.equal(records.at(-1).username, form.username);
+  assert.throws(() => store.changeSuperLogin(account.id, 'forget'), { code: 'SUPER_CHANGED' });
+  assert.equal(runtime.authService.changeSuperLogin(updated.id, 'disable').enabled, false);
+  assert.equal(runtime.authService.changeSuperLogin(updated.id, 'enable').enabled, true);
+  runtime.authService.changeSuperLogin(updated.id, 'forget');
+  assert.equal(fs.existsSync(passwordFile), false);
+  assert.equal(store.superLoginStatus(), null);
+  assert.equal(store.loadSuperSession().token, 'fixture-corrected');
+});
+
+test('C5 C6 C23 C27 C29 C31: Chrome stays minimized until manual verification and resumes the same login', { timeout: 30000 }, async t => {
+  const chrome = await launchChrome({ headless: true });
+  t.after(() => chrome.close());
+  const form = { username: 'fixture-user', mobile: '13900000001', password: 'fixture-pw' };
+  for (const mode of ['direct', 'manual', 'renew', 'cancel']) {
+    const context = await chrome.newContext({ viewport: null });
+    const abort = new AbortController();
+    const submitted = Promise.withResolvers();
+    const respond = Promise.withResolvers();
+    let loads = 0, posts = 0, closes = 0;
+    const focusRequests = [];
+    await context.route('**/*', async route => {
+      if (route.request().url() === 'https://www.shanghuiyi.com/super/') {
+        loads++;
+        return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `
+          <input placeholder="请输入用户名"><input placeholder="请输入手机号"><input type="password">
+          <button id="submit">登录</button><iframe title="人工验证" hidden></iframe><button id="confirm" hidden>完成验证</button>
+          <script>
+            window.TencentCaptcha = function() {}
+            function send() {
+              const [user, phone, secret] = document.querySelectorAll('input');
+              fetch('/superAdmin/chamber/login', { method:'POST', body:new URLSearchParams({
+                shId: '0', username: user.value, mobile: phone.value, password: secret.value
+              }) });
+            }
+            document.querySelector('#submit').onclick = () => {
+              document.body.setAttribute('data-waiting', '');
+              if ('${mode}' === 'direct') send();
+            };
+            document.querySelector('#confirm').onclick = send;
+          </script>` });
+      }
+      if (route.request().url() !== 'https://www.shanghuiyi.com/superAdmin/chamber/login') return route.abort();
+      posts++;
+      submitted.resolve();
+      await respond.promise;
+      await route.fulfill({ json: { errno: 0, data: { token: 'fixture-token', chamber: { username: form.username, mobile: form.mobile } } } });
+    });
+    const pending = loginSuperWithPassword(form, {
+      signal: abort.signal,
+      autoSlider: mode !== 'renew',
+      sliderAttempt: async (_page, options) => {
+        focusRequests.push(options.focusWindow);
+        return { status: 'unsupported' };
+      },
+      launchBrowser: async () => ({
+        newContext: async () => context,
+        close: async () => { closes++; await context.close(); },
+      }),
+    });
+    const page = await context.waitForEvent('page', { timeout: 5000 });
+    const cdp = await context.newCDPSession(page);
+    const windowInfo = () => cdp.send('Browser.getWindowForTarget');
+    await page.locator('[data-waiting]').waitFor({ timeout: 5000 });
+    const initial = await windowInfo();
+    assert.equal(initial.bounds.windowState, 'minimized');
+    if (mode === 'cancel') {
+      const cancelled = assert.rejects(pending, error => !/fixture-|13900000001/.test(error.message));
+      abort.abort();
+      await cancelled;
+      assert.equal(posts, 0);
+    } else {
+      if (mode === 'direct') {
+        await submitted.promise;
+        await page.evaluate(() => { document.querySelector('iframe').hidden = false; });
+        await page.waitForTimeout(150);
+        assert.equal((await windowInfo()).bounds.windowState, 'minimized');
+      } else {
+        await page.evaluate(() => document.querySelectorAll('[hidden]').forEach(el => { el.hidden = false; }));
+        for (let i = 0; i < 60 && (await windowInfo()).bounds.windowState === 'minimized'; i++) await page.waitForTimeout(50);
+        const shown = await windowInfo();
+        assert.equal(shown.windowId, initial.windowId);
+        assert.equal(shown.bounds.windowState, 'normal');
+        assert.equal(context.pages().length, 1);
+        await page.getByRole('button', { name: '完成验证' }).click();
+        await submitted.promise;
+      }
+      respond.resolve();
+      assert.equal((await pending).token, 'fixture-token');
+      assert.equal(posts, 1);
+    }
+    assert.equal(loads, 1);
+    assert.equal(closes, 1);
+    assert.equal(page.isClosed(), true);
+    if (mode !== 'cancel') assert.deepEqual(focusRequests, mode === 'renew' ? [] : [false]);
+  }
+});
+
+test('C2 C4 C6 C24 C29: remembered login survives restart and cannot outlive a token switch', async t => {
+  for (const native of process.platform === 'win32' ? [true, false] : [false]) {
+    const root = isolated(t);
+    const chain = keychain();
+    const open = () => createCredentialStore({ credRoot: root, protectFn: native ? undefined : createMacProtection(root, chain.run) });
+    const remember = { username: 'fixture-user', mobile: '13900000001', password: 'fixture-private' };
+    open().saveSuperSession({ token: 'fixture-before' }, { remember });
+    invalidateDpapiCache();
+    const store = open();
+    const { id } = store.superLoginStatus();
+    assert.deepEqual(store.readSuperLogin(id), remember);
+    assert.doesNotMatch(JSON.stringify(store.loadSuperSession()), /fixture-user|fixture-private|13900000001/);
+    assert.doesNotMatch(fs.readFileSync(path.join(root, 'super-login.dpapi'), 'utf8'), /fixture-|13900000001/);
+    const session = store.loadSuperSession();
+    store.expireSuperSession(session);
+    const mcp = createRuntime({ credRoot: root, stateDir: path.join(root, 'state'), protectFn: native ? undefined : createMacProtection(root, chain.run) });
+    await assert.rejects(mcp.authService.ensureSuperSession(), { code: 'SUPER_EXPIRED' });
+    store.saveSuperSession({ token: 'fixture-paste' });
+    assert.equal(store.superLoginStatus(), null);
+    assert.equal(fs.existsSync(path.join(root, 'super-login.dpapi')), false);
+    assert.throws(() => store.saveSuperSession({ token: 'fixture-late' }, { renewId: id }), { code: 'SUPER_CHANGED' });
+    assert.equal(store.loadSuperSession().token, 'fixture-paste');
+  }
 });
 
 test('C2 C6 C24: independent MCP uses only the selected credential until the connection ends', async t => {

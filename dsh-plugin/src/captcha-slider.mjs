@@ -3,6 +3,19 @@ import { evaluationWorld } from './frame-reader.mjs';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+// C28: reuse one bounded slider attempt and never let a failed attempt abort the visible login.
+export async function runAutoSlider(page, sliderAttempt = attemptSlider, options = {}) {
+  try {
+    const result = await sliderAttempt(page, options);
+    return {
+      status: typeof result?.status === 'string' ? result.status : 'unknown',
+      ...(typeof result?.reason === 'string' ? { reason: result.reason } : {}),
+    };
+  } catch {
+    return { status: 'failed' };
+  }
+}
+
 export function challengeFrame(page) {
   return page.frames().find(frame => {
     try {
@@ -159,11 +172,27 @@ export async function moveSlider(mouse, { fromX, toX, y, wait = delay, now = () 
   return humanDrag(mouse, { startX: fromX, startY: y, distance: toX - fromX, random, wait, now });
 }
 
-export async function attemptSlider(page, { discoveryTimeout = 8000, wait = delay, onDiagnostic = () => {}, random = createRandom(), now = () => performance.now() } = {}) {
+function confirmedWithin(check, timeout) {
+  let timer;
+  return Promise.race([
+    Promise.resolve().then(check).then(Boolean, () => false),
+    new Promise(resolve => { timer = setTimeout(() => resolve(false), timeout); timer.unref?.(); }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+export async function attemptSlider(page, {
+  discoveryTimeout = 8000, wait = delay, onDiagnostic = () => {}, random = createRandom(), now = () => performance.now(),
+  isConfirmed = () => page.getByText('验证码已发送！', { exact: false }).isVisible(),
+  waitForConfirmed = () => page.getByText('验证码已发送！', { exact: false }).waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false),
+  confirmationTimeout = 10000, confirmedStatus = 'sms-sent', focusWindow = true,
+} = {}) {
   if (new URL(page.url()).origin !== 'https://www.shanghuiyi.com') return { status: 'unsupported' };
+  const alreadyConfirmed = async () => {
+    try { return Boolean(await isConfirmed()); } catch { return false; }
+  };
   const deadline = Date.now() + discoveryTimeout; let frame;
   while (Date.now() < deadline) {
-    if (await page.getByText('验证码已发送！', { exact: false }).isVisible().catch(() => false)) return { status: 'sms-sent' };
+    if (await alreadyConfirmed()) return { status: confirmedStatus };
     frame = challengeFrame(page);
     if (frame && await frame.locator('.tc-slider-normal').isVisible().catch(() => false)) break;
     await wait(200);
@@ -217,9 +246,9 @@ export async function attemptSlider(page, { discoveryTimeout = 8000, wait = dela
     method: outline ? 'sprite-outline' : 'visible-edges', outline, offset, world });
   if (!offset) return { status: 'uncertain', reason: 'outline-confidence' };
   const x = handleBox.x + handleBox.width / 2, y = handleBox.y + handleBox.height / 2;
-  const sent = page.getByText('验证码已发送！', { exact: false }).waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false);
+  const sent = confirmedWithin(waitForConfirmed, confirmationTimeout);
   const pointer = trustedPointer(page);
-  if (typeof page.bringToFront === 'function') await page.bringToFront().catch(() => {});
+  if (focusWindow && typeof page.bringToFront === 'function') await page.bringToFront().catch(() => {});
   const frameBox = await (await frame.frameElement()).boundingBox().catch(() => null);
   const clamp = (value, minimum, maximum) => minimum > maximum ? value : Math.min(Math.max(value, minimum), maximum);
   const inset = frameBox ? { left: frameBox.x + 8, top: frameBox.y + 8, right: frameBox.x + frameBox.width - 8, bottom: frameBox.y + frameBox.height - 8 } : null;
@@ -261,7 +290,7 @@ export async function attemptSlider(page, { discoveryTimeout = 8000, wait = dela
   const passed = await sent;
   await onDiagnostic({ stage: 'input', world, samples: input.points.length, played: input.played, duration: Math.round(input.duration),
     overshoot: Number(input.overshoot.toFixed(2)), approach: approach.length, tremors: input.tremors.length, settles: input.settles.length });
-  return { status: passed ? 'sms-sent' : 'not-confirmed', distance: Number((offset.distance / scale).toFixed(2)), confidence: Number(offset.confidence.toFixed(2)),
+  return { status: passed ? confirmedStatus : 'not-confirmed', distance: Number((offset.distance / scale).toFixed(2)), confidence: Number(offset.confidence.toFixed(2)),
     input: { world, samples: input.points.length, played: input.played, approach: approach.length, overshoot: Number(input.overshoot.toFixed(2)),
       tremors: input.tremors.length, settles: input.settles.length } };
 }

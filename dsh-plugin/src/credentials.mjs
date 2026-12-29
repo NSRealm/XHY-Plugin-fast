@@ -238,6 +238,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
   const ledgerFile = path.join(chamberDir, 'imported-identities.dpapi');
   const mmsDir = path.join(credRoot, 'mms-sessions');
   const superFile = path.join(credRoot, 'super-session.dpapi');
+  const superLoginFile = path.join(credRoot, 'super-login.dpapi');
   const directoryFile = path.join(credRoot, 'workbench-association-directory.dpapi');
   const defaultMobileFile = path.join(credRoot, 'login-mobile.dpapi');
   const chamberMobilesFile = path.join(credRoot, 'chamber-mobiles.dpapi');
@@ -566,13 +567,94 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     return session;
   }
 
-  function saveSuperSession({ token }) {
+  // C2, C4, C6, C29: cache only the binding and masked hints with the token. Decrypt the password only for login.
+  function superLoginStatus() {
+    if (temporary || !fs.existsSync(superFile) || !fs.existsSync(superLoginFile)) return null;
+    const login = readDpapiJsonCached(superFile, protectFn)?.login;
+    if (!login?.id) return null;
+    return { id: login.id, accountHint: login.accountHint, mobileHint: login.mobileHint,
+      enabled: login.enabled === true, rejected: login.rejected === true };
+  }
+
+  function changedSuperLogin() {
+    return Object.assign(new Error('超管登录信息已变更，请刷新后再操作。'), { code: 'SUPER_CHANGED' });
+  }
+
+  function readSuperLogin(id) {
+    if (!id || superLoginStatus()?.id !== id) throw changedSuperLogin();
+    try {
+      const encoded = protectFn('unprotect', fs.readFileSync(superLoginFile, 'utf8').trim());
+      const data = parseLosslessJson(Buffer.from(encoded, 'base64').toString('utf8'));
+      if (data.schema !== 1 || data.id !== id || !data.username || !maskMobile(data.mobile) || !data.password) throw changedSuperLogin();
+      return { username: data.username, mobile: data.mobile, password: data.password };
+    } catch (error) {
+      if (['KEYCHAIN_UNAVAILABLE', 'SUPER_CHANGED'].includes(error.code)) throw error;
+      throw new Error('无法读取本机加密的超管登录信息，请检查系统账号或钥匙串。');
+    }
+  }
+
+  function withSuperLock(fn) {
+    return withFileLock(path.join(credRoot, 'super-session.lock'), credRoot, protectFn, () => {
+      invalidateDpapiCache(superFile);
+      return fn();
+    }, { shared: true });
+  }
+
+  // C2, C6, C29: encrypt both records before replacing either. Restore the previous ciphertext on failure.
+  function replaceSuperLogin(session, cipher) {
+    const next = protectFn('protect', encodeJson(session));
+    const previous = fs.existsSync(superLoginFile) ? fs.readFileSync(superLoginFile) : null;
+    if (cipher) writeCipherAtomic(superLoginFile, cipher);
+    else if (previous) fs.unlinkSync(superLoginFile);
+    try {
+      writeCipherAtomic(superFile, next);
+    } catch (error) {
+      if (previous) writeCipherAtomic(superLoginFile, previous);
+      else if (cipher) fs.unlinkSync(superLoginFile);
+      throw error;
+    }
+  }
+
+  function saveSuperSession({ token }, { remember, renewId, expectedId } = {}) {
     if (temporary) throw new Error('临时超管凭证仅供本次连接使用。');
     const session = superRecord(token);
-    withFileLock(path.join(credRoot, 'super-session.lock'), credRoot, protectFn, () => {
-      writeDpapiJsonAtomic(superFile, session, protectFn);
-    }, { shared: true });
+    withSuperLock(() => {
+      if (expectedId !== undefined && (superLoginStatus()?.id ?? null) !== expectedId) throw changedSuperLogin();
+      if (renewId) {
+        const current = superLoginStatus();
+        if (current?.id !== renewId || !current.enabled || current.rejected || !superStatus().expired) throw changedSuperLogin();
+        writeDpapiJsonAtomic(superFile, { ...session, login: current }, protectFn);
+      } else if (remember) {
+        const { username, mobile, password } = remember;
+        if (!username || !maskMobile(mobile) || !password) throw new Error('超管登录信息不完整，未保存。');
+        const id = crypto.randomUUID();
+        session.login = { id, accountHint: Array.from(username)[0] + '**', mobileHint: maskMobile(mobile), enabled: true, rejected: false };
+        replaceSuperLogin(session, protectFn('protect', encodeJson({ schema: 1, id, username, mobile, password })));
+      } else {
+        // C4, C29: a pasted token or unchecked new login must never fall back to the previous account.
+        replaceSuperLogin(session, null);
+      }
+    });
     return { savedAt: session.savedAt, expired: false };
+  }
+
+  function changeSuperLogin(id, action) {
+    if (temporary || !id) throw changedSuperLogin();
+    return withSuperLock(() => {
+      const login = superLoginStatus();
+      if (login?.id !== id) throw changedSuperLogin();
+      const session = normalizeSuperSession(readDpapiJsonCached(superFile, protectFn));
+      if (!session) throw changedSuperLogin();
+      if (action === 'forget') {
+        replaceSuperLogin(session, null);
+        return null;
+      }
+      if (action === 'reject' && session.expired && login.enabled) login.rejected = true;
+      else if (!['enable', 'disable'].includes(action) || login.rejected) throw changedSuperLogin();
+      login.enabled = action === 'enable';
+      writeDpapiJsonAtomic(superFile, { ...session, login }, protectFn);
+      return login;
+    });
   }
 
   function expireSuperSession(session) {
@@ -583,14 +665,14 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
       return true;
     }
     if (!fs.existsSync(superFile)) return false;
-    return withFileLock(path.join(credRoot, 'super-session.lock'), credRoot, protectFn, () => {
+    return withSuperLock(() => {
       if (!fs.existsSync(superFile)) return false;
-      invalidateDpapiCache(superFile);
       const current = normalizeSuperSession(readDpapiJsonCached(superFile, protectFn));
       if (!current || (session && current.token !== session.token)) return false;
-      writeDpapiJsonAtomic(superFile, { ...current, expired: true }, protectFn);
+      const login = superLoginStatus();
+      writeDpapiJsonAtomic(superFile, { ...current, ...(login && { login }), expired: true }, protectFn);
       return true;
-    }, { shared: true });
+    });
   }
 
   function superStatus() {
@@ -886,6 +968,9 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     loadSuperSession,
     saveSuperSession,
     expireSuperSession,
+    superLoginStatus,
+    readSuperLogin,
+    changeSuperLogin,
     clearTemporarySuperSession() {
       if (temporary) expireSuperSession(temporary);
     },

@@ -148,15 +148,17 @@ if (![AdminWindow]::SetForegroundWindow($h) -and !([AdminWindow]::GetWindowLong(
   }
 }
 
-async function activate(browser, context, page) {
+export async function activateChromeWindow(browser, context, page, needed = () => true) {
   const cdp = await context.newCDPSession(page);
   try {
     const { windowId, bounds } = await cdp.send('Browser.getWindowForTarget');
+    if (!needed()) return;
     if (bounds.windowState === 'minimized') {
       await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
     }
+    if (!needed()) return;
     await page.bringToFront();
-    await raiseWindow(browser);
+    if (needed()) await raiseWindow(browser);
   } finally {
     await cdp.detach().catch(() => {});
   }
@@ -178,7 +180,7 @@ export function createAdminWindows(launchBrowser) {
     browser.once('disconnected', () => { void close().catch(() => {}); });
     try {
       if (disposed) throw new Error();
-      // C4, C19, C26: only the fresh default tab keeps Chrome's native download handling.
+      // C4, C19, C32: only the fresh default tab keeps Chrome's native download handling.
       const contexts = browser.contexts?.();
       if (contexts && contexts.length !== 1) throw new Error();
       const context = contexts ? contexts[0] : await browser.newContext({ viewport: null });
@@ -210,7 +212,7 @@ export function createAdminWindows(launchBrowser) {
       for (const page of entry.context.pages()) {
         try {
           if (page.isClosed() || !await matches(page, session)) continue;
-          await activate(entry.browser, entry.context, page);
+          await activateChromeWindow(entry.browser, entry.context, page);
           return true;
         } catch {
           if (!page.isClosed() && entry.browser.isConnected()) throw new Error('无法切回协会后台，请检查原窗口后重试。');

@@ -1590,7 +1590,7 @@ test('C1: self-contained catalog, lossless tool contracts, multipart upload, sin
     const bodies = [];
     const slots = [];
     const cleanups = [];
-    assert.deepEqual(client.inject, ['slots', 'sidebarRight', 'sidebarRightTabs', 'uiWorkspace']);
+    assert.deepEqual(client.inject, ['slots', 'sidebarRight', 'sidebarRightTabs', 'uiWorkspace', 'connection']);
     client.apply({
       effect(register) {
         const dispose = register();
@@ -1625,6 +1625,61 @@ test('C1: self-contained catalog, lossless tool contracts, multipart upload, sin
   } finally {
     delete globalThis.window;
     delete globalThis.document;
+  }
+});
+
+test('C1 C6 C26: each Harness Web page marks only its own prompt requests and restores fetch on unload', async () => {
+  const source = fs.readFileSync(path.join(ROOT, 'dsh-plugin/client.js'), 'utf8');
+  const original = async (_url, init) => init;
+  function mount(origin) {
+    const cleanups = [];
+    const socket = new EventTarget();
+    socket.close = () => socket.dispatchEvent(new Event('close'));
+    const effect = register => {
+      const dispose = register();
+      if (typeof dispose === 'function') cleanups.push(dispose);
+    };
+    let client;
+    const react = { createElement: (component, props) => component(props), useEffect: effect, useState: () => [null, () => {}] };
+    const page = {
+      location: new URL(origin), fetch: original,
+      __ModuleLoader__: { load(def) { client = def.factory(() => react); } },
+    };
+    const document = { baseURI: origin, createElement: () => ({ remove() {} }), head: { appendChild() {} } };
+    new Function('window', 'document', source)(page, document);
+    client.apply({
+      effect, sidebarRightTabs: { register() {} },
+      connection: { openWebSocket(route) { assert.equal(route, '/api/xhy-admin/auth/dialogs'); return socket; } },
+      slots: {
+        inject: (_name, register) => register(),
+        register(slot, Body) { if (slot.id === 'xhy-auth-dialogs' && page.location.protocol === 'https:') Body(); },
+      },
+    });
+    return { page, document, connect: windowId => socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ windowId }) })),
+      dispose: () => cleanups.reverse().forEach(dispose => dispose()) };
+  }
+  const a = mount('https://harness.test/');
+  const b = mount('https://harness.test/');
+  const desktop = mount('dsh-app://app/');
+  const request = { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' };
+  a.connect('tab-a');
+  b.connect('tab-b');
+  for (const route of ['api/session/prompt', '/api/session/updateQueue', 'api/subagents/prompt']) {
+    const first = await a.page.fetch(route, request);
+    assert.equal(first.headers.get('X-XHY-Window'), 'tab-a');
+    assert.equal(first.headers.get('content-type'), 'application/json');
+    assert.equal(first.body, request.body);
+    assert.equal((await b.page.fetch(route, request)).headers.get('X-XHY-Window'), 'tab-b');
+  }
+  assert.equal(request.headers['X-XHY-Window'], undefined);
+  assert.equal(await a.page.fetch('api/session/create', request), request);
+  assert.equal(await a.page.fetch('https://other.test/api/session/prompt', request), request);
+  a.document.baseURI = 'https://other.test/';
+  assert.equal(await a.page.fetch('api/session/prompt', request), request);
+  assert.equal(desktop.page.fetch, original);
+  for (const tab of [a, b, desktop]) {
+    tab.dispose();
+    assert.equal(tab.page.fetch, original);
   }
 });
 
@@ -2297,6 +2352,72 @@ test('C2, C4, C6: super credential updates sync a paged directory in the backgro
   const wrong = await workbenchRequest(handler, '/auth/login-directory', { chamber: '另一个协会', shId: remoteOnly });
   assert.equal(wrong.data.code, 'ASSOCIATION_CONFIRMATION_REQUIRED');
   assert.equal(remotePages.length, beforeMismatch);
+});
+
+test('C2 C4 C5 C6 C21 C26 C29: expiry restarts directory and reads once, never replays a write', async t => {
+  const temp = makeTempEnv();
+  t.after(() => fs.rmSync(temp.dir, { recursive: true, force: true }));
+  const calls = [];
+  let expired = false;
+  let renewals = 0;
+  const runtime = createRuntime({
+    ...temp, protectFn: temp.fakeProtect,
+    promptSuper: async () => assert.fail('unexpected manual login'),
+    fetcher: async (url, { headers }) => {
+      const { pathname, searchParams } = new URL(url);
+      const page = Number(searchParams.get('page'));
+      calls.push({ pathname, page });
+      if (expired) return new Response('', { status: 401 });
+      assert.equal(headers.Authorization, 'Bearer fixture-' + renewals);
+      if (pathname === '/superAdmin/chamber/list') {
+        if (renewals === 0 && page === 2) return Response.json({ errno: 556 });
+        return Response.json({ errno: 0, data: { total: 2, list: [{ id: page, name: '协会' + renewals + '-' + page }] } });
+      }
+      return Response.json({ errno: 0, data: { fields: [] } });
+    },
+  });
+  const { credStore, http, chamberDirectory, authService } = runtime;
+  const remember = { username: 'fixture-account', mobile: '13900000001', password: 'fixture-private' };
+  credStore.saveSuperSession({ token: 'fixture-0' }, { remember });
+  const id = credStore.superLoginStatus().id;
+  const handler = createApiHandler(runtime);
+  const overview = await workbenchRequest(handler, '/overview');
+  assert.doesNotMatch(JSON.stringify(overview), /fixture-|13900000001/);
+  assert.equal(overview.data.superLogin.mobileHint, '139****0001');
+  authService.renewSuperSession = async dialog => {
+    assert.equal(credStore.superStatus().expired, true);
+    if (renewals === 0) assert.equal(dialog.windowId, 'original');
+    expired = false;
+    credStore.saveSuperSession({ token: 'fixture-' + ++renewals }, { renewId: id });
+    return credStore.loadSuperSession();
+  };
+  assert.equal(await chamberDirectory.sync({ windowId: 'original' }), true);
+  assert.deepEqual(calls.map(row => row.page), [1, 2, 1, 2]);
+  assert.deepEqual(credStore.loadChamberDirectory().entries.map(row => row.chamberName), ['协会1-1', '协会1-2']);
+  const read = createXhyTools({ ...runtime, dialogWindowFor: () => 'original' }).find(tool => tool.name === 'xhy_read');
+  const input = { op: 'super.field.formConfig', shId: '101' };
+  expired = true;
+  calls.length = 0;
+  await read.execute(input, { agent: {} });
+  assert.equal(renewals, 2);
+  assert.equal(calls.length, 2);
+  credStore.expireSuperSession(credStore.loadSuperSession());
+  await read.execute(input, { agent: {} });
+  assert.equal(renewals, 3);
+  assert.equal(calls.length, 3);
+  expired = true;
+  const ctx = http.resolveExecutionContext({ service: 'super', shId: '101' });
+  await assert.rejects(http.dispatchRaw({ ...ctx, method: 'GET', encoding: 'query', effect: 'write',
+    routePath: '/superAdmin/chamber/getWxCode', params: { shId: '101' } }), { code: 'SUPER_RENEWED' });
+  assert.equal(renewals, 4);
+  assert.equal(calls.length, 4);
+  assert.equal(credStore.superStatus().expired, false);
+  const change = action => workbenchRequest(handler, '/auth/super-settings', { id, action });
+  assert.equal((await change('reject')).status, 400);
+  assert.equal((await change('disable')).data.account.enabled, false);
+  assert.equal((await change('enable')).data.account.enabled, true);
+  assert.equal((await change('forget')).data.account, null);
+  assert.equal(credStore.loadSuperSession().token, 'fixture-4');
 });
 
 test('C2, C4: a superseded directory response cannot replace the current super administrator directory', async () => {

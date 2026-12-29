@@ -110,7 +110,7 @@ function findCatalog(catalog, requestIndex, { mode, domain, query, service, effe
 }
 
 // C1: self-contained 5-tool surface with compact outputs and zero dependency on host source files or external docs.
-export function createXhyTools({ catalog, credStore, authService, http, workflows, ledger, workbenchSessions, requestApproval, askUser, requestIndex, getAttachments, allowSuperPrompt = true, mcpSchema = false }) {
+export function createXhyTools({ catalog, credStore, authService, http, workflows, ledger, workbenchSessions, requestApproval, askUser, requestIndex, getAttachments, dialogWindowFor, allowSuperPrompt = true, mcpSchema = false }) {
   // C1: Harness 的 PTC 只识别部分 JSON Schema。两种入口都在执行前检查范围，MCP 仍声明上下限。
   function integerOption(name, minimum, maximum, description) {
     const range = maximum === undefined ? `不小于 ${minimum}` : `${minimum} 至 ${maximum}`;
@@ -143,7 +143,13 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     return blocks;
   }
   const textSpec = { schema: { type: 'string' }, render: (_a, v) => compactText(v) };
-  const wrapObj = fn => async (args, exec) => toLosslessJson(await fn(args, exec));
+  // C26, C29: a read or workflow may need to renew the super session deep inside a request.
+  const wrapObj = fn => async (args, exec) => {
+    const run = () => fn(args, exec);
+    return toLosslessJson(await (authService?.withDialog && dialogWindowFor
+      ? authService.withDialog({ windowId: dialogWindowFor(exec?.agent), signal: exec?.signal }, run)
+      : run()));
+  };
   const defaultAssociation = exec => workbenchSessions?.get(exec?.agent?.id);
 
   async function withPreviewAttachments(args, value) {
@@ -342,7 +348,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     },
     {
       name: 'xhy_auth',
-      description: '管理本机协会后台、超管与 MMS 申请人会话凭证（绝不输出令牌或密码）。支持按关键词过滤会话(status)、在线核验(verify)、' + (allowSuperPrompt ? '在 Harness 中更新超管凭证(prompt_super)、' : '') + '用已保存会话打开或切回协会后台(open_admin)、协会/MMS 可见窗口重登(login_admin/login_mms；login_admin 自动尝试滑块，未通过时人工完成，通过后自动超管取码并保存)。',
+      description: '管理本机协会后台、超管与 MMS 申请人会话凭证（绝不输出令牌或密码）。支持按关键词过滤会话(status)、在线核验(verify)、' + (allowSuperPrompt ? '在 Harness 弹窗登录超管账号或粘贴凭证(prompt_super，账号登录自动尝试滑块验证，未通过时在 Chrome 窗口人工完成，禁止在对话中索取密码或凭证)、' : '') + '用已保存会话打开或切回协会后台(open_admin)、协会/MMS 可见窗口重登(login_admin/login_mms；login_admin 自动尝试滑块，未通过时人工完成，通过后自动超管取码并保存)。',
       parameters: {
         type: 'object',
         additionalProperties: false,
@@ -383,8 +389,14 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
           await http.verifyAdminOnline(ctx.session, { onExpired: ctx.onExpired, target: ctx.target, signal: exec?.signal });
           return { ok: true, valid: true, identity: ctx.target };
         }
+        // C26: keep the initiating page through phone selection, login and any subsequent credential renewal.
+        const dialog = { signal: exec?.signal, windowId: dialogWindowFor?.(exec?.agent) };
         if (allowSuperPrompt && a.action === 'prompt_super') {
-          const saved = await authService.updateSuperSession({ signal: exec?.signal });
+          if (credStore.superStatus().expired) {
+            const renewed = await authService.renewSuperSession?.(dialog);
+            if (renewed) return { ok: true, message: '超管凭证已自动更新。', savedAt: renewed.savedAt, expired: false };
+          }
+          const saved = await authService.updateSuperSession(dialog);
           return { ok: true, message: '超管凭证已加密保存。', ...saved };
         }
         if (a.action === 'save_mobile') {
@@ -392,14 +404,14 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
           return { ok: true, maskedMobile: credStore.saveDefaultMobile(a.mobile) };
         }
         if (a.action === 'open_admin') {
-          return authService.openAdmin(withDefaultAssociation(a, defaultAssociation(exec), 'admin'), { signal: exec?.signal });
+          return authService.openAdmin(withDefaultAssociation(a, defaultAssociation(exec), 'admin'), dialog);
         }
         if (a.action === 'login_admin') {
           const { chamber, shId, branchId, adminId, mobile } = withDefaultAssociation(a, defaultAssociation(exec), 'admin');
-          return authService.loginAdmin({ chamber, shId, branchId, adminId, mobile }, { signal: exec?.signal });
+          return authService.loginAdmin({ chamber, shId, branchId, adminId, mobile }, dialog);
         }
         if (a.action === 'login_mms') {
-          return authService.loginMms({ shId: a.shId || defaultAssociation(exec)?.shId, mobile: a.mobile }, { signal: exec?.signal });
+          return authService.loginMms({ shId: a.shId || defaultAssociation(exec)?.shId, mobile: a.mobile }, dialog);
         }
         throw new Error(`不支持的认证动作：${a.action}`);
       }),

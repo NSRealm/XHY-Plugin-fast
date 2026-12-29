@@ -19,7 +19,7 @@ function chromeExecutable() {
   return executable;
 }
 
-// C6, C26: keep CDP on inherited pipes. Chrome sends NUL-delimited UTF-8, including split filenames.
+// C6, C32: keep CDP on inherited pipes. Chrome sends NUL-delimited UTF-8, including split filenames.
 function chromePipe(child) {
   const [,,, input, output] = child.stdio;
   let pending = '', closed = false, onclose, onmessage;
@@ -64,7 +64,7 @@ function chromePipe(child) {
   return transport;
 }
 
-// C4, C6, C19, C26: each association gets a private temporary profile. Chrome owns its
+// C4, C6, C19, C32: each association gets a private temporary profile. Chrome owns its
 // downloads and history, so closing the profile never removes the downloaded files.
 export async function launchAdminChrome({ headless }) {
   const executable = chromeExecutable();
@@ -95,7 +95,7 @@ export async function launchAdminChrome({ headless }) {
       noDefaults: true, isLocal: true, timeout: 15000,
     });
 
-    // C6, C26: disconnecting CDP alone does not close the owned Chrome process.
+    // C6, C32: disconnecting CDP alone does not close the owned Chrome process.
     const disconnect = browser.close.bind(browser);
     let closing;
     async function shutdown() {

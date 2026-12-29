@@ -25,53 +25,129 @@ window.__ModuleLoader__.load({
       return data;
     }
 
+    // C1, C6, C26: Harness 0.3/0.4 send prompts through page fetch. Keep the tab out of message content and history.
+    function markPromptWindow() {
+      const original = window.fetch;
+      if (typeof original !== 'function' || !/^https?:$/.test(window.location.protocol)) return;
+      let active = true;
+      function send(input, init) {
+        if (active && init?.method === 'POST' && typeof input === 'string'
+          && /^\/?api\/(?:session\/(?:prompt|updateQueue)|subagents\/prompt)$/.test(input)
+          && new URL(input, document.baseURI).origin === window.location.origin) {
+          const headers = new Headers(init.headers);
+          headers.set('X-XHY-Window', dialogWindow || 'disconnected');
+          return original.call(this, input, { ...init, headers, mode: 'same-origin' });
+        }
+        return original.apply(this, arguments);
+      }
+      window.fetch = send;
+      return () => {
+        active = false;
+        if (window.fetch === send) window.fetch = original;
+      };
+    }
+
     // C1, C6: the overlay stays mounted when the sidebar is closed. Answers never enter chat or React state.
-    function AuthDialogs() {
+    function AuthDialogs({ connection }) {
       const [question, setQuestion] = useState(null);
       useEffect(() => {
-        const stream = new EventSource(API_BASE + DIALOG_ROUTE);
-        stream.onmessage = event => {
-          const data = JSON.parse(event.data);
-          if (data.windowId) dialogWindow = data.windowId;
-          else if (data.closed) setQuestion(current => current?.id === data.closed ? null : current);
-          else if (data.id) setQuestion(data);
-        };
-        stream.onerror = () => {
+        const web = /^https?:$/.test(window.location.protocol);
+        let channel, retry;
+        function disconnected() {
           dialogWindow = undefined;
           setQuestion(null);
-        };
+        }
+        // C1, C26: Desktop keeps its event stream. Web replies on the socket which received the question.
+        function connect() {
+          const route = API_BASE + DIALOG_ROUTE;
+          const socket = web && connection.openWebSocket(route);
+          const stream = socket || new EventSource(route);
+          channel = stream;
+          stream.addEventListener('message', event => {
+            if (channel !== stream) return;
+            const data = JSON.parse(event.data);
+            if (data.windowId) {
+              dialogWindow = data.windowId;
+              window.dispatchEvent?.(new Event('xhy-auth-ready'));
+            } else if (data.superUpdated) window.dispatchEvent(new Event('xhy-super-updated'));
+            else if (data.closed) setQuestion(current => current?.id === data.closed ? null : current);
+            else if (data.id) setQuestion({ ...data, socket });
+          });
+          if (socket) socket.addEventListener('close', () => {
+            if (channel !== stream) return;
+            disconnected();
+            retry = setTimeout(connect, 1000);
+          });
+          else stream.onerror = disconnected;
+        }
+        connect();
         return () => {
+          clearTimeout(retry);
           dialogWindow = undefined;
-          stream.close();
+          const current = channel;
+          channel = undefined;
+          current.close();
         };
-      }, []);
+      }, [connection]);
       return question && h(AuthDialog, { key: question.id, question });
     }
 
     function AuthDialog({ question }) {
       const input = useRef(null);
+      const username = useRef(null);
+      const mobile = useRef(null);
       const submitting = useRef(false);
       const [error, setError] = useState('');
       const [busy, setBusy] = useState(false);
       const { id, kind, chamber, shId, defaultMobileHint } = question;
       const isSuper = kind === 'super';
+      const [accountMode, setAccountMode] = useState(isSuper);
+      const [remember, setRemember] = useState(false);
+      const { accountHint, mobileHint, rejected } = question;
+
+      useEffect(() => {
+        if (!question.loginError) return;
+        submitting.current = false;
+        setBusy(false);
+        setError(question.loginError);
+      }, [question]);
+
+      // C6, C27: keep all three values in the form until submit. Clear the password immediately.
+      function invalid(field, message) {
+        setError(message);
+        field.current.focus();
+      }
 
       async function answer(action) {
-        if (submitting.current) return;
-        const value = action === 'submit' ? input.current.value.trim() : undefined;
-        if (action === 'submit' && (isSuper ? !value || /^Bearer$/i.test(value) : !/^1\d{10}$/.test(value))) {
-          setError(isSuper ? '请粘贴完整的超管授权凭证。' : '请输入 11 位登录手机号。');
-          input.current.focus();
-          return;
+        if (submitting.current && !(action === 'cancel' && submitting.current === 'login')) return;
+        let value;
+        if (action === 'login') {
+          const account = username.current.value.trim();
+          const phone = mobile.current.value.trim();
+          if (!account && !accountHint) return invalid(username, '请输入超管账号。');
+          if ((phone || !mobileHint) && !/^1\d{10}$/.test(phone)) return invalid(mobile, '请输入超管绑定的 11 位手机号。');
+          if (!input.current.value) return invalid(input, '请输入登录密码。');
+          value = { username: account, mobile: phone, password: input.current.value, remember };
+        } else if (action === 'submit') {
+          value = input.current.value.trim();
+          if (isSuper ? !value || /^Bearer$/i.test(value) : !/^1\d{10}$/.test(value)) {
+            return invalid(input, isSuper ? '请粘贴完整的超管授权凭证。' : '请输入 11 位登录手机号。');
+          }
         }
-        submitting.current = true;
+        submitting.current = action;
+        setError('');
         setBusy(true);
         input.current.value = '';
         try {
+          const body = JSON.stringify({ id, action, value });
+          if (question.socket) {
+            question.socket.send(body);
+            return;
+          }
           await api(DIALOG_ROUTE, {
             method: 'POST', redirect: 'error',
             headers: { 'Content-Type': 'application/json', 'X-XHY-Window': dialogWindow },
-            body: JSON.stringify({ id, action, value }),
+            body,
           });
         } catch {
           submitting.current = false;
@@ -81,18 +157,53 @@ window.__ModuleLoader__.load({
       }
 
       const cancel = () => answer('cancel');
-      const submit = () => answer('submit');
+      const submit = () => answer(accountMode ? 'login' : 'submit');
+      function field(ref, label, type, placeholder, next) {
+        return h('label', { className: 'xhy-super-field' }, label,
+          h(Input, {
+            ref, type, placeholder, 'aria-label': label, disabled: busy, spellCheck: false,
+            autoComplete: type === 'password' ? 'new-password' : 'off',
+            'data-modal-autofocus': ref === (accountHint ? input : username) || undefined,
+            onChange: () => setError(''),
+            onKeyDown: event => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              if (next) next.current.focus();
+              else void submit();
+            },
+          }));
+      }
       return h(Modal, {
         open: true, title: isSuper ? '更新超管凭证' : '确认登录手机号', closeLabel: '关闭', onClose: cancel,
-        description: isSuper ? '凭证将加密保存在本机，并用于同步协会名单。'
+        description: accountMode ? (rejected ? '超管账号、手机号或密码有误，已暂停自动重登。请核对后重新登录。'
+          : '登录在后台进行，成功后自动保存超管凭证并同步协会名单。')
+          : isSuper ? (accountHint ? '保存新凭证后将清除之前记住的账号密码，避免自动切回旧账号。' : '凭证将加密保存在本机，并用于同步协会名单。')
           : chamber + (shId ? '（协会编号 ' + shId + '）' : ''),
         footer: h(React.Fragment, null,
-          h(Button, { disabled: busy, onClick: cancel }, '取消'),
+          h(Button, { disabled: busy && !accountMode, onClick: cancel }, '取消'),
           defaultMobileHint && h(Button, { disabled: busy, variant: 'outline', onClick: () => answer('default') }, '使用默认号码'),
-          h(Button, { disabled: busy, variant: 'primary', onClick: submit }, isSuper ? '加密保存' : '使用输入号码')),
+          h(Button, { disabled: busy, variant: 'primary', onClick: submit },
+            accountMode ? (busy ? '登录中…' : '登录并保存') : isSuper ? '加密保存' : '使用输入号码')),
       },
+        isSuper && h('div', { className: 'xhy-super-methods', role: 'group', 'aria-label': '更新方式' },
+          [true, false].map(account => h(Button, {
+            key: String(account), disabled: busy, 'aria-pressed': account === accountMode, size: 'sm',
+            variant: account === accountMode ? 'primary' : 'outline',
+            onClick: () => { setError(''); setAccountMode(account); if (!account) setRemember(false); },
+          }, account ? '账号登录' : '粘贴凭证'))),
         defaultMobileHint && h('div', { style: { marginBottom: 10 } }, '默认号码 ' + defaultMobileHint),
-        h(Input, {
+        accountMode ? h('div', { className: 'xhy-mobile-settings' },
+          field(username, '超管账号', 'text', accountHint ? '留空沿用 ' + accountHint : '输入超管用户名', mobile),
+          field(mobile, '超管手机号', 'tel', mobileHint ? '留空沿用 ' + mobileHint : '输入绑定的 11 位手机号', input),
+          field(input, '登录密码', 'password', '输入超管密码'),
+          h('div', { className: 'xhy-super-remember' },
+            h('label', null, h('input', { type: 'checkbox', checked: remember, disabled: busy,
+              onChange: event => setRemember(event.target.checked) }), '在本机记住账号和密码'),
+            h('small', null, remember
+              ? '登录成功后加密保存在运行 Harness 的电脑上，凭证过期时自动重登。'
+              : accountHint ? '不勾选时，登录成功后会清除之前记住的账号密码。' : '默认只保存登录凭证。勾选后，凭证过期时自动重登。')),
+          busy && h('div', { role: 'status' }, '需要人工验证时会显示 Chrome 窗口，请在其中完成验证。'),
+        ) : h(Input, {
           ref: input, type: isSuper ? 'password' : 'tel', 'data-modal-autofocus': true,
           'aria-label': isSuper ? '超管授权凭证' : '登录手机号',
           placeholder: isSuper ? '粘贴超管授权凭证' : defaultMobileHint ? '或输入该协会的其他手机号' : '输入 11 位登录手机号',
@@ -107,6 +218,45 @@ window.__ModuleLoader__.load({
         }),
         error && h('div', { role: 'alert', style: { marginTop: 8 } }, error),
       );
+    }
+
+    // C6, C29: account controls operate on the masked record without loading its password.
+    function SuperAccountSettings({ account, onClose, onUpdate, onSaved }) {
+      const [forget, setForget] = useState(false);
+      const [busy, setBusy] = useState(false);
+      const [error, setError] = useState('');
+      const close = () => { if (!busy) onClose(); };
+      async function change(action) {
+        if (busy) return;
+        setBusy(true);
+        try {
+          await api('/auth/super-settings', {
+            method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: account.id, action }),
+          });
+          onSaved(action);
+        } catch (e) {
+          setError(e.message || '保存未完成，请重试。');
+          setBusy(false);
+        }
+      }
+      return h(Modal, {
+        open: true, title: forget ? '清除记住的账号密码？' : '管理超管账号', closeLabel: '关闭', onClose: close,
+        description: forget ? '只清除本机记住的账号密码，保留当前凭证。凭证过期后需重新登录或粘贴。'
+          : account.accountHint + '  ·  ' + account.mobileHint,
+        footer: h(React.Fragment, null,
+          h(Button, { disabled: busy, onClick: close }, '取消'),
+          h(Button, { disabled: busy, variant: 'primary', onClick: forget ? () => change('forget') : onUpdate },
+            forget ? '确认清除' : '更新或切换账号')),
+      }, h('div', { className: 'xhy-mobile-settings' },
+        !forget && (account.rejected ? h('span', null, '登录信息有误，已暂停自动重登。请更新账号信息。')
+          : h('div', { className: 'xhy-super-action' },
+            h('span', null, account.enabled ? '已开启凭证过期自动重登' : '已关闭自动重登，账号密码仍保留'),
+            h(Button, { size: 'sm', variant: 'outline', disabled: busy,
+              onClick: () => change(account.enabled ? 'disable' : 'enable') }, account.enabled ? '关闭自动重登' : '开启自动重登'))),
+        !forget && h(Button, { disabled: busy, variant: 'outline', onClick: () => setForget(true) }, '清除记住的账号密码'),
+        error && h('div', { role: 'alert' }, error),
+      ));
     }
 
     // C2, C6: only masked numbers return to the UI. Keep the new number in the input until save.
@@ -384,6 +534,7 @@ window.__ModuleLoader__.load({
       const [directory, setDirectory] = useState(null);
       const [authStatus, setAuthStatus] = useState(null);
       const [mobileEditor, setMobileEditor] = useState(null);
+      const [manageSuper, setManageSuper] = useState(false);
       const [openingSession, setOpeningSession] = useState(null);
       const [openSessionError, setOpenSessionError] = useState('');
       const authInFlight = useRef(false);
@@ -395,7 +546,9 @@ window.__ModuleLoader__.load({
         setRefreshing(true);
         setRefreshError('');
         try {
-          const data = await api('/overview', syncDirectory ? { method: 'POST' } : undefined);
+          const data = await api('/overview', syncDirectory ? {
+            method: 'POST', headers: { 'X-XHY-Window': dialogWindow || 'disconnected' },
+          } : undefined);
           if (version === refreshVersion.current) {
             setOverview({ ...data, revision: version });
             setDirectory(data.directory);
@@ -410,8 +563,20 @@ window.__ModuleLoader__.load({
       // C21, C22: refresh retained tabs without moving the user back to page one.
       const refreshSessions = useCallback(() => refresh({ syncDirectory: true }), [refresh]);
       useEffect(() => {
-        if (visible) void refreshSessions();
-      }, [visible, refreshSessions]);
+        if (!visible) return;
+        if (dialogWindow) { void refreshSessions(); return; }
+        void refresh();
+        window.addEventListener('xhy-auth-ready', refreshSessions, { once: true });
+        return () => window.removeEventListener('xhy-auth-ready', refreshSessions);
+      }, [visible, refreshSessions, refresh]);
+
+      // C21, C26, C27: a login started in chat can finish while the workbench is open.
+      useEffect(() => {
+        if (!visible) return;
+        const updated = () => { if (!authInFlight.current) void refresh(); };
+        window.addEventListener('xhy-super-updated', updated);
+        return () => window.removeEventListener('xhy-super-updated', updated);
+      }, [visible, refresh]);
 
       useEffect(() => {
         if (authStatus?.tone !== 'success') return;
@@ -507,7 +672,7 @@ window.__ModuleLoader__.load({
 
       function onPromptSuper() {
         return runAuth('/auth/prompt-super', undefined, {
-          pending: '请在 Harness 中输入超管授权凭证。',
+          pending: '请在弹窗登录超管账号或粘贴凭证。',
           success: '超管凭证已更新。',
           failure: '超管更新未完成',
         });
@@ -522,7 +687,9 @@ window.__ModuleLoader__.load({
 
       async function retryDirectorySync() {
         try {
-          const next = await api('/chamber-directory', { method: 'POST' });
+          const next = await api('/chamber-directory', {
+            method: 'POST', headers: { 'X-XHY-Window': dialogWindow || 'disconnected' },
+          });
           setDirectory(next);
           if (next.state === 'ready') await refresh();
         } catch {
@@ -585,6 +752,7 @@ window.__ModuleLoader__.load({
       const sessionTotal = overview?.admin?.savedTotal ?? overview?.admin?.total;
       const matchingTotal = savedSessions?.total ?? 0;
       const superStatus = overview?.super;
+      const superLogin = overview?.superLogin;
       const defaultMobile = overview?.maskedDefaultMobile;
       const superLabel = superStatus?.present ? (superStatus.expired ? '已过期' : '有效') : '未录入';
       const superTone = superStatus?.present ? (superStatus.expired ? 'warning' : 'success') : undefined;
@@ -605,10 +773,12 @@ window.__ModuleLoader__.load({
             h(Metric, {
               label: '超管凭证',
               action: h('button', {
-                type: 'button', className: 'xhy-workbench-button', 'aria-label': '更新超管凭证',
-                disabled: authenticating, onClick: onPromptSuper,
-              }, '更新凭证'),
-            }, overview ? h(Badge, { tone: superTone }, superLabel) : '—'),
+                type: 'button', className: 'xhy-workbench-button', 'aria-label': superLogin ? '管理超管账号' : '更新超管凭证',
+                disabled: authenticating, onClick: superLogin ? () => setManageSuper(true) : onPromptSuper,
+              }, superLogin ? '管理账号' : '更新凭证'),
+            }, overview ? h(Badge, { tone: superTone }, superLabel) : '—',
+              superLogin && h('span', { className: 'xhy-workbench-muted' },
+                superLogin.rejected ? '待更新' : superLogin.enabled ? '自动重登已开' : '自动重登已关')),
             h(Metric, {
               label: '默认手机号',
               action: h('button', {
@@ -619,6 +789,17 @@ window.__ModuleLoader__.load({
             }, h('span', { className: 'xhy-workbench-default-mobile' }, overview ? defaultMobile || '未设置' : '—')),
           ),
         ),
+        manageSuper && superLogin && visible && h(SuperAccountSettings, {
+          account: superLogin,
+          onClose: () => setManageSuper(false),
+          onUpdate: () => { setManageSuper(false); void onPromptSuper(); },
+          onSaved: action => {
+            setManageSuper(false);
+            setAuthStatus({ tone: 'success', text: action === 'forget' ? '已清除记住的账号密码。'
+              : action === 'enable' ? '已开启自动重登。' : '已关闭自动重登。' });
+            void refresh({ syncDirectory: action === 'enable' });
+          },
+        }),
         mobileEditor && visible && h(MobileSettingsDialog, {
           session: mobileEditor.session, defaultMobile, onClose: () => setMobileEditor(null), onSaved: onMobileSaved,
         }),
@@ -719,6 +900,13 @@ window.__ModuleLoader__.load({
         color: var(--dsw-alias-label-secondary);
       }
       .xhy-mobile-settings [role="alert"] { color: var(--dsw-alias-state-error-primary); }
+      .xhy-super-methods { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 14px; }
+      .xhy-super-field { display: grid; gap: 5px; min-width: 0; }
+      .xhy-super-remember { display: grid; gap: 4px; margin-top: 3px; }
+      .xhy-super-remember label { display: flex; align-items: center; gap: 7px; cursor: pointer; color: var(--dsw-alias-label-primary); }
+      .xhy-super-remember input { margin: 0; width: 15px; height: 15px; accent-color: var(--dsw-alias-brand-primary, #2157c4); }
+      .xhy-super-remember small { font-size: 12px; line-height: 1.5; margin-left: 22px; }
+      .xhy-super-action { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
       .xhy-mobile-restore {
         display: flex;
         flex-wrap: wrap;
@@ -814,7 +1002,7 @@ window.__ModuleLoader__.load({
         border-color: transparent;
       }
       @container (min-width: 530px) {
-        .xhy-workbench-metrics { grid-template-columns: 1.35fr 1fr; column-gap: 16px; }
+        .xhy-workbench-metrics { grid-template-columns: 1.35fr minmax(max-content, 1fr); column-gap: 16px; }
         .xhy-workbench-metric:nth-child(2) { border-top: 0; border-left: 1px solid var(--xhy-line); padding-left: 16px; }
         .xhy-workbench-metric:last-child { grid-column: 1 / -1; }
       }
@@ -978,9 +1166,10 @@ window.__ModuleLoader__.load({
     `;
 
     exports.name = WORKBENCH_ID;
-    exports.inject = ['slots', 'sidebarRight', 'sidebarRightTabs', 'uiWorkspace'];
+    exports.inject = ['slots', 'sidebarRight', 'sidebarRightTabs', 'uiWorkspace', 'connection'];
     exports.apply = function apply(ctx) {
       const preference = createWorkbenchPreference();
+      ctx.effect(markPromptWindow, 'xhy-admin: prompt window');
       ctx.effect(() => {
         const style = document.createElement('style');
         style.textContent = WORKBENCH_CSS;
@@ -1021,7 +1210,8 @@ window.__ModuleLoader__.load({
       ), 'xhy-admin: workbench session listener');
 
       ctx.effect(() => ctx.slots.inject('shell.overlay', () =>
-        ctx.slots.register({ name: 'shell.overlay', id: 'xhy-auth-dialogs' }, AuthDialogs)
+        ctx.slots.register({ name: 'shell.overlay', id: 'xhy-auth-dialogs' },
+          () => h(AuthDialogs, { connection: ctx.connection }))
       ), 'xhy-admin: login dialogs');
 
       ctx.effect(() => ctx.slots.inject('conversation.input.dock', () =>

@@ -1,9 +1,11 @@
 import { launchChrome } from './chrome.mjs';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { loginSuperWithPassword } from './super-login.mjs';
 import { parseLosslessJson } from './dpapi.mjs';
 import { ADMIN_ORIGIN, MMS_ORIGIN, signParams } from './sign.mjs';
 import { adminSessionKey, maskMobile, normalizeMmsSession, publicMmsIdentity } from './credentials.mjs';
 import { captureAdminPage, createAdminWindows } from './admin-windows.mjs';
-import { attemptSlider } from './captcha-slider.mjs';
+import { attemptSlider, runAutoSlider } from './captcha-slider.mjs';
 
 // C2, C6: fetch SMS code via super-admin without ever logging or returning the code.
 export async function fetchSuperSmsCode(mobile, superSession, { fetcher = fetch, timeout = 30000, onExpired = () => {} } = {}) {
@@ -78,19 +80,6 @@ async function captureMmsPage(page) {
   return normalizeMmsSession(raw);
 }
 
-async function tryAutoSlider(page, sliderAttempt, enabled) {
-  if (!enabled) return { status: 'disabled' };
-  try {
-    const result = await sliderAttempt(page);
-    return {
-      status: typeof result?.status === 'string' ? result.status : 'unknown',
-      ...(typeof result?.reason === 'string' ? { reason: result.reason } : {}),
-    };
-  } catch {
-    return { status: 'failed' };
-  }
-}
-
 export function createAuthService({
   credStore,
   verifyAdminOnline,
@@ -99,21 +88,109 @@ export function createAuthService({
   promptSuper,
   promptMobile = () => { throw Object.assign(new Error('缺少登录手机号，请指定 mobile 或先在工作台保存该协会的号码。'), { code: 'MOBILE_REQUIRED' }); },
   onSuperUpdated = () => {},
+  windowSignal,
   launchBrowser,
   sliderAttempt = attemptSlider,
   autoSlider = true,
 }) {
-  async function updateSuperSession(dialog) {
+  // C4, C6, C26, C29: tool calls carry only the originating tab. Keep passwords out of requests to the model.
+  const origins = new AsyncLocalStorage();
+  let renewal;
+  const withDialog = (dialog, fn) => origins.run(dialog, fn);
+
+  async function updateSuperSession(dialog = {}, correcting) {
     if (!promptSuper) throw Object.assign(new Error('请在协会易工作台更新超管凭证。'), { code: 'SUPER_PROMPT_UNAVAILABLE' });
-    const saved = credStore.saveSuperSession(await promptSuper(dialog));
-    onSuperUpdated();
+    const account = credStore.superLoginStatus();
+    let remember;
+    let sameAccount = false;
+    const credential = await promptSuper({
+      ...dialog, account,
+      login: async (input, signal) => {
+        const entered = {
+          username: typeof input?.username === 'string' ? input.username.trim() : '',
+          mobile: typeof input?.mobile === 'string' ? input.mobile.trim() : '',
+          password: input?.password,
+        };
+        if (account && (!entered.username || !entered.mobile)) {
+          const saved = credStore.readSuperLogin(account.id);
+          entered.username ||= saved.username;
+          entered.mobile ||= saved.mobile;
+        }
+        const result = await loginSuperWithPassword(entered, { launchBrowser, signal, sliderAttempt, autoSlider });
+        if (input?.remember === true) remember = entered;
+        sameAccount = correcting && entered.username === correcting.username && entered.mobile === correcting.mobile;
+        return result;
+      },
+    });
+    dialog?.signal?.throwIfAborted();
+    const saved = credStore.saveSuperSession(credential, { remember, expectedId: account?.id ?? null });
+    if (correcting && !sameAccount) {
+      onSuperUpdated({ ...dialog, syncingDirectory: false });
+      throw Object.assign(new Error('超管身份已更新，请确认账号后重新发起原操作。'), { code: 'SUPER_CHANGED' });
+    }
+    onSuperUpdated(dialog);
     return saved;
+  }
+
+  async function renewAccount(account, dialog) {
+    const { signal } = dialog;
+    signal.throwIfAborted();
+    const input = credStore.readSuperLogin(account.id);
+    let result;
+    try {
+      // C6, C29: let the official page handle any interactive challenge during unattended renewal.
+      result = await loginSuperWithPassword(input, { launchBrowser, signal, autoSlider: false });
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error.code !== 'SUPER_LOGIN_REJECTED') throw error;
+      credStore.changeSuperLogin(account.id, 'reject');
+      input.password = undefined;
+      await updateSuperSession(dialog, { username: input.username, mobile: input.mobile });
+      return credStore.loadSuperSession();
+    }
+    signal.throwIfAborted();
+    credStore.saveSuperSession(result, { renewId: account.id });
+    onSuperUpdated(dialog);
+    return credStore.loadSuperSession();
+  }
+
+  // C4, C5, C24, C26, C29: concurrent callers share the first tab's attempt. MCP never opens a password store.
+  async function renewSuperSession(dialog = origins.getStore() ?? {}) {
+    if (!promptSuper) return null;
+    const call = origins.getStore();
+    if (renewal) {
+      if (call) call.renewed = true;
+      return renewal.promise;
+    }
+    const account = credStore.superLoginStatus();
+    if (!account?.enabled || account.rejected || !credStore.superStatus().expired) return null;
+    if (call?.renewed) throw new Error('新超管凭证未通过验证，已停止本次操作，请稍后重试。');
+    if (call) call.renewed = true;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, dialog.signal, windowSignal?.(dialog.windowId)].filter(Boolean));
+    const task = { controller };
+    renewal = task;
+    task.promise = renewAccount(account, { ...dialog, signal }).finally(() => {
+      if (renewal === task) renewal = undefined;
+    });
+    return task.promise;
+  }
+
+  function changeSuperLogin(id, action) {
+    if (!['forget', 'enable', 'disable'].includes(action)) throw new Error('请选择超管账号操作。');
+    const account = credStore.changeSuperLogin(id, action);
+    if (action !== 'enable') renewal?.controller.abort();
+    return account;
   }
 
   async function ensureSuperSession(dialog) {
     try {
       return credStore.loadSuperSession();
     } catch (err) {
+      if (err.code === 'SUPER_EXPIRED') {
+        const renewed = await renewSuperSession(dialog);
+        if (renewed) return renewed;
+      }
       if (promptSuper && ['SUPER_NOT_FOUND', 'SUPER_EXPIRED', 'SUPER_INVALID'].includes(err.code)) {
         await updateSuperSession(dialog);
         return credStore.loadSuperSession();
@@ -212,7 +289,7 @@ export function createAuthService({
         .then(() => true, () => false);
       await sendBtn.click({ timeout: 30000 });
 
-      const slider = await tryAutoSlider(page, sliderAttempt, autoSlider);
+      const slider = autoSlider ? await runAutoSlider(page, sliderAttempt) : { status: 'disabled' };
       const smsSent = await smsSentPromise;
       if (!smsSent) throw new Error('等待滑块验证通过并确认短信发送超时，已停止登录。');
 
@@ -408,5 +485,13 @@ export function createAuthService({
     }
   }
 
-  return { promptSuper, updateSuperSession, loginAdmin, openAdmin, loginMms, ensureSuperSession, closeAdminWindows: windows.closeAll };
+  return {
+    promptSuper, updateSuperSession, loginAdmin, openAdmin, loginMms, ensureSuperSession,
+    withDialog, renewSuperSession, changeSuperLogin,
+    closeAdminWindows() {
+      renewal?.controller.abort();
+      origins.disable();
+      return windows.closeAll();
+    },
+  };
 }
