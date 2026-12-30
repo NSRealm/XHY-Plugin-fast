@@ -1,10 +1,10 @@
 {
   "sourceRevision": "5560b2ef9685f2613560ac5658f93b5c736fa43b",
   "nativeReview": {
-    "count": 289,
+    "count": 290,
     "counts": {
       "optional": 79,
-      "no_params": 36,
+      "no_params": 37,
       "required": 142,
       "relay": 14,
       "placeholder": 2,
@@ -22,7 +22,7 @@
           "context": 5
         },
         "addedPages": 55,
-        "addedFields": 211,
+        "addedFields": 212,
         "forwardedPages": 1,
         "forwardedFields": 1
       },
@@ -42,15 +42,17 @@
       },
       "added": {
         "counts": {
-          "optional": 1
+          "optional": 1,
+          "no_params": 1
         },
         "addedPages": 1,
-        "addedFields": 8,
+        "addedFields": 6,
         "forwardedPages": 0,
         "forwardedFields": 0
       }
     },
-    "sourceHash": "82691edccab17f0895abcb9fbce19db23984e38d42a0f24c254937746d36e67a"
+    "sourceHash": "f386cfc07808a084c97634341a88af68cf9adaf30b3779888f62740c437c449a",
+    "sourceRevision": "020ffa90522b69bf1d09799436865d8925aaf513"
   },
   "pages": [
     {
@@ -191,7 +193,7 @@
           "params": [
             "categorySn"
           ],
-          "source": "homeIconOtherParams.js:89",
+          "source": "homeIconOtherParams.js:95",
           "callerOnly": [
             "categorySn"
           ]
@@ -213,7 +215,7 @@
         ],
         "callerSources": {
           "categorySn": [
-            "homeIconOtherParams.js:89",
+            "homeIconOtherParams.js:95",
             "HomeIconEnum.java:29"
           ]
         },
@@ -255,7 +257,7 @@
           "params": [
             "categorySn"
           ],
-          "source": "homeIconOtherParams.js:85",
+          "source": "homeIconOtherParams.js:91",
           "callerOnly": [
             "categorySn"
           ]
@@ -277,7 +279,7 @@
         ],
         "callerSources": {
           "categorySn": [
-            "homeIconOtherParams.js:85"
+            "homeIconOtherParams.js:91"
           ]
         },
         "incoming": [
@@ -330,8 +332,8 @@
         "id": [
           "mina/pages/activity/detail/activityDetail.js:253",
           "internalJumpUrl.vue:102",
-          "chamberActivity.vue:746",
-          "homeIconOtherParams.js:84",
+          "chamberActivity.vue:757",
+          "homeIconOtherParams.js:90",
           "ActivityWxacodeServiceImpl.java:226",
           "HomeIconEnum.java:37",
           "SystemMessageTypeEnum.java:20"
@@ -355,7 +357,7 @@
             "id",
             "showSignCode"
           ],
-          "source": "chamberActivity.vue:746",
+          "source": "chamberActivity.vue:757",
           "fixed": {
             "showSignCode": "true"
           }
@@ -395,7 +397,7 @@
             "id",
             "companyPreResubmit"
           ],
-          "source": "mina/package-activity/pages/mySignList/mySignList.js:363",
+          "source": "mina/package-activity/pages/mySignList/mySignList.js:389",
           "fixed": {
             "companyPreResubmit": "1"
           }
@@ -413,13 +415,13 @@
           "mina/pages/activity/detail/activityDetail.js:221",
           "mina/pages/activity/detail/activityDetail.js:250",
           "mina/utils/wxPrototype.js:367",
-          "mina/pages/activity/detail/activityDetail.js:1393",
-          "mina/pages/activity/detail/activityDetail.js:1394"
+          "mina/pages/activity/detail/activityDetail.js:1400",
+          "mina/pages/activity/detail/activityDetail.js:1401"
         ],
         "incoming": [
           "mina/package-activity/pages/collect/collect.js:446",
           "mina/package-activity/pages/material/material.js:129",
-          "mina/package-activity/pages/mySignList/mySignList.js:363",
+          "mina/package-activity/pages/mySignList/mySignList.js:389",
           "mina/package-mine/pages/myVoucher/myVoucher.js:231",
           "mina/pages/home/home.js:562",
           "mina/pages/home/home.js:945",
@@ -604,15 +606,15 @@
         "id": [
           "mina/pages/news/article/article.js:76",
           "internalJumpUrl.vue:103",
-          "homeIconOtherParams.js:92",
+          "homeIconOtherParams.js:98",
           "HomeIconEnum.java:61",
           "SystemMessageTypeEnum.java:18",
-          "ArticleServiceImpl.java:592",
-          "WxMpNewsServiceImpl.java:73"
+          "ArticleServiceImpl.java:697",
+          "WxMpNewsServiceImpl.java:53"
         ],
         "scene": [
           "mina/pages/news/article/article.js:76",
-          "ArticleServiceImpl.java:592"
+          "ArticleServiceImpl.java:697"
         ]
       },
       "links": [
@@ -1044,7 +1046,7 @@
         ],
         "id": [
           "mina/pages/question/questStart/questStart.js:50",
-          "homeIconOtherParams.js:64",
+          "homeIconOtherParams.js:70",
           "HomeIconEnum.java:57",
           "SystemMessageTypeEnum.java:47"
         ],
@@ -1063,14 +1065,14 @@
           "params": [
             "id"
           ],
-          "source": "homeIconOtherParams.js:64"
+          "source": "homeIconOtherParams.js:70"
         },
         {
           "params": [
             "type",
             "id"
           ],
-          "source": "homeIconOtherParams.js:154",
+          "source": "homeIconOtherParams.js:160",
           "fixed": {
             "type": "9"
           },
@@ -1097,7 +1099,7 @@
         ],
         "callerSources": {
           "type": [
-            "homeIconOtherParams.js:154",
+            "homeIconOtherParams.js:160",
             "HomeIconEnum.java:115",
             "SystemMessageTypeEnum.java:54",
             "mina/components/article/jump-question-card/jump-question-card.js:14",
@@ -1106,7 +1108,7 @@
             "mina/package-approval/pages/myTask/myTask.js:284",
             "mina/pages/activity/detail/activityDetail.js:566",
             "mina/pages/activity/detail/activityDetail.js:570",
-            "mina/pages/activity/detail/activityDetail.js:1856"
+            "mina/pages/activity/detail/activityDetail.js:1863"
           ]
         },
         "incoming": [
@@ -1116,7 +1118,7 @@
           "mina/package-approval/pages/myTask/myTask.js:284",
           "mina/pages/activity/detail/activityDetail.js:566",
           "mina/pages/activity/detail/activityDetail.js:570",
-          "mina/pages/activity/detail/activityDetail.js:1856",
+          "mina/pages/activity/detail/activityDetail.js:1863",
           "mina/pages/home/home.js:884",
           "mina/pages/home/home.js:888",
           "mina/pages/question/questStart/questStart.js:117",
@@ -1324,12 +1326,12 @@
       "params": {
         "orientation": [
           "mina/pages/web/web.js:58",
-          "homeIconOtherParams.js:132",
+          "homeIconOtherParams.js:138",
           "SystemMessageTypeEnum.java:306"
         ],
         "webUrl": [
           "mina/pages/web/web.js:62",
-          "homeIconOtherParams.js:132",
+          "homeIconOtherParams.js:138",
           "SystemMessageTypeEnum.java:306"
         ],
         "title": [
@@ -1343,7 +1345,7 @@
             "webUrl",
             "orientation"
           ],
-          "source": "homeIconOtherParams.js:132"
+          "source": "homeIconOtherParams.js:138"
         },
         {
           "params": [],
@@ -1572,7 +1574,7 @@
       "links": [
         {
           "params": [],
-          "source": "homeIconOtherParams.js:226"
+          "source": "homeIconOtherParams.js:232"
         }
       ],
       "appLine": 32,
@@ -1609,7 +1611,7 @@
         "id": [
           "mina/package-race/pages/raceDetail/raceDetail.js:32",
           "knowledgeRaceList.vue:254",
-          "homeIconOtherParams.js:225",
+          "homeIconOtherParams.js:231",
           "ActivityWxacodeServiceImpl.java:311",
           "HomeIconEnum.java:296"
         ],
@@ -1622,7 +1624,7 @@
           "params": [
             "id"
           ],
-          "source": "homeIconOtherParams.js:225"
+          "source": "homeIconOtherParams.js:231"
         }
       ],
       "appLine": 33,
@@ -1810,7 +1812,7 @@
         "id": [
           "mina/package-daily/pages/dailyDetail/dailyDetail.js:25",
           "questionList.vue:259",
-          "homeIconOtherParams.js:229",
+          "homeIconOtherParams.js:235",
           "ActivityWxacodeServiceImpl.java:324",
           "HomeIconEnum.java:344"
         ]
@@ -1820,7 +1822,7 @@
           "params": [
             "id"
           ],
-          "source": "homeIconOtherParams.js:229"
+          "source": "homeIconOtherParams.js:235"
         }
       ],
       "appLine": 41,
@@ -2002,7 +2004,7 @@
         ],
         "id": [
           "mina/package-exhibition/pages/exhibitionDetail/exhibitionDetail.js:54",
-          "homeIconOtherParams.js:219",
+          "homeIconOtherParams.js:225",
           "HomeIconEnum.java:256",
           "SystemMessageTypeEnum.java:186"
         ],
@@ -2024,7 +2026,7 @@
           "params": [
             "id"
           ],
-          "source": "homeIconOtherParams.js:219"
+          "source": "homeIconOtherParams.js:225"
         }
       ],
       "appLine": 50,
@@ -2583,7 +2585,7 @@
       "links": [
         {
           "params": [],
-          "source": "homeIconLinkTypes.js:544"
+          "source": "homeIconLinkTypes.js:545"
         }
       ],
       "appLine": 70,
@@ -2712,7 +2714,7 @@
           "mina/package-aboutUsers/pages/memberOfferApply/memberOfferApply.js:298",
           "mina/package-approval/pages/applyTodo/applyTodo.js:396",
           "mina/package-home/pages/branchShow/branchShow.js:222",
-          "mina/package-member/pages/memberPay/memberPay.js:583",
+          "mina/package-member/pages/memberPay/memberPay.js:590",
           "mina/package-member/pages/mychamber/mychamber.js:516",
           "mina/package-member/pages/preface/preface.js:330",
           "mina/pages/mine/mine.js:559",
@@ -2923,11 +2925,11 @@
         ],
         "scene": [
           "mina/package-mine/pages/myCard/myCard.js:111",
-          "MemberCardServiceImpl.java:230"
+          "MemberCardServiceImpl.java:236"
         ],
         "userId": [
           "mina/package-mine/pages/myCard/myCard.js:114",
-          "MemberCardServiceImpl.java:230",
+          "MemberCardServiceImpl.java:236",
           "UserWxAcodeServiceImpl.java:72"
         ],
         "memberId": [
@@ -3381,7 +3383,7 @@
       "params": {
         "companyId": [
           "mina/package-mine/pages/companyCard/companyCard.js:40",
-          "MemberCardServiceImpl.java:233"
+          "MemberCardServiceImpl.java:239"
         ],
         "memberId": [
           "mina/package-mine/pages/companyCard/companyCard.js:40"
@@ -3394,7 +3396,7 @@
         ],
         "scene": [
           "mina/package-mine/pages/companyCard/companyCard.js:41",
-          "MemberCardServiceImpl.java:233"
+          "MemberCardServiceImpl.java:239"
         ]
       },
       "links": [
@@ -3603,10 +3605,10 @@
           "mina/package-mine/pages/myPayRecord/myPayRecord.js:54"
         ],
         "incoming": [
-          "mina/package-aboutUsers/pages/changeApplyPay/changeApplyPay.js:121",
+          "mina/package-aboutUsers/pages/changeApplyPay/changeApplyPay.js:128",
           "mina/package-member/pages/memberPay/memberPay.js:461",
-          "mina/package-member/pages/memberPay/memberPay.js:516",
-          "mina/package-member/pages/mychamber/mychamber.js:1415",
+          "mina/package-member/pages/memberPay/memberPay.js:523",
+          "mina/package-member/pages/mychamber/mychamber.js:1422",
           "mina/package-member/pages/preface/preface.js:198",
           "mina/package-project/pages/declareFee/declareFee.js:95",
           "mina/pages/mine/mine.js:689"
@@ -4170,7 +4172,7 @@
         ],
         "typeId": [
           "mina/package-mine/pages/editPractice/editPractice.js:98",
-          "homeIconOtherParams.js:274"
+          "homeIconOtherParams.js:280"
         ],
         "mode": [
           "mina/package-mine/pages/editPractice/editPractice.js:98"
@@ -4190,11 +4192,11 @@
           "params": [
             "typeId"
           ],
-          "source": "homeIconOtherParams.js:274"
+          "source": "homeIconOtherParams.js:280"
         },
         {
           "params": [],
-          "source": "homeIconOtherParams.js:274"
+          "source": "homeIconOtherParams.js:280"
         },
         {
           "params": [
@@ -4683,7 +4685,7 @@
         "evidence": [
           "mina/package-activity/pages/activitySenior/activitySenior.js:68",
           "mina/package-activity/pages/activitySenior/activitySenior.js:84",
-          "mina/utils/activity.js:271",
+          "mina/utils/activity.js:335",
           "mina/utils/activityEntry.js:29",
           "mina/package-activity/pages/activitySenior/activitySenior.js:19",
           "mina/behaviors/activityCore.js:296",
@@ -4858,46 +4860,46 @@
       "iconTypes": [],
       "params": {
         "title": [
-          "mina/package-activity/pages/sign/activitySign.js:49"
+          "mina/package-activity/pages/sign/activitySign.js:51"
         ],
         "id": [
-          "mina/package-activity/pages/sign/activitySign.js:52"
+          "mina/package-activity/pages/sign/activitySign.js:54"
         ],
         "signUserId": [
-          "mina/package-activity/pages/sign/activitySign.js:52"
+          "mina/package-activity/pages/sign/activitySign.js:54"
         ],
         "isLive": [
-          "mina/package-activity/pages/sign/activitySign.js:52"
+          "mina/package-activity/pages/sign/activitySign.js:54"
         ],
         "type": [
-          "mina/package-activity/pages/sign/activitySign.js:52"
+          "mina/package-activity/pages/sign/activitySign.js:54"
         ],
         "single": [
-          "mina/package-activity/pages/sign/activitySign.js:53"
+          "mina/package-activity/pages/sign/activitySign.js:55"
         ],
         "outTradeNo": [
-          "mina/package-activity/pages/sign/activitySign.js:53"
+          "mina/package-activity/pages/sign/activitySign.js:55"
         ],
         "codeId": [
-          "mina/package-activity/pages/sign/activitySign.js:53"
+          "mina/package-activity/pages/sign/activitySign.js:55"
         ],
         "needJumpTicket": [
-          "mina/package-activity/pages/sign/activitySign.js:53"
+          "mina/package-activity/pages/sign/activitySign.js:55"
         ],
         "suId": [
-          "mina/package-activity/pages/sign/activitySign.js:54"
+          "mina/package-activity/pages/sign/activitySign.js:56"
         ],
         "shareUserId": [
-          "mina/package-activity/pages/sign/activitySign.js:54"
+          "mina/package-activity/pages/sign/activitySign.js:56"
         ],
         "actUserSignUpId": [
-          "mina/package-activity/pages/sign/activitySign.js:54"
+          "mina/package-activity/pages/sign/activitySign.js:56"
         ],
         "companyPre": [
-          "mina/package-activity/pages/sign/activitySign.js:55"
+          "mina/package-activity/pages/sign/activitySign.js:57"
         ],
         "companyId": [
-          "mina/package-activity/pages/sign/activitySign.js:55"
+          "mina/package-activity/pages/sign/activitySign.js:57"
         ]
       },
       "links": [],
@@ -4911,21 +4913,24 @@
         "group": "observed",
         "reason": "id 是报名事项编号，suId 是提交时必需的报名配置编号，type 默认为活动。预报名和修改报名需对应记录。",
         "evidence": [
-          "mina/package-activity/pages/sign/activitySign.js:48",
-          "mina/package-activity/pages/sign/activitySign.js:119",
+          "mina/package-activity/pages/sign/activitySign.js:50",
+          "mina/package-activity/pages/sign/activitySign.js:136",
           "mina/pages/activity/detail/activityDetail.js:863",
-          "mina/package-activity/pages/sign/activitySign.js:428"
+          "mina/package-activity/pages/sign/activitySign.js:467"
         ],
         "incoming": [
-          "mina/behaviors/activityCore.js:752",
-          "mina/behaviors/activityCore.js:767",
-          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:55",
-          "mina/package-activity/pages/mySignList/mySignList.js:487",
+          "mina/behaviors/activityCore.js:759",
+          "mina/behaviors/activityCore.js:774",
+          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:59",
+          "mina/package-activity/pages/mySignList/mySignList.js:384",
+          "mina/package-activity/pages/mySignList/mySignList.js:513",
           "mina/package-exhibition/pages/exhibitionDetail/exhibitionDetail.js:213",
-          "mina/package-training/pages/content/content.js:441",
-          "mina/package-training/pages/examDetail/examDetail.js:374",
+          "mina/package-training/pages/content/content.js:503",
+          "mina/package-training/pages/content/content.js:521",
+          "mina/package-training/pages/examDetail/examDetail.js:436",
+          "mina/package-training/pages/examDetail/examDetail.js:454",
           "mina/pages/activity/detail/activityDetail.js:867",
-          "mina/pages/activity/detail/activityDetail.js:1112"
+          "mina/pages/activity/detail/activityDetail.js:1119"
         ],
         "added": [
           "id",
@@ -5016,7 +5021,7 @@
           "params": [
             "id"
           ],
-          "source": "mina/pages/activity/detail/activityDetail.js:1665"
+          "source": "mina/pages/activity/detail/activityDetail.js:1672"
         }
       ],
       "appLine": 122,
@@ -5032,7 +5037,7 @@
           "mina/package-activity/pages/signList/signList.js:94"
         ],
         "incoming": [
-          "mina/pages/activity/detail/activityDetail.js:1665",
+          "mina/pages/activity/detail/activityDetail.js:1672",
           "mina/utils/activityEntries.js:180"
         ]
       },
@@ -5065,7 +5070,7 @@
           "params": [
             "suId"
           ],
-          "source": "mina/pages/activity/detail/activityDetail.js:1672"
+          "source": "mina/pages/activity/detail/activityDetail.js:1679"
         }
       ],
       "appLine": 123,
@@ -5081,7 +5086,7 @@
           "mina/package-activity/pages/activityExpertList/activityExpertList.js:31"
         ],
         "incoming": [
-          "mina/pages/activity/detail/activityDetail.js:1672",
+          "mina/pages/activity/detail/activityDetail.js:1679",
           "mina/utils/activityEntries.js:176"
         ]
       },
@@ -5114,7 +5119,7 @@
           "params": [
             "id"
           ],
-          "source": "mina/pages/activity/detail/activityDetail.js:1693"
+          "source": "mina/pages/activity/detail/activityDetail.js:1700"
         }
       ],
       "appLine": 124,
@@ -5130,7 +5135,7 @@
           "mina/package-activity/pages/donateList/donateList.js:103"
         ],
         "incoming": [
-          "mina/pages/activity/detail/activityDetail.js:1693",
+          "mina/pages/activity/detail/activityDetail.js:1700",
           "mina/utils/activityEntries.js:182"
         ]
       },
@@ -5261,7 +5266,7 @@
           "mina/package-activity/pages/pass/pass.js:39"
         ],
         "incoming": [
-          "mina/behaviors/activityCore.js:997",
+          "mina/behaviors/activityCore.js:1004",
           "mina/components/activity/activity-btn/activity-btn.js:150",
           "mina/package-activity/pages/activitySenior/activitySenior.js:549",
           "mina/pages/activity/detail/activityDetail.js:450",
@@ -5383,7 +5388,7 @@
         ],
         "incoming": [
           "mina/package-activity/pages/donateList/donateList.js:90",
-          "mina/pages/activity/detail/activityDetail.js:1718"
+          "mina/pages/activity/detail/activityDetail.js:1725"
         ],
         "via": {
           "id": "P087",
@@ -5415,49 +5420,61 @@
       "iconTypes": [],
       "params": {
         "id": [
-          "mina/package-activity/pages/multSign/multSign.js:160"
+          "mina/package-activity/pages/multSign/multSign.js:170"
         ],
         "signUserId": [
-          "mina/package-activity/pages/multSign/multSign.js:160"
+          "mina/package-activity/pages/multSign/multSign.js:170"
         ],
         "isLive": [
-          "mina/package-activity/pages/multSign/multSign.js:160"
+          "mina/package-activity/pages/multSign/multSign.js:170"
         ],
         "single": [
-          "mina/package-activity/pages/multSign/multSign.js:160"
+          "mina/package-activity/pages/multSign/multSign.js:170"
         ],
         "type": [
-          "mina/package-activity/pages/multSign/multSign.js:160"
+          "mina/package-activity/pages/multSign/multSign.js:170"
         ],
         "codeId": [
-          "mina/package-activity/pages/multSign/multSign.js:161"
+          "mina/package-activity/pages/multSign/multSign.js:171"
         ],
         "needJumpTicket": [
-          "mina/package-activity/pages/multSign/multSign.js:161"
+          "mina/package-activity/pages/multSign/multSign.js:171"
         ],
         "suId": [
-          "mina/package-activity/pages/multSign/multSign.js:161"
+          "mina/package-activity/pages/multSign/multSign.js:171"
         ],
         "canCodeBuy": [
-          "mina/package-activity/pages/multSign/multSign.js:162"
+          "mina/package-activity/pages/multSign/multSign.js:172"
         ],
         "shareUserId": [
-          "mina/package-activity/pages/multSign/multSign.js:162"
+          "mina/package-activity/pages/multSign/multSign.js:172"
         ],
         "requestId": [
-          "mina/package-activity/pages/multSign/multSign.js:162"
+          "mina/package-activity/pages/multSign/multSign.js:172"
         ],
         "feeId": [
-          "mina/package-activity/pages/multSign/multSign.js:163"
+          "mina/package-activity/pages/multSign/multSign.js:173"
         ],
         "directCompany": [
-          "mina/package-activity/pages/multSign/multSign.js:163"
+          "mina/package-activity/pages/multSign/multSign.js:173"
         ],
         "orgId": [
-          "mina/package-activity/pages/multSign/multSign.js:163"
+          "mina/package-activity/pages/multSign/multSign.js:173"
         ]
       },
       "links": [
+        {
+          "params": [
+            "id",
+            "type",
+            "suId",
+            "directCompany"
+          ],
+          "source": "mina/package-activity/pages/mySignList/mySignList.js:188",
+          "fixed": {
+            "directCompany": "1"
+          }
+        },
         {
           "params": [
             "id",
@@ -5480,20 +5497,23 @@
         "group": "unobserved",
         "reason": "id 是报名事项编号，type 省略时为活动。培训、考试、展会和继续教育按对应报名入口传参。",
         "evidence": [
-          "mina/package-activity/pages/multSign/multSign.js:155",
-          "mina/package-activity/pages/multSign/multSign.js:229"
+          "mina/package-activity/pages/multSign/multSign.js:165",
+          "mina/package-activity/pages/multSign/multSign.js:239"
         ],
         "incoming": [
-          "mina/behaviors/activityCore.js:755",
-          "mina/behaviors/activityCore.js:776",
-          "mina/package-activity/pages/mySignList/mySignList.js:491",
+          "mina/behaviors/activityCore.js:762",
+          "mina/behaviors/activityCore.js:783",
+          "mina/package-activity/pages/mySignList/mySignList.js:188",
+          "mina/package-activity/pages/mySignList/mySignList.js:517",
           "mina/package-exhibition/pages/exhibitionDetail/exhibitionDetail.js:217",
-          "mina/package-training/pages/content/content.js:445",
+          "mina/package-training/pages/content/content.js:507",
+          "mina/package-training/pages/content/content.js:532",
           "mina/package-training/pages/continueEducation/educationDetail/educationDetail.js:267",
           "mina/package-training/pages/continueEducation/packageDetail/packageDetail.js:111",
-          "mina/package-training/pages/examDetail/examDetail.js:378",
+          "mina/package-training/pages/examDetail/examDetail.js:440",
+          "mina/package-training/pages/examDetail/examDetail.js:465",
           "mina/pages/activity/detail/activityDetail.js:878",
-          "mina/pages/activity/detail/activityDetail.js:1117"
+          "mina/pages/activity/detail/activityDetail.js:1124"
         ],
         "added": [
           "id",
@@ -5615,12 +5635,12 @@
         "evidence": [
           "mina/package-activity/pages/importSign/importSign.js:33",
           "mina/package-activity/pages/importSign/importSign.js:50",
-          "mina/package-activity/pages/multSign/multSign.js:840",
+          "mina/package-activity/pages/multSign/multSign.js:895",
           "mina/package-activity/pages/importSignList/importSignList.js:209",
           "mina/package-activity/pages/importSign/importSign.js:187"
         ],
         "incoming": [
-          "mina/package-activity/pages/multSign/multSign.js:864"
+          "mina/package-activity/pages/multSign/multSign.js:919"
         ],
         "via": {
           "id": "P092",
@@ -5791,67 +5811,67 @@
       "iconTypes": [],
       "params": {
         "id": [
-          "mina/package-activity/pages/signInfo/signInfo.js:49"
+          "mina/package-activity/pages/signInfo/signInfo.js:52"
         ],
         "isLive": [
-          "mina/package-activity/pages/signInfo/signInfo.js:49"
+          "mina/package-activity/pages/signInfo/signInfo.js:52"
         ],
         "signType": [
-          "mina/package-activity/pages/signInfo/signInfo.js:49"
+          "mina/package-activity/pages/signInfo/signInfo.js:52"
         ],
         "formId": [
-          "mina/package-activity/pages/signInfo/signInfo.js:49"
+          "mina/package-activity/pages/signInfo/signInfo.js:52"
         ],
         "single": [
-          "mina/package-activity/pages/signInfo/signInfo.js:50"
+          "mina/package-activity/pages/signInfo/signInfo.js:53"
         ],
         "type": [
-          "mina/package-activity/pages/signInfo/signInfo.js:50"
+          "mina/package-activity/pages/signInfo/signInfo.js:53"
         ],
         "codeId": [
-          "mina/package-activity/pages/signInfo/signInfo.js:50"
+          "mina/package-activity/pages/signInfo/signInfo.js:53"
         ],
         "needJumpTicket": [
-          "mina/package-activity/pages/signInfo/signInfo.js:50"
+          "mina/package-activity/pages/signInfo/signInfo.js:53"
         ],
         "suId": [
-          "mina/package-activity/pages/signInfo/signInfo.js:51"
+          "mina/package-activity/pages/signInfo/signInfo.js:54"
         ],
         "canCodeBuy": [
-          "mina/package-activity/pages/signInfo/signInfo.js:51"
+          "mina/package-activity/pages/signInfo/signInfo.js:54"
         ],
         "shareUserId": [
-          "mina/package-activity/pages/signInfo/signInfo.js:51"
+          "mina/package-activity/pages/signInfo/signInfo.js:54"
         ],
         "openDiscount": [
-          "mina/package-activity/pages/signInfo/signInfo.js:51"
+          "mina/package-activity/pages/signInfo/signInfo.js:54"
         ],
         "signUpCount": [
-          "mina/package-activity/pages/signInfo/signInfo.js:52"
+          "mina/package-activity/pages/signInfo/signInfo.js:55"
         ],
         "usedVoucherIds": [
-          "mina/package-activity/pages/signInfo/signInfo.js:52"
+          "mina/package-activity/pages/signInfo/signInfo.js:55"
         ],
         "companyPreAdmin": [
-          "mina/package-activity/pages/signInfo/signInfo.js:52"
+          "mina/package-activity/pages/signInfo/signInfo.js:55"
         ],
         "companyId": [
-          "mina/package-activity/pages/signInfo/signInfo.js:52"
+          "mina/package-activity/pages/signInfo/signInfo.js:55"
         ],
         "companyPreEdit": [
-          "mina/package-activity/pages/signInfo/signInfo.js:53"
+          "mina/package-activity/pages/signInfo/signInfo.js:56"
         ],
         "preId": [
-          "mina/package-activity/pages/signInfo/signInfo.js:53"
+          "mina/package-activity/pages/signInfo/signInfo.js:56"
         ],
         "signUpUserId": [
-          "mina/package-activity/pages/signInfo/signInfo.js:53"
+          "mina/package-activity/pages/signInfo/signInfo.js:56"
         ],
         "directCompany": [
-          "mina/package-activity/pages/signInfo/signInfo.js:53"
+          "mina/package-activity/pages/signInfo/signInfo.js:56"
         ],
         "prefillSelf": [
-          "mina/package-activity/pages/signInfo/signInfo.js:53"
+          "mina/package-activity/pages/signInfo/signInfo.js:56"
         ]
       },
       "links": [
@@ -5869,9 +5889,8 @@
             "signUpUserId",
             "companyId"
           ],
-          "source": "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:154",
+          "source": "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:193",
           "fixed": {
-            "type": "1",
             "signType": "3",
             "companyPreAdmin": "1",
             "companyPreEdit": "1"
@@ -5888,9 +5907,8 @@
             "companyPreAdmin",
             "companyId"
           ],
-          "source": "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:197",
+          "source": "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:236",
           "fixed": {
-            "type": "1",
             "signType": "3",
             "companyPreAdmin": "1"
           }
@@ -5902,16 +5920,16 @@
         "group": "unobserved",
         "reason": "人员数据需由多人报名或单位预报名页传入和接收，单独打开无法把人员加入原名单。",
         "evidence": [
-          "mina/package-activity/pages/signInfo/signInfo.js:47",
-          "mina/package-activity/pages/signInfo/signInfo.js:184",
-          "mina/package-activity/pages/multSign/multSign.js:239",
-          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:151",
-          "mina/package-activity/pages/signInfo/signInfo.js:567"
+          "mina/package-activity/pages/signInfo/signInfo.js:50",
+          "mina/package-activity/pages/signInfo/signInfo.js:188",
+          "mina/package-activity/pages/multSign/multSign.js:249",
+          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:190",
+          "mina/package-activity/pages/signInfo/signInfo.js:578"
         ],
         "incoming": [
-          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:154",
-          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:197",
-          "mina/package-activity/pages/multSign/multSign.js:1044"
+          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:193",
+          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:236",
+          "mina/package-activity/pages/multSign/multSign.js:1099"
         ],
         "via": {
           "id": "P092",
@@ -6070,19 +6088,19 @@
         "evidence": [
           "mina/package-activity/pages/signFee/signFee.js:92",
           "mina/package-activity/pages/signFee/signFee.js:191",
-          "mina/package-activity/pages/signFee/signFee.js:203",
-          "mina/package-training/pages/examDetail/examDetail.js:120",
-          "mina/package-activity/pages/multSign/multSign.js:1044",
-          "mina/package-activity/pages/signFee/signFee.js:609"
+          "mina/package-activity/pages/signFee/signFee.js:227",
+          "mina/package-training/pages/examDetail/examDetail.js:121",
+          "mina/package-activity/pages/multSign/multSign.js:1099",
+          "mina/package-activity/pages/signFee/signFee.js:642"
         ],
         "incoming": [
           "mina/package-activity/pages/importSignList/importSignList.js:197",
-          "mina/package-activity/pages/multSign/multSign.js:1157",
-          "mina/package-activity/pages/sign/activitySign.js:361",
-          "mina/package-activity/pages/signInfo/signInfo.js:558",
-          "mina/package-activity/pages/signInfo/signInfo.js:574",
-          "mina/package-training/pages/content/content.js:259",
-          "mina/package-training/pages/examDetail/examDetail.js:122"
+          "mina/package-activity/pages/multSign/multSign.js:1212",
+          "mina/package-activity/pages/sign/activitySign.js:396",
+          "mina/package-activity/pages/signInfo/signInfo.js:569",
+          "mina/package-activity/pages/signInfo/signInfo.js:585",
+          "mina/package-training/pages/content/content.js:273",
+          "mina/package-training/pages/examDetail/examDetail.js:123"
         ],
         "via": {
           "id": "P092",
@@ -6213,10 +6231,10 @@
       "iconTypes": [],
       "params": {
         "type": [
-          "mina/package-activity/pages/mySignList/mySignList.js:53"
+          "mina/package-activity/pages/mySignList/mySignList.js:58"
         ],
         "id": [
-          "mina/package-activity/pages/mySignList/mySignList.js:55"
+          "mina/package-activity/pages/mySignList/mySignList.js:60"
         ]
       },
       "links": [
@@ -6231,17 +6249,7 @@
             "id",
             "type"
           ],
-          "source": "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:323",
-          "fixed": {
-            "type": "1"
-          }
-        },
-        {
-          "params": [
-            "id",
-            "type"
-          ],
-          "source": "mina/package-activity/pages/multSign/multSign.js:1339"
+          "source": "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:370"
         },
         {
           "params": [
@@ -6258,7 +6266,7 @@
             "id",
             "type"
           ],
-          "source": "mina/package-training/pages/content/content.js:462",
+          "source": "mina/package-training/pages/content/content.js:558",
           "fixed": {
             "type": "2"
           }
@@ -6278,7 +6286,7 @@
             "id",
             "type"
           ],
-          "source": "mina/package-training/pages/examDetail/examDetail.js:155",
+          "source": "mina/package-training/pages/examDetail/examDetail.js:156",
           "fixed": {
             "type": "3"
           }
@@ -6293,21 +6301,21 @@
         "group": "observed",
         "reason": "按事项编号和扫码人查询我的报名，type 默认活动。重报按钮还依赖详情页状态。",
         "evidence": [
-          "mina/package-activity/pages/mySignList/mySignList.js:52",
-          "mina/package-activity/pages/mySignList/mySignList.js:94"
+          "mina/package-activity/pages/mySignList/mySignList.js:57",
+          "mina/package-activity/pages/mySignList/mySignList.js:89"
         ],
         "incoming": [
           "mina/components/activity/activity-btn/activity-btn.js:142",
           "mina/package-activity/pages/activitySenior/activitySenior.js:510",
-          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:323",
-          "mina/package-activity/pages/multSign/multSign.js:1339",
-          "mina/package-activity/pages/signFee/signFee.js:1148",
+          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:370",
+          "mina/package-activity/pages/multSign/multSign.js:1394",
+          "mina/package-activity/pages/signFee/signFee.js:1189",
           "mina/package-exhibition/pages/exhibitionDetail/exhibitionDetail.js:234",
-          "mina/package-training/pages/content/content.js:462",
+          "mina/package-training/pages/content/content.js:558",
           "mina/package-training/pages/continueEducation/educationDetail/educationDetail.js:301",
           "mina/package-training/pages/continueEducation/educationSignUpPay/educationSignUpPay.js:120",
-          "mina/package-training/pages/examDetail/examDetail.js:155",
-          "mina/pages/activity/detail/activityDetail.js:1777",
+          "mina/package-training/pages/examDetail/examDetail.js:156",
+          "mina/pages/activity/detail/activityDetail.js:1784",
           "mina/utils/activityEntries.js:163"
         ],
         "added": [
@@ -6446,7 +6454,7 @@
             "resourceLink",
             "tit"
           ],
-          "source": "mina/pages/activity/detail/activityDetail.js:1348"
+          "source": "mina/pages/activity/detail/activityDetail.js:1355"
         }
       ],
       "appLine": 137,
@@ -6463,7 +6471,7 @@
           "mina/package-activity/pages/resourceGroup/resourceGroup.js:34"
         ],
         "incoming": [
-          "mina/pages/activity/detail/activityDetail.js:1348"
+          "mina/pages/activity/detail/activityDetail.js:1355"
         ],
         "added": [
           "id",
@@ -6538,7 +6546,7 @@
           "mina/package-activity/pages/signDetail/signDetail.wxml:3"
         ],
         "incoming": [
-          "mina/package-activity/pages/mySignList/mySignList.js:566"
+          "mina/package-activity/pages/mySignList/mySignList.js:592"
         ],
         "added": [
           "userId",
@@ -6641,7 +6649,7 @@
         ],
         "albumId": [
           "mina/package-activity/pages/photoLive/photoLive.js:42",
-          "homeIconOtherParams.js:61",
+          "homeIconOtherParams.js:67",
           "HomeIconEnum.java:301"
         ],
         "title": [
@@ -6653,7 +6661,7 @@
           "params": [
             "albumId"
           ],
-          "source": "homeIconOtherParams.js:61"
+          "source": "homeIconOtherParams.js:67"
         },
         {
           "params": [
@@ -6667,7 +6675,7 @@
             "activityId",
             "albumId"
           ],
-          "source": "mina/pages/activity/detail/activityDetail.js:1875"
+          "source": "mina/pages/activity/detail/activityDetail.js:1882"
         }
       ],
       "appLine": 140,
@@ -6684,7 +6692,7 @@
         ],
         "incoming": [
           "mina/package-album/pages/albumList/albumList.js:313",
-          "mina/pages/activity/detail/activityDetail.js:1875"
+          "mina/pages/activity/detail/activityDetail.js:1882"
         ],
         "added": [
           "activityId",
@@ -6748,7 +6756,7 @@
             "subjectId",
             "invoice"
           ],
-          "source": "mina/package-activity/pages/mySignList/mySignList.js:274"
+          "source": "mina/package-activity/pages/mySignList/mySignList.js:292"
         }
       ],
       "appLine": 141,
@@ -6763,10 +6771,10 @@
           "mina/package-activity/pages/invoiceInfo/invoiceInfo.js:78",
           "mina/package-activity/pages/invoiceInfo/invoiceInfo.js:122",
           "mina/package-mine/pages/myPayRecord/myPayRecord.js:348",
-          "mina/package-activity/pages/mySignList/mySignList.js:274"
+          "mina/package-activity/pages/mySignList/mySignList.js:292"
         ],
         "incoming": [
-          "mina/package-activity/pages/mySignList/mySignList.js:274",
+          "mina/package-activity/pages/mySignList/mySignList.js:292",
           "mina/package-mine/pages/myPayRecord/myPayRecord.js:354"
         ],
         "alternatives": [
@@ -6861,7 +6869,7 @@
             "suId",
             "id"
           ],
-          "source": "mina/pages/activity/detail/activityDetail.js:1594"
+          "source": "mina/pages/activity/detail/activityDetail.js:1601"
         }
       ],
       "appLine": 143,
@@ -6876,7 +6884,7 @@
           "mina/package-activity/pages/gameMatch/gameMatch.js:25"
         ],
         "incoming": [
-          "mina/pages/activity/detail/activityDetail.js:1594",
+          "mina/pages/activity/detail/activityDetail.js:1601",
           "mina/utils/activityEntries.js:193"
         ],
         "added": [
@@ -6921,7 +6929,7 @@
             "suId",
             "id"
           ],
-          "source": "mina/pages/activity/detail/activityDetail.js:1602"
+          "source": "mina/pages/activity/detail/activityDetail.js:1609"
         }
       ],
       "appLine": 144,
@@ -6936,7 +6944,7 @@
           "mina/package-activity/pages/gameRank/gameRank.js:18"
         ],
         "incoming": [
-          "mina/pages/activity/detail/activityDetail.js:1602"
+          "mina/pages/activity/detail/activityDetail.js:1609"
         ],
         "added": [
           "suId",
@@ -7092,7 +7100,7 @@
           "mina/package-activity/pages/afterFee/afterFee.js:40"
         ],
         "incoming": [
-          "mina/package-activity/pages/mySignList/mySignList.js:379"
+          "mina/package-activity/pages/mySignList/mySignList.js:405"
         ],
         "added": [
           "requestId",
@@ -7117,20 +7125,27 @@
       "title": "单位报名",
       "domain": "活动报名与现场服务",
       "summary": "查询单位预报名待审人员，支持驳回、批量提交与线下订单处理。",
-      "aliases": [],
+      "aliases": [
+        "活动单位报名",
+        "培训单位报名",
+        "考试单位报名"
+      ],
       "iconTypes": [],
       "params": {
         "id": [
-          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:48"
+          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:51"
         ],
         "suId": [
-          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:48"
+          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:51"
         ],
         "companyId": [
-          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:48"
+          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:51"
         ],
         "orgId": [
-          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:48"
+          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:51"
+        ],
+        "type": [
+          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:51"
         ]
       },
       "links": [
@@ -7138,9 +7153,34 @@
           "params": [
             "id",
             "suId",
+            "type",
             "companyId"
           ],
-          "source": "mina/package-activity/pages/mySignList/mySignList.js:157"
+          "source": "mina/package-activity/pages/mySignList/mySignList.js:167"
+        },
+        {
+          "params": [
+            "id",
+            "suId",
+            "type",
+            "companyId"
+          ],
+          "source": "mina/package-training/pages/content/content.js:542",
+          "fixed": {
+            "type": "2"
+          }
+        },
+        {
+          "params": [
+            "id",
+            "suId",
+            "type",
+            "companyId"
+          ],
+          "source": "mina/package-training/pages/examDetail/examDetail.js:475",
+          "fixed": {
+            "type": "3"
+          }
         },
         {
           "params": [
@@ -7160,26 +7200,34 @@
       "entryReview": {
         "mode": "required",
         "group": "unobserved",
-        "reason": "活动编号和报名配置编号都需要。当前账号缺少单位管理权限时会转到报名页。",
+        "reason": "需事项编号 id 和对应的报名配置编号 suId。type 省略或为 1 时是活动，2 为培训，3 为考试。当前账号缺少单位管理权限时会转到报名页。",
         "evidence": [
-          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:47",
-          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:71"
+          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:50",
+          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:76",
+          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:53",
+          "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:52",
+          "mina/package-training/pages/content/content.js:542",
+          "mina/package-training/pages/examDetail/examDetail.js:475"
         ],
         "incoming": [
-          "mina/behaviors/activityCore.js:786",
-          "mina/package-activity/pages/mySignList/mySignList.js:157",
+          "mina/behaviors/activityCore.js:793",
+          "mina/package-activity/pages/mySignList/mySignList.js:167",
+          "mina/package-training/pages/content/content.js:542",
+          "mina/package-training/pages/examDetail/examDetail.js:475",
           "mina/pages/activity/detail/activityDetail.js:891"
         ],
         "added": [
           "id",
           "suId",
           "companyId",
-          "orgId"
+          "orgId",
+          "type"
         ]
       },
       "optional": [
         "companyId",
-        "orgId"
+        "orgId",
+        "type"
       ],
       "lookup": {
         "mode": "name",
@@ -7187,7 +7235,33 @@
         "name": "title",
         "key": "id",
         "resolver": "activity"
-      }
+      },
+      "selectors": [
+        {
+          "names": [
+            "活动单位报名"
+          ],
+          "fields": {
+            "type": "1"
+          }
+        },
+        {
+          "names": [
+            "培训单位报名"
+          ],
+          "fields": {
+            "type": "2"
+          }
+        },
+        {
+          "names": [
+            "考试单位报名"
+          ],
+          "fields": {
+            "type": "3"
+          }
+        }
+      ]
     },
     {
       "id": "P112",
@@ -7812,20 +7886,20 @@
         ],
         "type": [
           "mina/package-question/pages/questionList/questionList.js:35",
-          "homeIconOtherParams.js:155",
+          "homeIconOtherParams.js:161",
           "HomeIconEnum.java:111"
         ]
       },
       "links": [
         {
           "params": [],
-          "source": "homeIconOtherParams.js:65"
+          "source": "homeIconOtherParams.js:71"
         },
         {
           "params": [
             "type"
           ],
-          "source": "homeIconOtherParams.js:155",
+          "source": "homeIconOtherParams.js:161",
           "fixed": {
             "type": "4"
           },
@@ -7835,7 +7909,7 @@
           "params": [
             "type"
           ],
-          "source": "homeIconOtherParams.js:159",
+          "source": "homeIconOtherParams.js:165",
           "fixed": {
             "type": "7"
           },
@@ -7845,7 +7919,7 @@
           "params": [
             "type"
           ],
-          "source": "homeIconOtherParams.js:208",
+          "source": "homeIconOtherParams.js:214",
           "fixed": {
             "type": "6"
           },
@@ -7894,7 +7968,7 @@
       "links": [
         {
           "params": [],
-          "source": "homeIconOtherParams.js:198"
+          "source": "homeIconOtherParams.js:204"
         },
         {
           "params": [
@@ -7946,7 +8020,7 @@
       "links": [
         {
           "params": [],
-          "source": "homeIconOtherParams.js:200"
+          "source": "homeIconOtherParams.js:206"
         },
         {
           "params": [
@@ -8291,12 +8365,12 @@
         ],
         "activeScoreboardVis": [
           "mina/package-aboutUsers/pages/scoreBoard/scoreBoard.js:134",
-          "homeIconOtherParams.js:204",
+          "homeIconOtherParams.js:210",
           "HomeIconEnum.java:202"
         ],
         "contributionScoreboardVis": [
           "mina/package-aboutUsers/pages/scoreBoard/scoreBoard.js:135",
-          "homeIconOtherParams.js:204",
+          "homeIconOtherParams.js:210",
           "HomeIconEnum.java:202"
         ]
       },
@@ -8306,7 +8380,7 @@
             "activeScoreboardVis",
             "contributionScoreboardVis"
           ],
-          "source": "homeIconOtherParams.js:204"
+          "source": "homeIconOtherParams.js:210"
         }
       ],
       "appLine": 174,
@@ -8369,7 +8443,7 @@
       "links": [
         {
           "params": [],
-          "source": "homeIconLinkTypes.js:534"
+          "source": "homeIconLinkTypes.js:535"
         }
       ],
       "appLine": 175,
@@ -8688,7 +8762,7 @@
         ],
         "branchId": [
           "mina/package-aboutUsers/pages/memberOfferApply/memberOfferApply.js:76",
-          "homeIconOtherParams.js:281"
+          "homeIconOtherParams.js:287"
         ],
         "applyId": [
           "mina/package-aboutUsers/pages/memberOfferApply/memberOfferApply.js:79"
@@ -8697,13 +8771,13 @@
       "links": [
         {
           "params": [],
-          "source": "homeIconLinkTypes.js:539"
+          "source": "homeIconLinkTypes.js:540"
         },
         {
           "params": [
             "branchId"
           ],
-          "source": "homeIconOtherParams.js:281"
+          "source": "homeIconOtherParams.js:287"
         },
         {
           "params": [
@@ -8776,7 +8850,7 @@
       "links": [
         {
           "params": [],
-          "source": "homeIconLinkTypes.js:559"
+          "source": "homeIconLinkTypes.js:560"
         }
       ],
       "appLine": 183,
@@ -8816,19 +8890,19 @@
         ],
         "pointType": [
           "mina/package-aboutUsers/pages/activeApply/activeApply.js:32",
-          "homeIconLinkTypes.js:554"
+          "homeIconLinkTypes.js:555"
         ]
       },
       "links": [
         {
           "params": [],
-          "source": "homeIconLinkTypes.js:549"
+          "source": "homeIconLinkTypes.js:550"
         },
         {
           "params": [
             "pointType"
           ],
-          "source": "homeIconLinkTypes.js:554",
+          "source": "homeIconLinkTypes.js:555",
           "fixed": {
             "pointType": "2"
           },
@@ -9514,7 +9588,7 @@
       "params": {
         "type": [
           "mina/package-supplydemand/pages/mySupplydemand/mySupplydemand.js:47",
-          "homeIconOtherParams.js:72",
+          "homeIconOtherParams.js:78",
           "HomeIconEnum.java:174"
         ],
         "userId": [
@@ -9522,7 +9596,7 @@
         ],
         "tagName": [
           "mina/package-supplydemand/pages/mySupplydemand/mySupplydemand.js:55",
-          "homeIconOtherParams.js:72",
+          "homeIconOtherParams.js:78",
           "HomeIconEnum.java:174"
         ],
         "title": [
@@ -9535,7 +9609,7 @@
             "type",
             "tagName"
           ],
-          "source": "homeIconOtherParams.js:72",
+          "source": "homeIconOtherParams.js:78",
           "fixed": {
             "type": "1"
           }
@@ -9648,7 +9722,7 @@
       "params": {
         "tagId": [
           "mina/package-chamber/pages/journal/journal.js:40",
-          "homeIconOtherParams.js:76"
+          "homeIconOtherParams.js:82"
         ],
         "title": [
           "mina/package-chamber/pages/journal/journal.js:43"
@@ -9663,7 +9737,7 @@
           "params": [
             "tagId"
           ],
-          "source": "homeIconOtherParams.js:76"
+          "source": "homeIconOtherParams.js:82"
         }
       ],
       "appLine": 206,
@@ -9789,7 +9863,7 @@
         "incoming": [
           "mina/package-supplydemand/pages/detail/detail.js:337",
           "mina/package-vote/pages/pictureDetail/pictureDetail.js:594",
-          "mina/pages/activity/detail/activityDetail.js:1134",
+          "mina/pages/activity/detail/activityDetail.js:1141",
           "mina/pages/news/article/article.js:260"
         ],
         "via": {
@@ -9857,7 +9931,7 @@
         ],
         "incoming": [
           "mina/package-supplydemand/pages/detail/detail.js:328",
-          "mina/pages/activity/detail/activityDetail.js:1679",
+          "mina/pages/activity/detail/activityDetail.js:1686",
           "mina/pages/news/article/article.js:251",
           "mina/utils/activityEntries.js:184"
         ]
@@ -10003,7 +10077,7 @@
         ],
         "id": [
           "mina/package-company/pages/detail/detail.js:43",
-          "homeIconOtherParams.js:135",
+          "homeIconOtherParams.js:141",
           "HomeIconEnum.java:69"
         ]
       },
@@ -10012,7 +10086,7 @@
           "params": [
             "id"
           ],
-          "source": "homeIconOtherParams.js:135"
+          "source": "homeIconOtherParams.js:141"
         }
       ],
       "appLine": 217,
@@ -10077,7 +10151,7 @@
       "params": {
         "id": [
           "mina/package-company/pages/projectInvestDetail/projectInvestDetail.js:42",
-          "homeIconOtherParams.js:166",
+          "homeIconOtherParams.js:172",
           "HomeIconEnum.java:162"
         ],
         "title": [
@@ -10089,7 +10163,7 @@
           "params": [
             "id"
           ],
-          "source": "homeIconOtherParams.js:166"
+          "source": "homeIconOtherParams.js:172"
         }
       ],
       "appLine": 218,
@@ -10143,7 +10217,7 @@
       "links": [
         {
           "params": [],
-          "source": "homeIconOtherParams.js:167"
+          "source": "homeIconOtherParams.js:173"
         },
         {
           "params": [
@@ -10257,7 +10331,7 @@
         ],
         "type": [
           "mina/package-company/pages/typeList/typeList.js:16",
-          "homeIconOtherParams.js:80",
+          "homeIconOtherParams.js:86",
           "HomeIconEnum.java:23"
         ]
       },
@@ -10266,14 +10340,14 @@
           "params": [
             "type"
           ],
-          "source": "homeIconOtherParams.js:80",
+          "source": "homeIconOtherParams.js:86",
           "fixed": {
             "type": "1"
           }
         },
         {
           "params": [],
-          "source": "homeIconOtherParams.js:163"
+          "source": "homeIconOtherParams.js:169"
         }
       ],
       "appLine": 221,
@@ -10312,12 +10386,12 @@
       "params": {
         "type": [
           "mina/package-company/pages/company/company.js:34",
-          "homeIconOtherParams.js:162",
+          "homeIconOtherParams.js:168",
           "HomeIconEnum.java:148"
         ],
         "id": [
           "mina/package-company/pages/company/company.js:34",
-          "homeIconOtherParams.js:162",
+          "homeIconOtherParams.js:168",
           "HomeIconEnum.java:148"
         ],
         "title": [
@@ -10330,7 +10404,7 @@
             "type",
             "id"
           ],
-          "source": "homeIconOtherParams.js:162",
+          "source": "homeIconOtherParams.js:168",
           "fixed": {
             "type": "2"
           }
@@ -10412,7 +10486,7 @@
       "links": [
         {
           "params": [],
-          "source": "homeIconOtherParams.js:136"
+          "source": "homeIconOtherParams.js:142"
         },
         {
           "params": [
@@ -10706,7 +10780,7 @@
         ],
         "id": [
           "mina/package-home/pages/memberServe/consult/consult.js:45",
-          "homeIconOtherParams.js:79",
+          "homeIconOtherParams.js:85",
           "HomeIconEnum.java:154"
         ],
         "receiverId": [
@@ -10730,7 +10804,7 @@
           "params": [
             "id"
           ],
-          "source": "homeIconOtherParams.js:79"
+          "source": "homeIconOtherParams.js:85"
         },
         {
           "params": [
@@ -10765,7 +10839,7 @@
           "mina/package-home/pages/memberServe/serveList/serveList.js:196",
           "mina/package-product/pages/productDetail/productDetail.js:168",
           "mina/package-supplydemand/pages/detail/detail.js:289",
-          "mina/pages/activity/detail/activityDetail.js:1705"
+          "mina/pages/activity/detail/activityDetail.js:1712"
         ],
         "scanOnly": [
           "scene"
@@ -11032,7 +11106,7 @@
         ],
         "certId": [
           "mina/package-home/pages/certificate/certificate.js:31",
-          "homeIconOtherParams.js:187"
+          "homeIconOtherParams.js:193"
         ]
       },
       "links": [
@@ -11044,7 +11118,7 @@
           "params": [
             "certId"
           ],
-          "source": "homeIconOtherParams.js:187"
+          "source": "homeIconOtherParams.js:193"
         },
         {
           "params": [
@@ -11065,8 +11139,8 @@
         "incoming": [
           "mina/components/my-apply/my-apply.js:90",
           "mina/package-approval/pages/applyTodo/applyTodo.js:462",
-          "mina/package-home/pages/certAdd/certAdd.js:445",
-          "mina/package-home/pages/certAdd/certAdd.js:473",
+          "mina/package-home/pages/certAdd/certAdd.js:452",
+          "mina/package-home/pages/certAdd/certAdd.js:494",
           "mina/package-home/pages/certDetail/certDetail.js:291",
           "mina/pages/mine/mine.js:278"
         ]
@@ -11104,7 +11178,7 @@
         ],
         "scene": [
           "mina/package-home/pages/certDetail/certDetail.js:46",
-          "MemberCertServiceImpl.java:1295"
+          "MemberCertServiceImpl.java:1288"
         ],
         "self": [
           "mina/package-home/pages/certDetail/certDetail.js:51",
@@ -11143,7 +11217,7 @@
             "id",
             "self"
           ],
-          "source": "mina/package-home/pages/certificate/certificate.js:165",
+          "source": "mina/package-home/pages/certApplyList/certApplyList.js:115",
           "fixed": {
             "self": "1"
           }
@@ -11161,14 +11235,16 @@
           "mina/package-home/pages/certDetail/certDetail.js:43"
         ],
         "incoming": [
+          "mina/package-home/pages/certApplyList/certApplyList.js:115",
+          "mina/package-home/pages/certApplyList/certApplyList.js:129",
           "mina/package-home/pages/certCategorySearch/certCategorySearch.js:333",
           "mina/package-home/pages/certCenter/certCenter.js:240",
           "mina/package-home/pages/certSearch/certSearch.js:239",
-          "mina/package-home/pages/certificate/certificate.js:165",
+          "mina/package-home/pages/certificate/certificate.js:172",
           "mina/package-mine/pages/companyCard/companyCard.js:321",
           "mina/package-mine/pages/memberMenu/memberMenu.js:89",
           "mina/package-mine/pages/myCard/myCard.js:621",
-          "mina/pages/activity/detail/activityDetail.js:1586",
+          "mina/pages/activity/detail/activityDetail.js:1593",
           "mina/pages/mine/mine.js:822",
           "mina/utils/activityEntries.js:191"
         ],
@@ -11205,7 +11281,7 @@
         ],
         "categorySn": [
           "mina/package-home/pages/onlineClassroom/classroomList/classroomList.js:27",
-          "homeIconOtherParams.js:139",
+          "homeIconOtherParams.js:145",
           "HomeIconEnum.java:85"
         ]
       },
@@ -11218,7 +11294,7 @@
           "params": [
             "categorySn"
           ],
-          "source": "homeIconOtherParams.js:139"
+          "source": "homeIconOtherParams.js:145"
         },
         {
           "params": [
@@ -11358,7 +11434,7 @@
         ],
         "tagId": [
           "mina/package-home/pages/branchInfo/branchInfo.js:38",
-          "homeIconOtherParams.js:145"
+          "homeIconOtherParams.js:151"
         ]
       },
       "links": [
@@ -11374,13 +11450,13 @@
         },
         {
           "params": [],
-          "source": "homeIconOtherParams.js:143"
+          "source": "homeIconOtherParams.js:149"
         },
         {
           "params": [
             "tagId"
           ],
-          "source": "homeIconOtherParams.js:145"
+          "source": "homeIconOtherParams.js:151"
         },
         {
           "params": [
@@ -11448,7 +11524,7 @@
         ],
         "certId": [
           "mina/package-home/pages/certCenter/certCenter.js:35",
-          "homeIconOtherParams.js:176"
+          "homeIconOtherParams.js:182"
         ]
       },
       "links": [
@@ -11460,7 +11536,7 @@
           "params": [
             "certId"
           ],
-          "source": "homeIconOtherParams.js:176"
+          "source": "homeIconOtherParams.js:182"
         }
       ],
       "appLine": 244,
@@ -11504,7 +11580,7 @@
         ],
         "certId": [
           "mina/package-home/pages/certAdd/certAdd.js:51",
-          "homeIconOtherParams.js:184",
+          "homeIconOtherParams.js:190",
           "HomeIconEnum.java:265"
         ],
         "fromClassHour": [
@@ -11520,10 +11596,10 @@
           "mina/package-home/pages/certAdd/certAdd.js:61"
         ],
         "totalClassHours": [
-          "mina/package-home/pages/certAdd/certAdd.js:65"
+          "mina/package-home/pages/certAdd/certAdd.js:66"
         ],
         "classHourYear": [
-          "mina/package-home/pages/certAdd/certAdd.js:68"
+          "mina/package-home/pages/certAdd/certAdd.js:69"
         ]
       },
       "links": [
@@ -11531,11 +11607,18 @@
           "params": [
             "certId"
           ],
-          "source": "homeIconOtherParams.js:184"
+          "source": "homeIconOtherParams.js:190"
         },
         {
           "params": [],
           "source": "mina/package-home/pages/certAdd/certAdd.js:47"
+        },
+        {
+          "params": [
+            "certId",
+            "changeId"
+          ],
+          "source": "mina/package-home/pages/certApplyList/certApplyList.js:121"
         },
         {
           "params": [
@@ -11553,7 +11636,7 @@
         "reason": "可以先选证书再申请。学时入口带证书和学时记录，变更或补交需对应记录。",
         "evidence": [
           "mina/package-home/pages/certAdd/certAdd.js:47",
-          "mina/package-home/pages/certAdd/certAdd.js:82"
+          "mina/package-home/pages/certAdd/certAdd.js:83"
         ],
         "conditions": [
           {
@@ -11565,7 +11648,8 @@
           }
         ],
         "incoming": [
-          "mina/components/activity/activity-sign-info/activity-sign-info.js:201",
+          "mina/components/activity/activity-sign-info/activity-sign-info.js:206",
+          "mina/package-home/pages/certApplyList/certApplyList.js:121",
           "mina/package-home/pages/certDetail/certDetail.js:252",
           "mina/package-home/pages/certificate/certificate.js:64",
           "mina/utils/certUtils.js:53"
@@ -11605,16 +11689,16 @@
         ],
         "categorySn": [
           "mina/package-home/pages/categoryList/categoryList.js:63",
-          "homeIconOtherParams.js:103",
+          "homeIconOtherParams.js:109",
           "HomeIconEnum.java:143"
         ],
         "columnWidth": [
           "mina/package-home/pages/categoryList/categoryList.js:69",
-          "homeIconOtherParams.js:103"
+          "homeIconOtherParams.js:109"
         ],
         "canHideSearch": [
           "mina/package-home/pages/categoryList/categoryList.js:76",
-          "homeIconOtherParams.js:103"
+          "homeIconOtherParams.js:109"
         ]
       },
       "links": [
@@ -11624,7 +11708,7 @@
             "canHideSearch",
             "columnWidth"
           ],
-          "source": "homeIconOtherParams.js:103"
+          "source": "homeIconOtherParams.js:109"
         },
         {
           "params": [
@@ -11696,7 +11780,7 @@
         ],
         "showType": [
           "mina/package-home/pages/storageList/storageList.js:17",
-          "homeIconOtherParams.js:244",
+          "homeIconOtherParams.js:250",
           "HomeIconEnum.java:150"
         ]
       },
@@ -11705,7 +11789,7 @@
           "params": [
             "showType"
           ],
-          "source": "homeIconOtherParams.js:244"
+          "source": "homeIconOtherParams.js:250"
         }
       ],
       "appLine": 247,
@@ -11753,14 +11837,14 @@
         ],
         "tagId": [
           "mina/package-home/pages/specList/specList.js:74",
-          "homeIconOtherParams.js:109"
+          "homeIconOtherParams.js:115"
         ],
         "scene": [
           "mina/package-home/pages/specList/specList.js:75"
         ],
         "docArray": [
           "mina/package-home/pages/specList/specList.js:103",
-          "homeIconOtherParams.js:109"
+          "homeIconOtherParams.js:115"
         ]
       },
       "links": [
@@ -11769,7 +11853,7 @@
             "docArray",
             "tagId"
           ],
-          "source": "homeIconOtherParams.js:109"
+          "source": "homeIconOtherParams.js:115"
         },
         {
           "params": [],
@@ -11928,12 +12012,12 @@
         ],
         "searchType": [
           "mina/package-home/pages/certSearch/certSearch.js:43",
-          "homeIconOtherParams.js:170",
+          "homeIconOtherParams.js:176",
           "HomeIconEnum.java:170"
         ],
         "certId": [
           "mina/package-home/pages/certSearch/certSearch.js:50",
-          "homeIconOtherParams.js:170",
+          "homeIconOtherParams.js:176",
           "HomeIconEnum.java:282"
         ]
       },
@@ -11943,7 +12027,7 @@
             "searchType",
             "certId"
           ],
-          "source": "homeIconOtherParams.js:170"
+          "source": "homeIconOtherParams.js:176"
         },
         {
           "params": [
@@ -12041,7 +12125,7 @@
         ],
         "tagId": [
           "mina/package-home/pages/certCategorySearch/certCategorySearch.js:67",
-          "homeIconOtherParams.js:173"
+          "homeIconOtherParams.js:179"
         ]
       },
       "links": [
@@ -12049,7 +12133,7 @@
           "params": [
             "tagId"
           ],
-          "source": "homeIconOtherParams.js:173"
+          "source": "homeIconOtherParams.js:179"
         },
         {
           "params": [],
@@ -12102,16 +12186,16 @@
       "params": {
         "branchId": [
           "mina/package-home/pages/branchShow/branchShow.js:66",
-          "homeIconOtherParams.js:142",
+          "homeIconOtherParams.js:148",
           "HomeIconEnum.java:90"
         ],
         "scene": [
           "mina/package-home/pages/branchShow/branchShow.js:66",
-          "ChamberBranchServiceImpl.java:55"
+          "ChamberBranchServiceImpl.java:57"
         ],
         "type": [
           "mina/package-home/pages/branchShow/branchShow.js:75",
-          "homeIconOtherParams.js:142",
+          "homeIconOtherParams.js:148",
           "HomeIconEnum.java:90"
         ],
         "title": [
@@ -12124,7 +12208,7 @@
             "type",
             "branchId"
           ],
-          "source": "homeIconOtherParams.js:142",
+          "source": "homeIconOtherParams.js:148",
           "fixed": {
             "type": "1"
           }
@@ -12220,18 +12304,18 @@
         ],
         "memberType": [
           "mina/package-home/pages/memberDirectory/memberDirectory.js:101",
-          "homeIconOtherParams.js:288"
+          "homeIconOtherParams.js:294"
         ],
         "title": [
           "mina/package-home/pages/memberDirectory/memberDirectory.js:102"
         ],
         "groupType": [
           "mina/package-home/pages/memberDirectory/memberDirectory.js:104",
-          "homeIconOtherParams.js:288"
+          "homeIconOtherParams.js:294"
         ],
         "tagGroupIds": [
           "mina/package-home/pages/memberDirectory/memberDirectory.js:107",
-          "homeIconOtherParams.js:288"
+          "homeIconOtherParams.js:294"
         ]
       },
       "links": [
@@ -12239,14 +12323,14 @@
           "params": [
             "memberType"
           ],
-          "source": "homeIconOtherParams.js:288"
+          "source": "homeIconOtherParams.js:294"
         },
         {
           "params": [
             "memberType",
             "groupType"
           ],
-          "source": "homeIconOtherParams.js:288"
+          "source": "homeIconOtherParams.js:294"
         },
         {
           "params": [
@@ -12254,13 +12338,13 @@
             "groupType",
             "tagGroupIds"
           ],
-          "source": "homeIconOtherParams.js:288"
+          "source": "homeIconOtherParams.js:294"
         },
         {
           "params": [
             "memberType"
           ],
-          "source": "homeIcon.vue:301",
+          "source": "homeIcon.vue:304",
           "fixed": {
             "memberType": "1"
           },
@@ -12270,7 +12354,7 @@
           "params": [
             "memberType"
           ],
-          "source": "homeIcon.vue:302",
+          "source": "homeIcon.vue:305",
           "fixed": {
             "memberType": "2"
           },
@@ -12280,7 +12364,7 @@
           "params": [
             "memberType"
           ],
-          "source": "homeIcon.vue:303",
+          "source": "homeIcon.vue:306",
           "fixed": {
             "memberType": "3"
           },
@@ -12347,20 +12431,20 @@
         ],
         "categorySn": [
           "mina/package-home/pages/categoryCol/categoryCol.js:36",
-          "homeIconOtherParams.js:105",
+          "homeIconOtherParams.js:111",
           "HomeIconEnum.java:261"
         ],
         "tabDisplayType": [
           "mina/package-home/pages/categoryCol/categoryCol.js:42",
-          "homeIconOtherParams.js:105"
+          "homeIconOtherParams.js:111"
         ],
         "canHideImg": [
           "mina/package-home/pages/categoryCol/categoryCol.js:43",
-          "homeIconOtherParams.js:105"
+          "homeIconOtherParams.js:111"
         ],
         "canHideSearch": [
           "mina/package-home/pages/categoryCol/categoryCol.js:46",
-          "homeIconOtherParams.js:105"
+          "homeIconOtherParams.js:111"
         ]
       },
       "links": [
@@ -12371,7 +12455,7 @@
             "tabDisplayType",
             "canHideImg"
           ],
-          "source": "homeIconOtherParams.js:105"
+          "source": "homeIconOtherParams.js:111"
         },
         {
           "params": [
@@ -12608,7 +12692,7 @@
       "params": {
         "infoId": [
           "mina/package-home/pages/infoQuerySearch/infoQuerySearch.js:30",
-          "homeIconOtherParams.js:222",
+          "homeIconOtherParams.js:228",
           "HomeIconEnum.java:286"
         ],
         "scene": [
@@ -12621,7 +12705,7 @@
           "params": [
             "infoId"
           ],
-          "source": "homeIconOtherParams.js:222"
+          "source": "homeIconOtherParams.js:228"
         }
       ],
       "appLine": 258,
@@ -12707,7 +12791,7 @@
       "params": {
         "typeId": [
           "mina/package-home/pages/practiceSearch/practiceSearch.js:31",
-          "homeIconOtherParams.js:263"
+          "homeIconOtherParams.js:269"
         ],
         "title": [
           "mina/package-home/pages/practiceSearch/practiceSearch.js:34"
@@ -12722,7 +12806,7 @@
           "params": [
             "typeId"
           ],
-          "source": "homeIconOtherParams.js:263"
+          "source": "homeIconOtherParams.js:269"
         }
       ],
       "appLine": 260,
@@ -12823,7 +12907,7 @@
       "params": {
         "typeId": [
           "mina/package-home/pages/practitionerDirectory/practitionerDirectory.js:51",
-          "homeIconOtherParams.js:267"
+          "homeIconOtherParams.js:273"
         ],
         "subjectType": [
           "mina/package-home/pages/practitionerDirectory/practitionerDirectory.js:51"
@@ -12841,7 +12925,7 @@
           "params": [
             "typeId"
           ],
-          "source": "homeIconOtherParams.js:267"
+          "source": "homeIconOtherParams.js:273"
         }
       ],
       "appLine": 262,
@@ -12889,7 +12973,7 @@
       "params": {
         "typeId": [
           "mina/package-home/pages/practitionerCompanyDirectory/practitionerCompanyDirectory.js:40",
-          "homeIconOtherParams.js:271"
+          "homeIconOtherParams.js:277"
         ],
         "title": [
           "mina/package-home/pages/practitionerCompanyDirectory/practitionerCompanyDirectory.js:40"
@@ -12904,7 +12988,7 @@
           "params": [
             "typeId"
           ],
-          "source": "homeIconOtherParams.js:271"
+          "source": "homeIconOtherParams.js:277"
         }
       ],
       "appLine": 263,
@@ -12956,16 +13040,16 @@
         ],
         "categorySn": [
           "mina/package-home/pages/articleList/articleList.js:23",
-          "homeIconOtherParams.js:114",
+          "homeIconOtherParams.js:120",
           "HomeIconEnum.java:306"
         ],
         "tagId": [
           "mina/package-home/pages/articleList/articleList.js:23",
-          "homeIconOtherParams.js:114"
+          "homeIconOtherParams.js:120"
         ],
         "canHideSearch": [
           "mina/package-home/pages/articleList/articleList.js:23",
-          "homeIconOtherParams.js:114"
+          "homeIconOtherParams.js:120"
         ]
       },
       "links": [
@@ -12975,7 +13059,7 @@
             "tagId",
             "canHideSearch"
           ],
-          "source": "homeIconOtherParams.js:114"
+          "source": "homeIconOtherParams.js:120"
         },
         {
           "params": [
@@ -13368,7 +13452,7 @@
           }
         }
       ],
-      "appLine": 270,
+      "appLine": 271,
       "required": [
         "id"
       ],
@@ -13433,7 +13517,7 @@
           "source": "mina/package-home/pages/memberServe/consult/consult.js:213"
         }
       ],
-      "appLine": 271,
+      "appLine": 272,
       "required": [
         "serviceId"
       ],
@@ -13514,7 +13598,7 @@
           "source": "mina/pages/mine/mine.js:678"
         }
       ],
-      "appLine": 277,
+      "appLine": 278,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -13569,7 +13653,7 @@
           "source": "mina/pages/home/home.js:290"
         }
       ],
-      "appLine": 278,
+      "appLine": 279,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -13617,7 +13701,7 @@
           "source": "mina/pages/home/home.js:297"
         }
       ],
-      "appLine": 279,
+      "appLine": 280,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -13654,7 +13738,7 @@
         ],
         "certId": [
           "mina/package-map/pages/certMap/certMap.js:41",
-          "homeIconOtherParams.js:181",
+          "homeIconOtherParams.js:187",
           "HomeIconEnum.java:231"
         ]
       },
@@ -13663,10 +13747,10 @@
           "params": [
             "certId"
           ],
-          "source": "homeIconOtherParams.js:181"
+          "source": "homeIconOtherParams.js:187"
         }
       ],
-      "appLine": 280,
+      "appLine": 281,
       "required": [
         "certId"
       ],
@@ -13713,7 +13797,7 @@
           "source": "homeIconLinkTypes.js:290"
         }
       ],
-      "appLine": 281,
+      "appLine": 282,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -13748,7 +13832,7 @@
         ],
         "tagId": [
           "mina/package-training/pages/list/list.js:38",
-          "homeIconOtherParams.js:148",
+          "homeIconOtherParams.js:154",
           "HomeIconEnum.java:94"
         ]
       },
@@ -13761,7 +13845,7 @@
           "params": [
             "tagId"
           ],
-          "source": "homeIconOtherParams.js:148"
+          "source": "homeIconOtherParams.js:154"
         },
         {
           "params": [
@@ -13770,7 +13854,7 @@
           "source": "mina/pages/home/home.js:477"
         }
       ],
-      "appLine": 287,
+      "appLine": 288,
       "tagType": 6,
       "entryReview": {
         "mode": "optional",
@@ -13857,7 +13941,7 @@
           "source": "mina/package-training/utils/examUtils.js:225"
         }
       ],
-      "appLine": 288,
+      "appLine": 289,
       "required": [
         "id"
       ],
@@ -13965,7 +14049,7 @@
             "examinationId",
             "title"
           ],
-          "source": "mina/package-training/pages/examBefore/examBefore.js:241"
+          "source": "mina/package-training/pages/examBefore/examBefore.js:232"
         },
         {
           "params": [
@@ -13978,7 +14062,7 @@
           }
         }
       ],
-      "appLine": 289,
+      "appLine": 290,
       "entryReview": {
         "mode": "required",
         "group": "unobserved",
@@ -13992,8 +14076,8 @@
           "mina/package-race/pages/raceExam/raceExam.js:70",
           "mina/package-race/pages/raceExam/raceExam.js:82",
           "mina/package-training/pages/classesDetail/classesDetail.js:296",
-          "mina/package-training/pages/examBefore/examBefore.js:241",
-          "mina/package-training/pages/examDetail/examDetail.js:398",
+          "mina/package-training/pages/examBefore/examBefore.js:232",
+          "mina/package-training/pages/examDetail/examDetail.js:494",
           "mina/package-training/pages/exerciseExam/exerciseExam.js:700"
         ],
         "alternatives": [
@@ -14071,7 +14155,7 @@
           "source": "mina/package-daily/pages/dailyDetail/dailyDetail.js:155"
         }
       ],
-      "appLine": 290,
+      "appLine": 291,
       "required": [
         "id"
       ],
@@ -14150,7 +14234,7 @@
             "hasFormalExam",
             "signUserId"
           ],
-          "source": "mina/package-training/pages/content/content.js:517"
+          "source": "mina/package-training/pages/content/content.js:613"
         },
         {
           "params": [
@@ -14166,7 +14250,7 @@
           }
         }
       ],
-      "appLine": 291,
+      "appLine": 292,
       "required": [
         "id"
       ],
@@ -14181,7 +14265,7 @@
         ],
         "incoming": [
           "mina/components/activity/activity-btn/activity-btn.js:234",
-          "mina/package-training/pages/content/content.js:517",
+          "mina/package-training/pages/content/content.js:613",
           "mina/package-training/pages/continueEducation/packageDetail/packageDetail.js:142"
         ]
       },
@@ -14220,23 +14304,23 @@
       "iconTypes": [],
       "params": {
         "id": [
-          "mina/package-training/pages/content/content.js:75",
+          "mina/package-training/pages/content/content.js:76",
           "training.vue:579",
           "ActivityWxacodeServiceImpl.java:280",
           "SystemMessageTypeEnum.java:69"
         ],
         "scene": [
-          "mina/package-training/pages/content/content.js:75",
-          "TrainingServiceImpl.java:1119"
+          "mina/package-training/pages/content/content.js:76",
+          "TrainingServiceImpl.java:1121"
         ],
         "outTradeNo": [
-          "mina/package-training/pages/content/content.js:75"
+          "mina/package-training/pages/content/content.js:76"
         ],
         "isLive": [
-          "mina/package-training/pages/content/content.js:75"
+          "mina/package-training/pages/content/content.js:76"
         ],
         "codeId": [
-          "mina/package-training/pages/content/content.js:75"
+          "mina/package-training/pages/content/content.js:76"
         ]
       },
       "links": [
@@ -14247,7 +14331,7 @@
           "source": "ActivityWxacodeServiceImpl.java:280"
         }
       ],
-      "appLine": 292,
+      "appLine": 293,
       "required": [
         "id"
       ],
@@ -14256,14 +14340,14 @@
         "group": "observed",
         "reason": "按课程编号进入，现场、订单和分销入口会携带附加字段。",
         "evidence": [
-          "mina/package-training/pages/content/content.js:69",
-          "mina/package-training/pages/content/content.js:73",
+          "mina/package-training/pages/content/content.js:70",
+          "mina/package-training/pages/content/content.js:74",
           "mina/utils/wxPrototype.js:367"
         ],
         "incoming": [
           "mina/package-mine/pages/myPayInvoice/myPayInvoice.js:317",
           "mina/package-mine/pages/myPayRecord/myPayRecord.js:326",
-          "mina/package-training/pages/content/content.js:300",
+          "mina/package-training/pages/content/content.js:314",
           "mina/package-training/pages/examList/examList.js:205",
           "mina/package-training/pages/list/list.js:172",
           "mina/package-training/pages/myCourse/myCourse.js:89",
@@ -14360,7 +14444,7 @@
           "source": "mina/components/course-list/course-list.js:235"
         }
       ],
-      "appLine": 293,
+      "appLine": 294,
       "required": [
         "id"
       ],
@@ -14421,7 +14505,7 @@
           "source": "mina/package-training/pages/myCourse/myCourse.js:20"
         }
       ],
-      "appLine": 294,
+      "appLine": 295,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -14478,7 +14562,7 @@
           "fixed": {
             "examinationType": "1"
           },
-          "source": "mina/package-training/pages/examBefore/examBefore.js:219"
+          "source": "mina/package-training/pages/examBefore/examBefore.js:210"
         },
         {
           "params": [
@@ -14489,7 +14573,7 @@
           "fixed": {
             "examinationType": "1"
           },
-          "source": "mina/package-training/pages/examBefore/examBefore.js:219"
+          "source": "mina/package-training/pages/examBefore/examBefore.js:210"
         },
         {
           "params": [
@@ -14516,10 +14600,10 @@
           "params": [
             "id"
           ],
-          "source": "mina/package-training/pages/content/content.js:237"
+          "source": "mina/package-training/pages/content/content.js:251"
         }
       ],
-      "appLine": 295,
+      "appLine": 296,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -14529,16 +14613,16 @@
           "mina/package-training/pages/myExamination/myExamination.js:34",
           "mina/package-training/pages/myExamination/myExamination.js:71",
           "mina/package-training/pages/myExamination/myExamination.js:72",
-          "mina/package-training/pages/examBefore/examBefore.js:219",
+          "mina/package-training/pages/examBefore/examBefore.js:210",
           "mina/components/activity/activity-btn/activity-btn.js:220"
         ],
         "incoming": [
           "mina/components/activity/activity-btn/activity-btn.js:220",
-          "mina/package-training/pages/content/content.js:237",
+          "mina/package-training/pages/content/content.js:251",
           "mina/package-training/pages/continueEducation/educationDetail/educationDetail.js:323",
           "mina/package-training/pages/exam/exam.js:856",
-          "mina/package-training/pages/examBefore/examBefore.js:219",
-          "mina/package-training/pages/examDetail/examDetail.js:134",
+          "mina/package-training/pages/examBefore/examBefore.js:210",
+          "mina/package-training/pages/examDetail/examDetail.js:135",
           "mina/pages/mine/mine.js:267"
         ],
         "added": [
@@ -14587,7 +14671,7 @@
           "source": "mina/components/activity/activity-btn/activity-btn.js:210"
         }
       ],
-      "appLine": 296,
+      "appLine": 297,
       "required": [
         "id"
       ],
@@ -14602,9 +14686,9 @@
           "mina/components/activity/activity-btn/activity-btn.js:210",
           "mina/package-mine/pages/myPayInvoice/myPayInvoice.js:303",
           "mina/package-mine/pages/myPayRecord/myPayRecord.js:312",
-          "mina/package-training/pages/content/content.js:233",
-          "mina/package-training/pages/examBefore/examBefore.js:209",
-          "mina/package-training/pages/examDetail/examDetail.js:130",
+          "mina/package-training/pages/content/content.js:247",
+          "mina/package-training/pages/examBefore/examBefore.js:200",
+          "mina/package-training/pages/examDetail/examDetail.js:131",
           "mina/package-training/pages/myExamination/myExamination.js:98"
         ],
         "displayTitleOnly": true
@@ -14642,10 +14726,10 @@
       "links": [
         {
           "params": [],
-          "source": "homeIconOtherParams.js:69"
+          "source": "homeIconOtherParams.js:75"
         }
       ],
-      "appLine": 297,
+      "appLine": 298,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -14676,26 +14760,26 @@
       ],
       "params": {
         "title": [
-          "mina/package-training/pages/examDetail/examDetail.js:60"
+          "mina/package-training/pages/examDetail/examDetail.js:61"
         ],
         "id": [
-          "mina/package-training/pages/examDetail/examDetail.js:60",
+          "mina/package-training/pages/examDetail/examDetail.js:61",
           "exam.vue:693",
-          "homeIconOtherParams.js:68",
+          "homeIconOtherParams.js:74",
           "ActivityWxacodeServiceImpl.java:297",
           "SystemMessageTypeEnum.java:75"
         ],
         "scene": [
-          "mina/package-training/pages/examDetail/examDetail.js:60"
+          "mina/package-training/pages/examDetail/examDetail.js:61"
         ],
         "outTradeNo": [
-          "mina/package-training/pages/examDetail/examDetail.js:60"
+          "mina/package-training/pages/examDetail/examDetail.js:61"
         ],
         "isLive": [
-          "mina/package-training/pages/examDetail/examDetail.js:60"
+          "mina/package-training/pages/examDetail/examDetail.js:61"
         ],
         "codeId": [
-          "mina/package-training/pages/examDetail/examDetail.js:60"
+          "mina/package-training/pages/examDetail/examDetail.js:61"
         ]
       },
       "links": [
@@ -14703,7 +14787,7 @@
           "params": [
             "id"
           ],
-          "source": "homeIconOtherParams.js:68"
+          "source": "homeIconOtherParams.js:74"
         },
         {
           "params": [
@@ -14713,7 +14797,7 @@
           "source": "mina/package-training/pages/examList/examList.js:209"
         }
       ],
-      "appLine": 298,
+      "appLine": 299,
       "required": [
         "id"
       ],
@@ -14722,14 +14806,14 @@
         "group": "observed",
         "reason": "按考试编号进入。现场、订单和分销入口另传对应参数。",
         "evidence": [
-          "mina/package-training/pages/examDetail/examDetail.js:54",
-          "mina/package-training/pages/examDetail/examDetail.js:58",
+          "mina/package-training/pages/examDetail/examDetail.js:55",
+          "mina/package-training/pages/examDetail/examDetail.js:59",
           "mina/utils/wxPrototype.js:367"
         ],
         "incoming": [
-          "mina/package-training/pages/examDetail/examDetail.js:250",
+          "mina/package-training/pages/examDetail/examDetail.js:264",
           "mina/package-training/pages/examList/examList.js:209",
-          "mina/pages/activity/detail/activityDetail.js:1860"
+          "mina/pages/activity/detail/activityDetail.js:1867"
         ],
         "scanOnly": [
           "scene"
@@ -14794,7 +14878,7 @@
             "sectionId",
             "registrationStatus"
           ],
-          "source": "mina/package-training/pages/content/content.js:122"
+          "source": "mina/package-training/pages/content/content.js:123"
         },
         {
           "params": [
@@ -14809,7 +14893,7 @@
           }
         }
       ],
-      "appLine": 299,
+      "appLine": 300,
       "required": [
         "id",
         "sectionId"
@@ -14824,7 +14908,7 @@
           "mina/utils/wxPrototype.js:367"
         ],
         "incoming": [
-          "mina/package-training/pages/content/content.js:122",
+          "mina/package-training/pages/content/content.js:123",
           "mina/package-training/pages/continueEducation/courseDetail/courseDetail.js:52"
         ],
         "added": [
@@ -14873,7 +14957,7 @@
           "source": "homeIconLinkTypes.js:259"
         }
       ],
-      "appLine": 300,
+      "appLine": 301,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -14906,7 +14990,7 @@
       "params": {
         "id": [
           "mina/package-training/pages/continueEducation/educationDetail/educationDetail.js:44",
-          "homeIconOtherParams.js:303",
+          "homeIconOtherParams.js:309",
           "SystemMessageTypeEnum.java:91"
         ]
       },
@@ -14915,10 +14999,10 @@
           "params": [
             "id"
           ],
-          "source": "homeIconOtherParams.js:303"
+          "source": "homeIconOtherParams.js:309"
         }
       ],
-      "appLine": 301,
+      "appLine": 302,
       "required": [
         "id"
       ],
@@ -14981,7 +15065,7 @@
         ]
       },
       "links": [],
-      "appLine": 302,
+      "appLine": 303,
       "required": [
         "eduId"
       ],
@@ -15050,7 +15134,7 @@
         ]
       },
       "links": [],
-      "appLine": 303,
+      "appLine": 304,
       "required": [
         "eduId",
         "pkgId",
@@ -15113,7 +15197,7 @@
         ]
       },
       "links": [],
-      "appLine": 304,
+      "appLine": 305,
       "entryReview": {
         "mode": "context",
         "group": "unobserved",
@@ -15179,7 +15263,7 @@
           "source": "mina/package-training/pages/continueEducation/educationDetail/educationDetail.js:290"
         }
       ],
-      "appLine": 305,
+      "appLine": 306,
       "required": [
         "id"
       ],
@@ -15239,7 +15323,7 @@
           "source": "homeIconLinkTypes.js:264"
         }
       ],
-      "appLine": 311,
+      "appLine": 312,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -15291,7 +15375,7 @@
           "source": "SystemMessageTypeEnum.java:49"
         }
       ],
-      "appLine": 312,
+      "appLine": 313,
       "required": [
         "id"
       ],
@@ -15355,7 +15439,7 @@
         ]
       },
       "links": [],
-      "appLine": 313,
+      "appLine": 314,
       "required": [
         "id",
         "qId"
@@ -15422,7 +15506,7 @@
           "source": "mina/package-vote/pages/electionDetail/electionDetail.js:37"
         }
       ],
-      "appLine": 314,
+      "appLine": 315,
       "required": [
         "id"
       ],
@@ -15466,12 +15550,12 @@
         ],
         "id": [
           "mina/package-vote/pages/resolveDetail/resolveDetail.js:47",
-          "VoteServiceImpl.java:1991",
+          "VoteServiceImpl.java:2163",
           "SystemMessageTypeEnum.java:139"
         ],
         "msgType": [
           "mina/package-vote/pages/resolveDetail/resolveDetail.js:48",
-          "VoteServiceImpl.java:1991",
+          "VoteServiceImpl.java:2163",
           "SystemMessageTypeEnum.java:139"
         ]
       },
@@ -15497,7 +15581,7 @@
           }
         }
       ],
-      "appLine": 315,
+      "appLine": 316,
       "required": [
         "id"
       ],
@@ -15549,7 +15633,7 @@
         ]
       },
       "links": [],
-      "appLine": 316,
+      "appLine": 317,
       "required": [
         "id"
       ],
@@ -15592,7 +15676,7 @@
       "params": {
         "id": [
           "mina/package-vote/pages/pictureList/pictureList.js:38",
-          "homeIconOtherParams.js:211",
+          "homeIconOtherParams.js:217",
           "HomeIconEnum.java:324"
         ]
       },
@@ -15601,10 +15685,10 @@
           "params": [
             "id"
           ],
-          "source": "homeIconOtherParams.js:211"
+          "source": "homeIconOtherParams.js:217"
         }
       ],
-      "appLine": 317,
+      "appLine": 318,
       "required": [
         "id"
       ],
@@ -15655,7 +15739,7 @@
         ],
         "id": [
           "mina/package-vote/pages/worksList/worksList.js:47",
-          "homeIconOtherParams.js:207",
+          "homeIconOtherParams.js:213",
           "HomeIconEnum.java:222"
         ],
         "scene": [
@@ -15667,10 +15751,10 @@
           "params": [
             "id"
           ],
-          "source": "homeIconOtherParams.js:207"
+          "source": "homeIconOtherParams.js:213"
         }
       ],
-      "appLine": 318,
+      "appLine": 319,
       "required": [
         "id"
       ],
@@ -15736,7 +15820,7 @@
           "source": "mina/package-vote/pages/pictureDetail/pictureDetail.js:610"
         }
       ],
-      "appLine": 319,
+      "appLine": 320,
       "required": [
         "id"
       ],
@@ -15790,17 +15874,17 @@
       "params": {
         "scene": [
           "mina/package-vote/pages/batchResolve/batchResolve.js:80",
-          "VoteServiceImpl.java:1084"
+          "VoteServiceImpl.java:1163"
         ],
         "id": [
           "mina/package-vote/pages/batchResolve/batchResolve.js:92",
-          "homeIconOtherParams.js:215",
+          "homeIconOtherParams.js:221",
           "HomeIconEnum.java:251",
           "SystemMessageTypeEnum.java:134"
         ],
         "ids": [
           "mina/package-vote/pages/batchResolve/batchResolve.js:97",
-          "homeIconOtherParams.js:216"
+          "homeIconOtherParams.js:222"
         ],
         "executorId": [
           "mina/package-vote/pages/batchResolve/batchResolve.js:105"
@@ -15811,16 +15895,16 @@
           "params": [
             "id"
           ],
-          "source": "homeIconOtherParams.js:215"
+          "source": "homeIconOtherParams.js:221"
         },
         {
           "params": [
             "ids"
           ],
-          "source": "homeIconOtherParams.js:216"
+          "source": "homeIconOtherParams.js:222"
         }
       ],
-      "appLine": 320,
+      "appLine": 321,
       "entryReview": {
         "mode": "required",
         "group": "observed",
@@ -15898,7 +15982,7 @@
           "source": "SystemMessageTypeEnum.java:291"
         }
       ],
-      "appLine": 321,
+      "appLine": 322,
       "required": [
         "id"
       ],
@@ -15948,7 +16032,7 @@
           "source": "mina/package-approval/pages/myTask/myTask.js:274"
         }
       ],
-      "appLine": 322,
+      "appLine": 323,
       "required": [
         "executorId"
       ],
@@ -16004,7 +16088,7 @@
           "source": "mina/package-expert/pages/joinExpert/joinExpert.js:57"
         }
       ],
-      "appLine": 334,
+      "appLine": 335,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -16044,7 +16128,7 @@
         ],
         "tagId": [
           "mina/package-expert/pages/expertStyle/expertStyle.js:43",
-          "homeIconOtherParams.js:151",
+          "homeIconOtherParams.js:157",
           "HomeIconEnum.java:107"
         ]
       },
@@ -16053,7 +16137,7 @@
           "params": [
             "tagId"
           ],
-          "source": "homeIconOtherParams.js:151"
+          "source": "homeIconOtherParams.js:157"
         },
         {
           "params": [],
@@ -16066,7 +16150,7 @@
           "source": "mina/pages/home/home.js:984"
         }
       ],
-      "appLine": 335,
+      "appLine": 336,
       "tagType": 1,
       "entryReview": {
         "mode": "optional",
@@ -16125,7 +16209,7 @@
           "source": "mina/package-expert/pages/expertStyle/expertStyle.js:164"
         }
       ],
-      "appLine": 336,
+      "appLine": 337,
       "required": [
         "id"
       ],
@@ -16179,7 +16263,7 @@
           "source": "mina/package-expert/pages/expertList/expertList.js:91"
         }
       ],
-      "appLine": 337,
+      "appLine": 338,
       "required": [
         "id"
       ],
@@ -16224,7 +16308,7 @@
           "source": "mina/package-expert/pages/expertList/expertList.js:27"
         }
       ],
-      "appLine": 338,
+      "appLine": 339,
       "entryReview": {
         "mode": "no_params",
         "group": "unobserved",
@@ -16268,7 +16352,7 @@
           "source": "homeIconLinkTypes.js:387"
         }
       ],
-      "appLine": 339,
+      "appLine": 340,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -16313,7 +16397,7 @@
           "source": "mina/package-expert/pages/expertReview/expertReview.js:72"
         }
       ],
-      "appLine": 340,
+      "appLine": 341,
       "required": [
         "id"
       ],
@@ -16360,7 +16444,7 @@
           "source": "mina/package-expert/pages/expertEdit/expertEdit.js:17"
         }
       ],
-      "appLine": 341,
+      "appLine": 342,
       "entryReview": {
         "mode": "no_params",
         "group": "unobserved",
@@ -16404,7 +16488,7 @@
           "source": "mina/package-activity/pages/activityExpertList/activityExpertList.js:113"
         }
       ],
-      "appLine": 342,
+      "appLine": 343,
       "required": [
         "expertId"
       ],
@@ -16419,7 +16503,7 @@
         "incoming": [
           "mina/package-activity/pages/activityExpertList/activityExpertList.js:113",
           "mina/package-home/pages/memberDirectory/memberDirectory.js:604",
-          "mina/pages/activity/detail/activityDetail.js:1758"
+          "mina/pages/activity/detail/activityDetail.js:1765"
         ],
         "added": [
           "expertId"
@@ -16477,7 +16561,7 @@
           "source": "mina/package-approval/pages/applyTodo/applyTodo.js:447"
         }
       ],
-      "appLine": 343,
+      "appLine": 344,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -16518,7 +16602,7 @@
           "source": "mina/package-expert/pages/expertApply/records/records.js:16"
         }
       ],
-      "appLine": 344,
+      "appLine": 345,
       "entryReview": {
         "mode": "no_params",
         "group": "unobserved",
@@ -16553,7 +16637,7 @@
         ]
       },
       "links": [],
-      "appLine": 350,
+      "appLine": 351,
       "entryReview": {
         "mode": "special",
         "group": "observed",
@@ -16601,7 +16685,7 @@
           "source": "mina/package-home/pages/fileDown/fileDown.js:303"
         }
       ],
-      "appLine": 356,
+      "appLine": 357,
       "required": [
         "fileUrl"
       ],
@@ -16675,7 +16759,7 @@
           }
         }
       ],
-      "appLine": 357,
+      "appLine": 358,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -16725,7 +16809,7 @@
           "source": "mina/package-utils/pages/articleSearchList/articleSearchList.js:22"
         }
       ],
-      "appLine": 358,
+      "appLine": 359,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -16778,7 +16862,7 @@
         ]
       },
       "links": [],
-      "appLine": 359,
+      "appLine": 360,
       "required": [
         "id"
       ],
@@ -16882,7 +16966,7 @@
           }
         }
       ],
-      "appLine": 360,
+      "appLine": 361,
       "entryReview": {
         "mode": "context",
         "group": "observed",
@@ -16896,8 +16980,8 @@
           "mina/package-utils/pages/signaImg/signaImg.js:289"
         ],
         "incoming": [
-          "mina/behaviors/activityCore.js:862",
-          "mina/behaviors/activityCore.js:975",
+          "mina/behaviors/activityCore.js:869",
+          "mina/behaviors/activityCore.js:982",
           "mina/components/xhy-form/formMixin.js:749",
           "mina/components/xhy-form/xhy-form.js:169",
           "mina/package-activity/pages/expertContract/expertContract.js:139",
@@ -16910,7 +16994,7 @@
           "mina/package-vote/pages/projectElectionDetail/projectElectionDetail.js:331",
           "mina/package-vote/pages/resolveDetail/resolveDetail.js:180",
           "mina/pages/activity/detail/activityDetail.js:931",
-          "mina/pages/activity/detail/activityDetail.js:1884"
+          "mina/pages/activity/detail/activityDetail.js:1891"
         ],
         "via": {
           "id": "P005",
@@ -17009,7 +17093,7 @@
           }
         }
       ],
-      "appLine": 361,
+      "appLine": 362,
       "required": [
         "processId",
         "nodeType",
@@ -17066,7 +17150,7 @@
         ]
       },
       "links": [],
-      "appLine": 362,
+      "appLine": 363,
       "entryReview": {
         "mode": "context",
         "group": "observed",
@@ -17125,7 +17209,7 @@
           "source": "homeIconLinkTypes.js:115"
         }
       ],
-      "appLine": 363,
+      "appLine": 364,
       "entryReview": {
         "mode": "no_params",
         "group": "unobserved",
@@ -17173,7 +17257,7 @@
           "source": "mina/components/icon-item/icon-item.js:352"
         }
       ],
-      "appLine": 364,
+      "appLine": 365,
       "required": [
         "val"
       ],
@@ -17226,7 +17310,7 @@
       "links": [
         {
           "params": [],
-          "source": "homeIconLinkTypes.js:526"
+          "source": "homeIconLinkTypes.js:527"
         },
         {
           "params": [
@@ -17235,7 +17319,7 @@
           "source": "mina/components/icon-item/icon-item.js:347"
         }
       ],
-      "appLine": 365,
+      "appLine": 366,
       "required": [
         "wxStoreAppId"
       ],
@@ -17277,7 +17361,7 @@
           "source": "mina/package-utils/pages/xhyPrivacy/xhyPrivacy.js:14"
         }
       ],
-      "appLine": 366,
+      "appLine": 367,
       "entryReview": {
         "mode": "no_params",
         "group": "unobserved",
@@ -17320,7 +17404,7 @@
           "source": "homeIconLinkTypes.js:300"
         }
       ],
-      "appLine": 372,
+      "appLine": 373,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -17360,7 +17444,7 @@
           "source": "homeIconLinkTypes.js:295"
         }
       ],
-      "appLine": 373,
+      "appLine": 374,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -17395,7 +17479,7 @@
         ]
       },
       "links": [],
-      "appLine": 374,
+      "appLine": 375,
       "required": [
         "id"
       ],
@@ -17440,7 +17524,7 @@
           "source": "mina/pages/mine/mine.js:755"
         }
       ],
-      "appLine": 375,
+      "appLine": 376,
       "required": [
         "branchId"
       ],
@@ -17488,10 +17572,10 @@
       "links": [
         {
           "params": [],
-          "source": "homeIconOtherParams.js:191"
+          "source": "homeIconOtherParams.js:197"
         }
       ],
-      "appLine": 381,
+      "appLine": 382,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -17531,7 +17615,7 @@
         ],
         "id": [
           "mina/package-project/pages/declarationDetail/declarationDetail.js:40",
-          "homeIconOtherParams.js:190",
+          "homeIconOtherParams.js:196",
           "HomeIconEnum.java:186"
         ],
         "scene": [
@@ -17543,7 +17627,7 @@
           "params": [
             "id"
           ],
-          "source": "homeIconOtherParams.js:190"
+          "source": "homeIconOtherParams.js:196"
         },
         {
           "params": [
@@ -17553,7 +17637,7 @@
           "source": "mina/components/my-apply/my-apply.js:85"
         }
       ],
-      "appLine": 382,
+      "appLine": 383,
       "required": [
         "id"
       ],
@@ -17674,7 +17758,7 @@
           }
         }
       ],
-      "appLine": 383,
+      "appLine": 384,
       "required": [
         "declarationId"
       ],
@@ -17757,7 +17841,7 @@
           "source": "mina/package-approval/pages/applyTodo/applyTodo.js:499"
         }
       ],
-      "appLine": 384,
+      "appLine": 385,
       "required": [
         "id"
       ],
@@ -17804,7 +17888,7 @@
       "params": {
         "id": [
           "mina/package-project/pages/mutualEvaluation/mutualEvaluation.js:22",
-          "homeIconOtherParams.js:194",
+          "homeIconOtherParams.js:200",
           "HomeIconEnum.java:336"
         ]
       },
@@ -17813,10 +17897,10 @@
           "params": [
             "id"
           ],
-          "source": "homeIconOtherParams.js:194"
+          "source": "homeIconOtherParams.js:200"
         }
       ],
-      "appLine": 385,
+      "appLine": 386,
       "required": [
         "id"
       ],
@@ -17868,7 +17952,7 @@
           "source": "mina/package-project/pages/declarationDetail/declarationDetail.js:147"
         }
       ],
-      "appLine": 386,
+      "appLine": 387,
       "required": [
         "declarationId",
         "recordId"
@@ -17956,7 +18040,7 @@
           "source": "mina/package-approval/pages/applyTodo/applyTodo.js:53"
         }
       ],
-      "appLine": 392,
+      "appLine": 393,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -18004,7 +18088,7 @@
           "source": "mina/package-approval/pages/myTask/myTask.js:33"
         }
       ],
-      "appLine": 393,
+      "appLine": 394,
       "entryReview": {
         "mode": "no_params",
         "group": "unobserved",
@@ -18040,7 +18124,7 @@
           "source": "mina/package-approval/pages/approvalList/approvalList.js:8"
         }
       ],
-      "appLine": 394,
+      "appLine": 395,
       "entryReview": {
         "mode": "no_params",
         "group": "unobserved",
@@ -18100,7 +18184,7 @@
           "source": "mina/components/my-apply/my-apply.js:196"
         }
       ],
-      "appLine": 395,
+      "appLine": 396,
       "required": [
         "id",
         "processTemplateId",
@@ -18162,7 +18246,7 @@
         ]
       },
       "links": [],
-      "appLine": 396,
+      "appLine": 397,
       "entryReview": {
         "mode": "required",
         "group": "unobserved",
@@ -18252,7 +18336,7 @@
           }
         }
       ],
-      "appLine": 397,
+      "appLine": 398,
       "required": [
         "applyId"
       ],
@@ -18328,7 +18412,7 @@
           "source": "mina/components/icon-item/icon-item.js:459"
         }
       ],
-      "appLine": 398,
+      "appLine": 399,
       "required": [
         "applyId",
         "applyJoinStatus"
@@ -18345,7 +18429,7 @@
           "mina/behaviors/memberMixin.js:132",
           "mina/components/icon-item/icon-item.js:459",
           "mina/package-approval/pages/applyTodo/applyTodo.js:568",
-          "mina/package-member/pages/memberPay/memberPay.js:579",
+          "mina/package-member/pages/memberPay/memberPay.js:586",
           "mina/package-member/pages/preface/preface.js:172"
         ],
         "added": [
@@ -18378,7 +18462,7 @@
         ]
       },
       "links": [],
-      "appLine": 399,
+      "appLine": 400,
       "required": [
         "processId"
       ],
@@ -18421,7 +18505,7 @@
         ],
         "tagId": [
           "mina/package-album/pages/audioList/audioList.js:37",
-          "homeIconOtherParams.js:235"
+          "homeIconOtherParams.js:241"
         ]
       },
       "links": [
@@ -18429,14 +18513,14 @@
           "params": [
             "tagId"
           ],
-          "source": "homeIconOtherParams.js:235"
+          "source": "homeIconOtherParams.js:241"
         },
         {
           "params": [],
           "source": "mina/package-album/pages/audioList/audioList.js:34"
         }
       ],
-      "appLine": 405,
+      "appLine": 406,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -18499,7 +18583,7 @@
           "source": "mina/package-album/pages/audioDetail/audioDetail.js:306"
         }
       ],
-      "appLine": 406,
+      "appLine": 407,
       "required": [
         "id"
       ],
@@ -18559,7 +18643,7 @@
           "source": "mina/behaviors/download.js:74"
         }
       ],
-      "appLine": 407,
+      "appLine": 408,
       "required": [
         "url"
       ],
@@ -18603,12 +18687,12 @@
       "params": {
         "tagId": [
           "mina/package-album/pages/albumList/albumList.js:59",
-          "homeIconOtherParams.js:237"
+          "homeIconOtherParams.js:243"
         ],
         "type": [
           "mina/package-album/pages/albumList/albumList.js:63",
           "gzhSet.vue:404",
-          "homeIconOtherParams.js:237",
+          "homeIconOtherParams.js:243",
           "HomeIconEnum.java:16"
         ],
         "albumTime": [
@@ -18637,7 +18721,7 @@
             "type",
             "tagId"
           ],
-          "source": "homeIconOtherParams.js:237"
+          "source": "homeIconOtherParams.js:243"
         },
         {
           "params": [
@@ -18655,7 +18739,7 @@
           "source": "mina/package-album/pages/albumDetail/albumDetail.js:602"
         }
       ],
-      "appLine": 408,
+      "appLine": 409,
       "entryReview": {
         "mode": "optional",
         "group": "observed",
@@ -18710,7 +18794,7 @@
         ],
         "id": [
           "mina/package-album/pages/albumDetail/albumDetail.js:101",
-          "homeIconOtherParams.js:118",
+          "homeIconOtherParams.js:124",
           "HomeIconEnum.java:41",
           "SystemMessageTypeEnum.java:94"
         ],
@@ -18730,7 +18814,7 @@
           "params": [
             "id"
           ],
-          "source": "homeIconOtherParams.js:118"
+          "source": "homeIconOtherParams.js:124"
         },
         {
           "params": [
@@ -18759,7 +18843,7 @@
           "source": "mina/package-album/pages/albumDetail/albumDetail.js:702"
         }
       ],
-      "appLine": 409,
+      "appLine": 410,
       "required": [
         "id"
       ],
@@ -18826,7 +18910,7 @@
           "source": "mina/package-home/pages/certDetail/certDetail.js:258"
         }
       ],
-      "appLine": 415,
+      "appLine": 416,
       "required": [
         "memberCertId"
       ],
@@ -18860,7 +18944,7 @@
       "iconTypes": [],
       "params": {},
       "links": [],
-      "appLine": 421,
+      "appLine": 422,
       "entryReview": {
         "mode": "placeholder",
         "group": "unobserved",
@@ -18905,22 +18989,31 @@
           "mina/package-meeting/pages/entry/entry.js:611"
         ],
         "id": [
-          "mina/package-meeting/pages/entry/entry.js:611"
+          "mina/package-meeting/pages/entry/entry.js:611",
+          "CommitteeMeetingServiceImpl.java:1401",
+          "SystemMessageTypeEnum.java:367"
         ],
         "q": [
           "mina/package-meeting/pages/entry/entry.js:674"
         ],
         "scene": [
-          "mina/package-meeting/pages/entry/entry.js:678"
+          "mina/package-meeting/pages/entry/entry.js:678",
+          "CommitteeMeetingServiceImpl.java:153"
         ]
       },
       "links": [
+        {
+          "params": [
+            "id"
+          ],
+          "source": "SystemMessageTypeEnum.java:367"
+        },
         {
           "params": [],
           "source": "mina/package-meeting/pages/entry/entry.js:759"
         }
       ],
-      "appLine": 328,
+      "appLine": 329,
       "entryReview": {
         "mode": "optional",
         "group": "added",
@@ -18945,9 +19038,7 @@
           "code",
           "meetingId",
           "meeting_id",
-          "id",
-          "q",
-          "scene"
+          "q"
         ]
       },
       "optional": [
@@ -18958,6 +19049,74 @@
         "meeting_id",
         "id"
       ],
+      "lookup": {
+        "mode": "direct"
+      }
+    },
+    {
+      "id": "P290",
+      "route": "package-home/pages/certApplyList/certApplyList",
+      "kind": "page",
+      "label": "证书申请记录",
+      "title": "申请记录",
+      "domain": "栏目、证书、查询与服务",
+      "summary": "查看本人在当前协会的证书申请和审核进度。按记录状态修改重提或查看证书。",
+      "aliases": [
+        "我的证书申请记录",
+        "证书申请列表",
+        "证书申请进度"
+      ],
+      "iconTypes": [],
+      "params": {},
+      "links": [
+        {
+          "params": [
+            "id"
+          ],
+          "source": "SystemMessageTypeEnum.java:370",
+          "callerOnly": [
+            "id"
+          ]
+        },
+        {
+          "params": [],
+          "source": "mina/package-home/pages/certApplyList/certApplyList.js:27"
+        }
+      ],
+      "appLine": 270,
+      "entryReview": {
+        "mode": "no_params",
+        "group": "added",
+        "reason": "无需路径参数。登录后按当前协会和本人身份查询证书申请记录。通知附带的 id 不用于筛选，修改重提或查看证书需在列表中选择记录。",
+        "evidence": [
+          "mina/package-home/pages/certApplyList/certApplyList.js:27",
+          "mina/package-home/pages/certApplyList/certApplyList.js:33",
+          "mina/package-home/pages/certApplyList/certApplyList.json:2",
+          "mina/package-home/pages/certApplyList/certApplyList.js:29",
+          "mina/package-home/pages/certApplyList/certApplyList.js:40",
+          "mina/package-home/pages/certApplyList/certApplyList.js:67",
+          "mina/api/cert.js:187",
+          "mina/package-home/pages/certificate/certificate.wxml:56",
+          "mina/package-home/pages/certificate/certificate.js:71",
+          "mina/package-home/pages/certApplyList/certApplyList.js:112",
+          "mina/package-home/pages/certApplyList/certApplyList.js:121",
+          "mina/package-home/pages/certApplyList/certApplyList.js:115",
+          "mina/package-home/pages/certApplyList/certApplyList.js:66"
+        ],
+        "callerOnly": [
+          "id"
+        ],
+        "callerSources": {
+          "id": [
+            "SystemMessageTypeEnum.java:370"
+          ]
+        },
+        "incoming": [
+          "mina/package-home/pages/certificate/certificate.js:71"
+        ],
+        "displayTitleOnly": true
+      },
+      "optional": [],
       "lookup": {
         "mode": "direct"
       }
@@ -19432,7 +19591,7 @@
     }
   },
   "lookupCounts": {
-    "direct": 88,
+    "direct": 89,
     "name": 125,
     "relay": 14,
     "record": 33,

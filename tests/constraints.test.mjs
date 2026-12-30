@@ -57,12 +57,12 @@ test('C1 C13 C16: all registered native routes are searchable without a session,
     all.push(...page.items);
     offset = page.nextOffset;
   } while (offset);
-  assert.equal(all.length, 289);
-  assert.equal(new Set(all.map(p => p.route)).size, 289);
-  assert.deepEqual(['page', 'relay', 'placeholder'].map(kind => all.filter(p => p.kind === kind).length), [273, 14, 2]);
-  const original = all.slice(0, 288).map(({ id, route }) => [id, route]);
+  assert.equal(all.length, 290);
+  assert.equal(new Set(all.map(p => p.route)).size, 290);
+  assert.deepEqual(['page', 'relay', 'placeholder'].map(kind => all.filter(p => p.kind === kind).length), [274, 14, 2]);
+  const original = all.slice(0, 289).map(({ id, route }) => [id, route]);
   assert.equal(createHash('sha256').update(JSON.stringify(original)).digest('hex'),
-    '878c9cab8b2d88d6e1fba1c2a0c59395883b38364944f64a547388481e6077a3');
+    '48c32617adb9910673084bf3eafc9d74cc5c224bb7bf949e90ed1a6d3d3b50ca');
   for (const row of all) {
     const exact = (await lookup(row.route)).items;
     assert.equal(exact.length, 1);
@@ -72,13 +72,15 @@ test('C1 C13 C16: all registered native routes are searchable without a session,
   }
   const activity = (await lookup('P005')).items[0];
   assert.deepEqual(activity.required, ['id']);
-  assert.ok(activity.paramSources.id.includes('homeIconOtherParams.js:84'));
+  assert.ok(activity.paramSources.id.some(ref => /^homeIconOtherParams\.js:[1-9]\d*$/.test(ref)));
   assert.deepEqual((await lookup('P149')).items[0].params, ['tagId', 'title']);
   assert.deepEqual((await lookup('P150')).items[0].required, ['id']);
   assert.ok((await lookup('tagId')).items.some(item => item.id === 'P149'));
   for (const [query, expected] of [
     ['查电子会刊列表页的小程序路径', 'workflow.miniapp.resolve_page'],
     ['查询会议议事的小程序路径', 'workflow.miniapp.resolve_page'],
+    ['查询证书申请记录的小程序页面路径', 'workflow.miniapp.resolve_page'],
+    ['给证书申请记录页面生成小程序码', 'workflow.miniapp.generate_qrcode'],
     ['找投票评选中指定题目的页面路径', 'workflow.miniapp.resolve_page'],
     ['查投票选项路径，不生成二维码', 'workflow.miniapp.resolve_page'],
     ['查询投票评选下的题目和选项', 'questionnaire.questionsWithOptions'],
@@ -327,7 +329,7 @@ test('C1 C13 C16: all 95 reviewed pages expose the native evidence and their ind
 test('C1 C13 C16: separate the original 193 pages, actual reads, conditions, forwarded and caller-only keys', async () => {
   const find = createXhyTools({ catalog: createCatalogIndex() }).find(tool => tool.name === 'xhy_find');
   const lookup = async args => JSON.parse(await find.execute({ mode: 'miniapp', ...args }));
-  assert.equal((await lookup({ entryMode: 'reviewed' })).total, 289);
+  assert.equal((await lookup({ entryMode: 'reviewed' })).total, 290);
   const group = { entryGroup: 'observed' };
   const batch = await lookup(group);
   assert.equal(batch.total, 193);
@@ -369,6 +371,38 @@ test('C1 C13 C16: separate the original 193 pages, actual reads, conditions, for
   assert.equal((await page('P113')).sourceNotice, undefined);
 });
 
+test('C4 C13 C16 C17: P290 opens the signed-in user’s certificate applications without a record ID', async t => {
+  const route = 'package-home/pages/certApplyList/certApplyList';
+  const { runtime, run, generate, calls } = miniappFixture(t, ({ path }) => {
+    if (path === '/admin/homeIcon/list') return [];
+    if (path === '/superAdmin/chamber/getWxCode') return 'https://pcweb.shanghuiyidisk.com/shy/101/qrCode/applies.jpg';
+    if (path.endsWith('/applies.jpg')) return new Response(null, { status: 404 });
+    throw new Error('unexpected request');
+  });
+  const find = createXhyTools(runtime).find(t => t.name === 'xhy_find');
+  const lookup = async query => JSON.parse(await find.execute({ mode: 'miniapp', query }));
+  const [page] = (await lookup('P290')).items;
+  assert.equal(page.route, route);
+  assert.equal(page.entryReview.mode, 'no_params');
+  assert.equal(page.lookup.mode, 'direct');
+  assert.deepEqual(page.params, []);
+  assert.deepEqual(page.entryReview.callerOnly, ['id']);
+  assert.ok(page.entryReview.incoming.some(file => file.includes('/certificate/certificate.js:')));
+  assert.ok(page.entryReview.incoming.every(file => !file.includes('/tests/')));
+  assert.equal((await lookup('证书申请记录')).items[0].id, 'P290');
+  assert.equal((await lookup('证书申领记录')).items[0].id, 'P202');
+  assert.equal((await run({ query: '我的证书申请记录' })).path, route);
+  assert.equal((await run({ query: '申请记录' })).ready, false);
+  for (const key of ['id', 'userId', 'mcId', 'shId']) {
+    await assert.rejects(generate({ pageId: 'P290', pageParams: { [key]: '502' } }),
+      key === 'id' ? /上游附带字段/ : /不属于已核实的普通页面跳转参数/);
+  }
+  const result = await generate({ query: '证书申请记录' });
+  assert.equal(result.generated, true);
+  assert.equal(result.path, route);
+  assert.deepEqual(calls.filter(c => c.path.endsWith('/getWxCode')).map(c => c.params.path), [route]);
+});
+
 test('C1 C4 C13 C16 C17: meeting entry preserves the scanner, separates identifiers and checks the association before issuing codes', async t => {
   const route = 'package-meeting/pages/entry/entry';
   const { runtime, calls, run, generate } = miniappFixture(t, ({ path }) => {
@@ -380,7 +414,7 @@ test('C1 C4 C13 C16 C17: meeting entry preserves the scanner, separates identifi
   const find = createXhyTools(runtime).find(tool => tool.name === 'xhy_find');
   const lookup = async args => JSON.parse(await find.execute({ mode: 'miniapp', ...args }));
   const added = await lookup({ entryGroup: 'added' });
-  assert.equal(added.total, 1);
+  assert.deepEqual(added.items.map(p => p.id), ['P289', 'P290']);
   const [page] = added.items;
   assert.equal(page.id, 'P289');
   assert.equal(page.label, '会议议事');
@@ -897,6 +931,15 @@ test('C4 C13 C16: verify non-activity registrations and newly wired business loo
   assert.deepEqual((await run({ query: '培训本人报名', itemName: '年度培训' })).pageParams, { id: '21', type: '2', suId: '402' });
   assert.deepEqual((await run({ query: '考试多人报名', itemName: '年度考试' })).pageParams, { id: '31', type: '3', suId: '403' });
   assert.deepEqual((await run({ query: '我的展会报名', itemName: '行业展会' })).pageParams, { id: '41', type: '4' });
+  for (const [group, id, type, suId] of [['活动', '17', '1', '305'], ['培训', '21', '2', '402'], ['考试', '31', '3', '403']]) {
+    const unit = await run({ query: group + '单位报名', itemName: group === '活动' ? '年度大会' : '年度' + group });
+    assert.equal(unit.ready, true);
+    assert.equal(unit.page.id, 'P111');
+    assert.deepEqual(unit.pageParams, { id, type, suId });
+  }
+  assert.equal((await run({ pageId: 'P111', itemName: '行业展会', pageParams: { type: '4' } })).ready, false);
+  await assert.rejects(generate({ query: '培训单位报名', itemName: '年度培训', pageParams: { type: '3' } }), /不一致/);
+  await assert.rejects(generate({ query: '考试单位报名', itemName: '年度考试', pageParams: { suId: '402' } }), /不一致/);
   assert.deepEqual((await run({ query: '我的继续教育报名', itemName: '继续教育' })).pageParams, { id: '51', type: '5' });
   assert.equal((await run({ pageId: 'P084', itemName: '继续教育', pageParams: { type: '5' } })).ready, false);
   await assert.rejects(generate({ query: '培训本人报名', itemName: '年度培训', pageParams: { suId: '999' } }), /不一致/);

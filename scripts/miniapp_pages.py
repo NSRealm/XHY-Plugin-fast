@@ -176,11 +176,15 @@ def build_pages(source, java, console):
             or [(v["id"], v["route"]) for v in pages.values()] != [(v["id"], v["route"]) for v in index["pages"]]
             or Counter(v["kind"] for v in pages.values()) != {"page": 272, "relay": 14, "placeholder": 2}):
         raise ValueError("C16: 请复核小程序注册页面及来源")
-    # C16: 固定分析包仍为 288 页。新分包在投票和专家之间注册，目录编号追加到末尾。
+    # C16: 固定分析包仍为 288 页。新页面按核实顺序追加编号，实际注册顺序由 review_entries 核对。
     meeting = "package-meeting/pages/entry/entry"
     pages[meeting] = dict(id="P289", route=meeting, kind="page", label="会议议事", title="会议议事",
                           domain="会议议事", summary="现场扫码进入会议，按当前阶段办理报名、签到、表决、查看结果或签署会议纪要。",
                           aliases=["会议议事入口", "会议扫码入口", "扫会议码"], iconTypes=[], params={}, links={})
+    applies = "package-home/pages/certApplyList/certApplyList"
+    pages[applies] = dict(id="P290", route=applies, kind="page", label="证书申请记录", title="申请记录",
+                          domain="栏目、证书、查询与服务", summary="查看本人在当前协会的证书申请和审核进度。按记录状态修改重提或查看证书。",
+                          aliases=["我的证书申请记录", "证书申请列表", "证书申请进度"], iconTypes=[], params={}, links={})
     collect_links(java, console, pages)
     pages["package-member/pages/preface/preface"]["iconTypes"].append("memberApply")
     pages["package-member/pages/callbook/callbook"]["iconTypes"].append("callBook")

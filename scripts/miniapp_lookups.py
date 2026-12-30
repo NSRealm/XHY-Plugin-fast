@@ -87,6 +87,8 @@ def add_lookups(data, entries, evidence, java, console):
         variant(92, 'type', code, group + '多人报名')
         variant(98, 'type', code, '我的' + group + '报名')
     variant(98, 'type', 5, '我的继续教育报名')
+    for code, group in [(1, '活动'), (2, '培训'), (3, '考试')]:
+        variant(111, 'type', code, group + '单位报名')
     for op in ['training.courseDetail', 'exhibition.detail', 'continueEducation.detail', 'adSpace.detail']:
         source(op)
     variant(152, 'type', 1, '活动评论', '活动评论列表')

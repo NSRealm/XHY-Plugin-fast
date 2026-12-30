@@ -21,7 +21,7 @@ const directReads = {
   P224: ['continueEducation.detail'], P225: ['continueEducation.detail'],
   P269: ['declaration.detail'], P270: ['declaration.detail'],
 };
-const activityOrTraining = new Set(['P084', 'P092', 'P098']);
+const activityOrTraining = new Set(['P084', 'P092', 'P098', 'P111']);
 const businessField = page => page.lookup.key || 'id';
 
 function selectItem(rows, identity, id, name, nameKey, source) {
@@ -201,6 +201,7 @@ async function checkBusiness(ctx) {
       && resolver !== 'activity' && !['P226', 'P277'].includes(page.id)) return;
   if (resolver === 'activity' || page.id === 'P103' && pageKey(query) === '活动照片直播') {
     if (categoryName) stop('活动详情请使用 itemName 指定活动名称。');
+    if (page.id === 'P111' && fields.type != null && !['1', '2', '3'].includes(fields.type)) return candidates(page.entryReview.reason);
     if (activityOrTraining.has(page.id) && fields.type && fields.type !== '1') {
       if (!itemName) return candidates('请同时提供该报名事项的名称以核对活动以外的报名类型。');
       return lookupRegistration(ctx);

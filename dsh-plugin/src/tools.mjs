@@ -221,9 +221,9 @@ export function createXhyTools({ linuxWeb = false, catalog, credStore, authServi
           domain: { type: 'string', description: '单独传一个概览中的准确域名取该域全表，例如 activity、member、expert、training、exam、approval、message。与关键词或筛选参数同用时只限定候选范围。' },
           mode: { type: 'string', enum: ['domain', 'pages', 'miniapp', 'details', 'index'], description: 'miniapp 离线查询小程序页面路径与参数，可传 query 名称、编号或路径。pages 浏览后台菜单，domain 取域全表，details 等价于 ops，index 显式请求全库兜底。' },
           offset: findOffset.schema,
-          entryGroup: { type: 'string', enum: ['observed', 'unobserved', 'added'], description: 'miniapp 复核批次，observed 为原有参数的 193 页，unobserved 为原空表的 95 页，added 为新增的会议议事页。' },
+          entryGroup: { type: 'string', enum: ['observed', 'unobserved', 'added'], description: 'miniapp 复核批次，observed 为原有参数的 193 页，unobserved 为原空表的 95 页，added 为新增的会议议事和证书申请记录页。' },
           entryMode: { type: 'string', enum: ['reviewed', 'no_params', 'optional', 'required', 'context', 'special', 'relay', 'placeholder'],
-            description: 'miniapp 按入口筛选。依次为全部核对页、无需参数、有可选参数、需要参数、依赖前序流程、专用扫码、中转、占位。默认检索 289 页。' },
+            description: 'miniapp 按入口筛选。依次为全部核对页、无需参数、有可选参数、需要参数、依赖前序流程、专用扫码、中转、占位。默认检索 290 页。' },
           ops: {
             type: 'array', ...(mcpSchema && { minItems: 1 }),
             items: { type: 'string', ...(mcpSchema && { minLength: 1 }) },

@@ -7,7 +7,7 @@ export function miniappPages() {
     const data = JSON.parse(fs.readFileSync(new URL('../../data/miniapp-pages.json', import.meta.url), 'utf8'));
     const byRoute = new Map(data.pages.map(p => [p.route, p]));
     const byId = new Map(data.pages.map(p => [p.id, p]));
-    if (byRoute.size !== 289 || byId.size !== 289 || data.pages.length !== 289) throw new Error('小程序页面目录不完整。');
+    if (byRoute.size !== 290 || byId.size !== 290 || data.pages.length !== 290) throw new Error('小程序页面目录不完整。');
     index = { ...data, byRoute, byId };
   }
   return index;

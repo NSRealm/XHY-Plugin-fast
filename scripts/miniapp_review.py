@@ -10,6 +10,7 @@ from workflow_review import source_text
 
 # C13, C16: 入口所需的业务对象与页面实际读取的字段分开。字段和行号从当前源码提取。
 NO_QUERY = {
+    'P290': ('myCertApplies({', '无需路径参数。登录后按当前协会和本人身份查询证书申请记录。通知附带的 id 不用于筛选，修改重提或查看证书需在列表中选择记录。'),
     'P002': ('this.setHomeStyleType()', '首页从当前协会的样式和模块配置加载。'),
     'P006': ('this.setMineStyleType()', '个人中心使用扫码人的登录状态和本协会菜单。'),
     'P037': ('getUserArchivesList(', '读取扫码人自己的档案。'),
@@ -81,7 +82,7 @@ PARAMETERIZED = {
     'P108': ('id', '此处 id 为扫码人的报名人员记录编号，不能使用活动编号。'),
     'P109': ('id', '此处 id 对应活动的报名配置 suId，不能使用活动编号。'),
     'P110': ('requestId type subjectId', '待支付记录决定费用和倒计时，事项类型和编号决定支付配置。'),
-    'P111': ('id suId', '活动编号和报名配置编号都需要。当前账号缺少单位管理权限时会转到报名页。'),
+    'P111': ('id suId', '需事项编号 id 和对应的报名配置编号 suId。type 省略或为 1 时是活动，2 为培训，3 为考试。当前账号缺少单位管理权限时会转到报名页。'),
     'P118': ('id subjectType', '页面显示时读取事项编号与类型，以区分问卷、信息收集和投稿记录。'),
     'P123': ('userId type', '从积分榜取得人员、积分类型和查询年份，会员积分还会带会员编号。'),
     'P141': ('applyId', '从变更记录列表按变更申请编号打开。'),
@@ -203,6 +204,9 @@ RELATED = {
     'P095': [('P092', "wx.getStorageSync('signAddItem')"), ('P111', "wx.setStorageSync('signUser'")],
     'P101': [('P101.wxml', 'recordId="{{signUpUserId}}"')],
     'P104': [('P058', 'let qs = '), ('P098', 'invoiceInfo/invoiceInfo?pyId=')],
+    'P111': [('P111', '[1, 2, 3].includes(Number(type)) ? Number(type) : 1'), ('P111', 'if (!id || !suId) return'),
+             ('P215', 'companyPendingPool/companyPendingPool?id=${id}&suId=${suId}&type=2'),
+             ('P221', 'companyPendingPool/companyPendingPool?id=${id}&suId=${suId}&type=3')],
     'P125': [('P125', 'if (!memberType || !jobId || !applyUsers')],
     'P128': [('P274', 'applyChangeInfo/applyChangeInfo'), ('components/my-apply/my-apply.js', 'applyChangeInfo/applyChangeInfo')],
     'P129': [('P128.wxml', 'bindtap="changeJob"'), ('P129.wxml', 'changeType === 2'), ('P129', 'changeType === 2 ? changeApplyBranch : changeApplyChangeJob')],
@@ -219,6 +223,11 @@ RELATED = {
     'P261': [('components/icon-item/icon-item.js', 'richTextDisplay/richTextDisplay?val=')],
     'P278': [('P278', 'if (!articleId && !id)')],
     'P284': [('behaviors/download.js', 'audioPreview/audioPreview?url=')],
+    'P290': [('P290.json', '申请记录'), ('P290', 'onLoad()'), ('P290', 'userId: wx.$userId'),
+             ('P290', 'if (!this.data.userId) return'), ('P290', 'shId: wx.$shId'),
+             ('api/cert.js', "url: '/wx/cert/myCertApplies'"), ('P172.wxml', 'bindtap="goApplyList" wx:if="{{ !certId }}"'),
+             ('P172', "url: '/package-home/pages/certApplyList/certApplyList'"), ('P290', 'item.canResubmit === false'),
+             ('P290', 'certAdd/certAdd?certId=${item.certId}&changeId=${item.id}'), ('P290', 'certDetail/certDetail?id=${item.mcId}&self=1')],
     'P289': [('P289.json', '会议议事'), ('P289.wxml', 'bindtap="handleScan"'),
              ('P289', 'const identifier = parseIdentifierFromOptions(options)'),
              ('P289', 'const direct = identifierFromQueryObject(query)'), ('P289', 'await getMeetingEntry(params)'),
@@ -254,11 +263,11 @@ def review_entries(root, pages):
     by_id = {p['id']: p for p in pages.values()}
     reviewed = set(by_id)
     baseline = {k: set(p['params']) for k, p in by_id.items()}
-    added_pages = {'P289'}
+    added_pages = {'P289', 'P290'}
     previous = {k for k, fields in baseline.items() if not fields} - added_pages
     current = set(observed.OPTIONAL) | set(observed.NO_QUERY) | set(observed.REQUIRED) | set(observed.CONTEXT) | set(observed.SPECIAL)
     expected = {k for k in reviewed - previous - added_pages if by_id[k]['kind'] != 'relay'}
-    if len(previous) != 95 or len(reviewed) != 289 or current != expected:
+    if len(previous) != 95 or len(reviewed) != 290 or current != expected:
         raise ValueError(f'C16: 请复核两批页面的原始参数范围 {sorted(current ^ expected)}')
     cfg = root / 'app.json'
     if not cfg.is_file():
@@ -269,8 +278,10 @@ def review_entries(root, pages):
     registered.extend((pkg['root'].rstrip('/') + '/' + name, name) for pkg in app['subpackages'] for name in pkg['pages'])
     # C16: 校验完整注册顺序，编号与实际行号分开，避免新增分包导致后续页面错位。
     expected_routes = list(pages)
-    expected_routes.remove(by_id['P289']['route'])
-    expected_routes.insert(expected_routes.index(by_id['P241']['route']), by_id['P289']['route'])
+    for added, following in [('P289', 'P241'), ('P290', 'P203')]:
+        route = by_id[added]['route']
+        expected_routes.remove(route)
+        expected_routes.insert(expected_routes.index(by_id[following]['route']), route)
     if [route for route, _ in registered] != expected_routes:
         raise ValueError('C16: 小程序注册路径或顺序有变，请核对用户端源码和页面分析包')
     offset = 0
@@ -300,7 +311,9 @@ def review_entries(root, pages):
     pattern = re.compile(r"""(?:\b(?:url|path|pagePath)\s*[:=]|\bconst\s+\w+(?:Url|URL)\s*=|\breturn\s+)\s*['"\x60]/?(""" + routes + r""")(?=['"\x60?$])""")
     for file in sorted(root.rglob('*.js'), key=lambda p: p.as_posix()):
         key = file.relative_to(root).as_posix()
-        if any(part in key.split('/') for part in ('.git', 'node_modules', 'lib', 'package-lib', 'miniprogram_npm')):
+        if any(part in key.split('/') for part in ('.git', 'node_modules', 'lib', 'package-lib', 'miniprogram_npm', 'tests', '__tests__')):
+            continue
+        if file.name.endswith(('.test.js', '.spec.js')):
             continue
         if 'pages/' not in file.read_text('utf-8-sig'):
             continue
@@ -400,7 +413,7 @@ def review_entries(root, pages):
             entry['runtimeOnly'] = ['$dataKey', '$pageData']
         if ident in ('P128', 'P143', 'P270', 'P278'):
             entry['callerOnly'] = {'P128': ['title', 'applyId'], 'P143': ['title'], 'P270': ['formId', 'processId'], 'P278': ['formId']}[ident]
-        if ident in ('P034', 'P130', 'P144', 'P219', 'P228'):
+        if ident in ('P034', 'P130', 'P144', 'P219', 'P228', 'P290'):
             entry['displayTitleOnly'] = True
         if ident == 'P104':
             entry['alternatives'] = [['type'], ['paySettingType']]
