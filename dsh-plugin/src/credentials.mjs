@@ -2,11 +2,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createMacProtection } from './macos.mjs';
+import { credentialProtection } from './platform/index.mjs';
 import {
   cacheSavedAdmin,
   dpapiBatch,
-  dpapiProtect,
   invalidateDpapiCache,
   localCredRoot,
   parseLosslessJson,
@@ -50,7 +49,7 @@ function isDeadLock(file) {
 
 function withFileLock(lockFile, dir, protectFn, fn, { shared = false } = {}) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (shared || process.platform === 'darwin') {
+  if (shared || process.platform !== 'win32') {
     protectFn('acl', '', dir);
   } else {
     try { protectFn('acl', '', dir); } catch {}
@@ -102,7 +101,7 @@ function encodeJson(obj) {
 }
 
 function writeDpapiJsonAtomic(filePath, obj, protectFn) {
-  writeCipherAtomic(filePath, protectFn('protect', encodeJson(obj)));
+  writeCipherAtomic(filePath, protectFn('protect', encodeJson(obj), undefined, filePath));
 }
 
 export const DEFAULT_CONSOLE_VERSION = '5.11.0.1202.2331';
@@ -232,7 +231,7 @@ function activeSessionsFirst(a, b) {
 }
 
 export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivateDir = null, temporarySuperToken,
-  protectFn = process.platform === 'darwin' ? createMacProtection(credRoot) : dpapiProtect } = {}) {
+  protectFn = credentialProtection(credRoot) } = {}) {
   const chamberDir = path.join(credRoot, 'chamber-sessions');
   const chamberRecords = path.join(chamberDir, 'sessions');
   const ledgerFile = path.join(chamberDir, 'imported-identities.dpapi');
@@ -446,7 +445,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
       try { input = fs.readFileSync(file, 'utf8').trim(); }
       catch (error) { if (error.code === 'ENOENT') continue; throw error; }
       snapshots.set(file, { input, index: ops.length });
-      ops.push({ action: 'unprotect', input });
+      ops.push({ action: 'unprotect', input, record: file });
     }
     function prepared(results) {
       function read(file) {
@@ -494,8 +493,8 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
         const updated = updatedMobiles(saved.shId, saved.loginMobile, prepared.read, { mobileSource });
         if (!updated) return false;
         const [record, phones] = dpapiBatch([
-          { action: 'protect', input: encodeJson(saved) },
-          { action: 'protect', input: encodeJson(updated) },
+          { action: 'protect', input: encodeJson(saved), record: file },
+          { action: 'protect', input: encodeJson(updated), record: chamberMobilesFile },
         ], protectFn);
         writeCipherAtomic(file, record);
         writeCipherAtomic(chamberMobilesFile, phones);
@@ -583,12 +582,12 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
   function readSuperLogin(id) {
     if (!id || superLoginStatus()?.id !== id) throw changedSuperLogin();
     try {
-      const encoded = protectFn('unprotect', fs.readFileSync(superLoginFile, 'utf8').trim());
+      const encoded = protectFn('unprotect', fs.readFileSync(superLoginFile, 'utf8').trim(), undefined, superLoginFile);
       const data = parseLosslessJson(Buffer.from(encoded, 'base64').toString('utf8'));
       if (data.schema !== 1 || data.id !== id || !data.username || !maskMobile(data.mobile) || !data.password) throw changedSuperLogin();
       return { username: data.username, mobile: data.mobile, password: data.password };
     } catch (error) {
-      if (['KEYCHAIN_UNAVAILABLE', 'SUPER_CHANGED'].includes(error.code)) throw error;
+      if (['KEYCHAIN_UNAVAILABLE', 'LINUX_CREDENTIAL_UNAVAILABLE', 'SUPER_CHANGED'].includes(error.code)) throw error;
       throw new Error('无法读取本机加密的超管登录信息，请检查系统账号或钥匙串。');
     }
   }
@@ -602,7 +601,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
 
   // C2, C6, C29: encrypt both records before replacing either. Restore the previous ciphertext on failure.
   function replaceSuperLogin(session, cipher) {
-    const next = protectFn('protect', encodeJson(session));
+    const next = protectFn('protect', encodeJson(session), undefined, superFile);
     const previous = fs.existsSync(superLoginFile) ? fs.readFileSync(superLoginFile) : null;
     if (cipher) writeCipherAtomic(superLoginFile, cipher);
     else if (previous) fs.unlinkSync(superLoginFile);
@@ -629,7 +628,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
         if (!username || !maskMobile(mobile) || !password) throw new Error('超管登录信息不完整，未保存。');
         const id = crypto.randomUUID();
         session.login = { id, accountHint: Array.from(username)[0] + '**', mobileHint: maskMobile(mobile), enabled: true, rejected: false };
-        replaceSuperLogin(session, protectFn('protect', encodeJson({ schema: 1, id, username, mobile, password })));
+        replaceSuperLogin(session, protectFn('protect', encodeJson({ schema: 1, id, username, mobile, password }), undefined, superLoginFile));
       } else {
         // C4, C29: a pasted token or unchecked new login must never fall back to the previous account.
         replaceSuperLogin(session, null);
@@ -683,7 +682,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
       if (session) return { present: true, expired: session.expired, savedAt: session.savedAt || '' };
       return { present: true, expired: true, error: '超管凭证无效' };
     } catch (error) {
-      if (error?.code === 'KEYCHAIN_UNAVAILABLE') throw error;
+      if (['KEYCHAIN_UNAVAILABLE', 'LINUX_CREDENTIAL_UNAVAILABLE'].includes(error?.code)) throw error;
       return { present: true, expired: true, error: '无法解密超管凭证' };
     }
   }
@@ -693,7 +692,9 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     try {
       const directory = readDpapiJsonCached(directoryFile, protectFn);
       if (directory?.schema === 1 && Array.isArray(directory.entries)) return directory;
-    } catch {}
+    } catch (error) {
+      if (error?.code === 'LINUX_CREDENTIAL_UNAVAILABLE') throw error;
+    }
     return null;
   }
 
@@ -716,7 +717,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
       const d = readDpapiJsonCached(defaultMobileFile, protectFn);
       return /^1\d{10}$/.test(String(d?.mobile || '')) ? String(d.mobile) : null;
     } catch (error) {
-      if (error?.code === 'KEYCHAIN_UNAVAILABLE') throw error;
+      if (['KEYCHAIN_UNAVAILABLE', 'LINUX_CREDENTIAL_UNAVAILABLE'].includes(error?.code)) throw error;
       return null;
     }
   }
@@ -734,7 +735,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     let data;
     try { data = read(chamberMobilesFile); }
     catch (error) {
-      if (error?.code === 'KEYCHAIN_UNAVAILABLE') throw error;
+      if (['KEYCHAIN_UNAVAILABLE', 'LINUX_CREDENTIAL_UNAVAILABLE'].includes(error?.code)) throw error;
       throw new Error('无法读取协会手机号记录，未覆盖原文件。');
     }
     const isMap = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -953,6 +954,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
 
   return {
     credRoot,
+    checkStorage: () => { protectFn.cacheStamp?.(); },
     chamberDir,
     mmsDir,
     listAdmin,

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { webServices } from './platform/index.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -689,10 +690,25 @@ export function pathMatchesEntry(entry, path) {
 }
 
 // C1: self-contained in-memory catalog compiled into the plugin bundle; zero source-code or external-doc dependency.
-export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE) {
+export function createCatalogIndex(catalogFile = DEFAULT_CATALOG_FILE, { linuxWeb = false } = {}) {
   const bytes = fs.readFileSync(catalogFile);
   const raw = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
-  const catalogRev = sha256(bytes);
+  // C25, C33: filter before building lookup tables, page trees, rankings and the full index.
+  if (linuxWeb) {
+    raw.entries = raw.entries.filter(entry => webServices.includes(entry.executionService || entry.service)
+      || entry.id === 'workflow.snapshot.list');
+    const byOp = new Map(raw.entries.map(e => [e.id, e]));
+    for (const [name, page] of Object.entries(raw.discovery?.pages ?? {})) {
+      const ops = page.ops.filter(id => byOp.has(id));
+      if (!ops.length) delete raw.discovery.pages[name];
+      else if (ops.length !== page.ops.length) {
+        const read = ops.filter(id => byOp.get(id).effect === 'read').length;
+        const unknown = ops.filter(id => byOp.get(id).effect === 'unknown').length;
+        Object.assign(page, { ops, read, unknown, write: ops.length - read - unknown });
+      }
+    }
+  }
+  const catalogRev = linuxWeb ? sha256('linux-web:' + sha256(bytes)) : sha256(bytes);
   const entries = raw.entries || [];
   const knowledge = raw.discovery?.operations ?? {};
   const pagesIndex = raw.discovery?.pages ?? {};

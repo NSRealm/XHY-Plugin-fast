@@ -127,7 +127,7 @@ else:
 
 export function createWorkflowService({
   http, ledger, catalog, credRoot, fetcher = fetch, COS: injectedCOS, launchBrowser,
-  platform = process.platform, runFile = promisify(execFile),
+  linuxWeb = false, platform = process.platform, runFile = promisify(execFile),
 }) {
   const site = createSiteWorkflows({ http, ledger, credRoot, launchBrowser, fetcher, COS: injectedCOS });
   const memberReconcile = createMemberReconcile({ http, ledger });
@@ -391,6 +391,9 @@ export function createWorkflowService({
   }
 
   async function run({ name, params = {}, requestApproval, signal, defaultAssociation }, chooseAssociation) {
+    if (linuxWeb && catalog.lookup({ op: String(name).startsWith('workflow.') ? name : 'workflow.' + name })?.kind !== 'workflow') {
+      throw new Error('Linux Web 不支持该工作流。');
+    }
     const page = /^(?:workflow\.)?miniapp\.(resolve_page|generate_qrcode)$/.exec(name);
     if (page) return miniapp(page[1] === 'generate_qrcode', withDefaultAssociation(params, defaultAssociation, 'admin'),
       { chooseAssociation, requestApproval, signal });

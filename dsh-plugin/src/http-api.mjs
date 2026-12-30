@@ -16,7 +16,7 @@ async function readBody(req) {
 }
 
 // C6: web console exposes only redacted session metadata, catalog search, snapshots, ledger, and safe super-admin credential update dialog.
-export function createApiHandler({ catalog, credStore, authService, dialogs, ledger, chamberDirectory, workbenchSettings, workbenchSessions, openWorkbenchSession }) {
+export function createApiHandler({ linuxWeb = false, catalog, credStore, authService, dialogs, ledger, chamberDirectory, workbenchSettings, workbenchSessions, openWorkbenchSession }) {
   function listSessions(chamberQuery = '', offset = 0) {
     return credStore.listWorkbenchAdmin({ chamberQuery, offset });
   }
@@ -26,6 +26,12 @@ export function createApiHandler({ catalog, credStore, authService, dialogs, led
       const url = new URL(req.url, 'http://127.0.0.1');
       const p = url.pathname.replace(/^\/api\/xhy-admin/, '') || '/';
       const dialog = { windowId: req.headers?.['x-xhy-window'] };
+      if (linuxWeb && p === '/auth/open-admin') return sendJson(res, 404, { error: '请使用「开启会话」操作协会后台接口。' });
+      if (linuxWeb && p.startsWith('/auth/login-')) {
+        const controller = new AbortController();
+        dialog.signal = controller.signal;
+        res.once?.('close', () => { if (!res.writableEnded) controller.abort(); });
+      }
       if (req.method === 'GET' && p === '/workbench-settings') {
         return sendJson(res, 200, workbenchSettings.load());
       }
@@ -48,7 +54,7 @@ export function createApiHandler({ catalog, credStore, authService, dialogs, led
           return sendJson(res, 200, credStore.setWorkbenchMobile(body));
         } catch (error) {
           if (['INVALID_MOBILE', 'TARGET_REQUIRED', 'ASSOCIATION_CONFIRMATION_REQUIRED',
-            'DEFAULT_MOBILE_REQUIRED', 'KEYCHAIN_UNAVAILABLE'].includes(error?.code)) throw error;
+            'DEFAULT_MOBILE_REQUIRED', 'KEYCHAIN_UNAVAILABLE', 'LINUX_CREDENTIAL_UNAVAILABLE'].includes(error?.code)) throw error;
           return sendJson(res, 400, { error: '手机号未能保存，请检查本机凭证存储后重试。' });
         }
       }
@@ -73,7 +79,7 @@ export function createApiHandler({ catalog, credStore, authService, dialogs, led
           superLogin,
           maskedDefaultMobile: maskMobile(credStore.loadDefaultMobile()),
           admin: listSessions(),
-          mms: credStore.listMms({ includeExpired: true, limit: 50 }),
+          ...(linuxWeb ? { linuxWeb: true } : { mms: credStore.listMms({ includeExpired: true, limit: 50 }) }),
           directory: chamberDirectory.status(),
         });
       }
@@ -130,6 +136,7 @@ export function createApiHandler({ catalog, credStore, authService, dialogs, led
       }
       if (req.method === 'POST' && p === '/auth/login-directory') {
         const { chamber, shId } = await readBody(req);
+        if (linuxWeb) return sendJson(res, 200, await authService.loginAdmin({ chamber, shId, confirmDefaultMobile: true }, dialog));
         const target = await chamberDirectory.resolveLoginTarget({ chamber, shId }, () => authService.ensureSuperSession(dialog));
         const result = await authService.loginAdmin({
           chamber: target.chamberName, shId: target.shId, confirmDefaultMobile: true,

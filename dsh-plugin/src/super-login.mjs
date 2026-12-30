@@ -36,7 +36,7 @@ async function openBackgroundPage(context) {
 }
 
 // C5, C28, C29, C31: a pending network request is not a reason to raise Chrome. Only show a visible verification on the existing page.
-async function showPendingVerification(browser, page, observed, pending) {
+async function showPendingVerification(browser, page, observed, pending, web) {
   if (!pending()) return;
   const verification = page.locator('iframe[src*=".captcha."]:visible, iframe[id*="captcha" i]:visible, iframe[title*="验证"]:visible').first();
   await Promise.race([
@@ -46,6 +46,7 @@ async function showPendingVerification(browser, page, observed, pending) {
   if (!pending()) return;
   const visible = await verification.isVisible();
   if (!pending()) return;
+  if (visible && web) throw web.verificationRequired();
   if (!visible) throw new SuperLoginError('超管登录未能加载验证页面，请稍后重试。');
   try {
     await activateChromeWindow(browser, page.context(), page, pending);
@@ -68,7 +69,7 @@ async function waitForCaptchaWidget(page, { signal, timeout = 30000, wait = ms =
 
 // C4, C6, C27: use the official password form, its interactive verification and its single login POST.
 export async function loginSuperWithPassword(input, {
-  launchBrowser, signal, sliderAttempt = attemptSlider, autoSlider = true,
+  launchBrowser, signal, sliderAttempt = attemptSlider, autoSlider = true, web,
 } = {}) {
   const username = typeof input?.username === 'string' ? input.username.trim() : '';
   const mobile = typeof input?.mobile === 'string' ? input.mobile.trim() : '';
@@ -77,14 +78,14 @@ export async function loginSuperWithPassword(input, {
     throw new SuperLoginError('请输入超管账号、11 位手机号和密码。');
   }
   signal.throwIfAborted();
-  const browser = await launchChrome({ headless: false, nativeDownloads: false }, launchBrowser);
+  const browser = await launchChrome({ headless: Boolean(web), nativeDownloads: false }, launchBrowser);
   let closing;
   const close = () => closing ??= browser.close().catch(() => {});
   signal.addEventListener('abort', close, { once: true });
   try {
     signal.throwIfAborted();
     const context = await browser.newContext({ viewport: null });
-    const page = await openBackgroundPage(context);
+    const page = web ? await context.newPage() : await openBackgroundPage(context);
     await page.goto(ADMIN_ORIGIN + '/super/#/login', { waitUntil: 'domcontentloaded' });
     await page.locator('input[type="password"]:visible').waitFor();
     if (!await waitForCaptchaWidget(page, { signal })) {
@@ -117,7 +118,7 @@ export async function loginSuperWithPassword(input, {
     signal.throwIfAborted();
     await page.getByRole('button', { name: '登录', exact: true }).click();
     let slider = { status: autoSlider ? 'pending' : 'disabled' };
-    if (autoSlider) {
+    if (!web && autoSlider) {
       // C31: a minimized window can stall. Do not leave an interactive prompt hidden indefinitely.
       let timer;
       const attempt = runAutoSlider(page, sliderAttempt, {
@@ -133,7 +134,7 @@ export async function loginSuperWithPassword(input, {
         clearTimeout(timer);
       }
     }
-    await showPendingVerification(browser, page, observed, () => !requestSeen && !signal.aborted && !page.isClosed());
+    await showPendingVerification(browser, page, observed, () => !requestSeen && !signal.aborted && !page.isClosed(), web);
     const request = await requestPromise;
     const form = new URLSearchParams(request.postData());
     if (form.get('shId') !== '0' || form.get('username') !== username || form.get('mobile') !== mobile) {
@@ -159,7 +160,7 @@ export async function loginSuperWithPassword(input, {
     signal.throwIfAborted();
     return { token, slider };
   } catch (error) {
-    if (error instanceof SuperLoginError) throw error;
+    if (error instanceof SuperLoginError || error.code === 'VERIFICATION_REQUIRED') throw error;
     throw new SuperLoginError('超管登录窗口已关闭或登录未完成，请重新登录。');
   } finally {
     signal.removeEventListener('abort', close);

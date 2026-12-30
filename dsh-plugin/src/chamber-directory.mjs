@@ -82,6 +82,7 @@ export function createChamberDirectory({ credStore, http, renewSuperSession }) {
     } catch (err) {
       if (active === job) {
         if (err?.code === 'SUPER_EXPIRED') errorMessage = '超管凭证已过期，请更新凭证后同步协会名单。';
+        else if (err?.code === 'VERIFICATION_REQUIRED') errorMessage = err.message;
         else if (job.renewing) errorMessage = '超管重登未完成，请重试或在「管理账号」中更新登录信息。';
         else errorMessage = '协会名单同步失败，请重试。';
       }
@@ -100,7 +101,7 @@ export function createChamberDirectory({ credStore, http, renewSuperSession }) {
       if (error.code !== 'SUPER_EXPIRED' || !allowRenew || !renewSuperSession || !credStore.superLoginStatus()?.enabled) {
         active?.controller.abort();
         active = null;
-        errorMessage = error.code === 'KEYCHAIN_UNAVAILABLE' ? error.message : '请先更新超管凭证，再同步协会名单。';
+        errorMessage = ['LINUX_CREDENTIAL_UNAVAILABLE', 'KEYCHAIN_UNAVAILABLE'].includes(error.code) ? error.message : '请先更新超管凭证，再同步协会名单。';
         return Promise.resolve(false);
       }
     }

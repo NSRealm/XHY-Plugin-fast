@@ -13,7 +13,8 @@ const providers = new WeakMap();
 
 // C2, C6: a new Keychain provider must authorize its own cache, even in the same host.
 function providerId(fn) {
-  if (!providers.has(fn)) providers.set(fn, Symbol());
+  const stamp = fn.cacheStamp?.();
+  if (!providers.has(fn) || providers.get(fn).stamp !== stamp) providers.set(fn, { stamp });
   return providers.get(fn);
 }
 
@@ -88,7 +89,7 @@ function decodeBatch(raw, count) {
 export function dpapiBatch(operations, protectFn = dpapiProtect) {
   if (!operations.length) return [];
   if (protectFn !== dpapiProtect) {
-    return operations.map(o => protectFn(o.action, o.input ?? '', o.directory));
+    return operations.map(o => protectFn(o.action, o.input ?? '', o.directory, o.record));
   }
   const out = [];
   for (let i = 0; i < operations.length; i += 32) {
@@ -128,7 +129,7 @@ export function readDpapiJsonCached(filePath, protectFn = dpapiProtect) {
   const cached = decryptCache.get(filePath);
   if (cached && cached.stamp === stamp && cached.provider === providerId(protectFn)) return cached.data;
   const cipher = fs.readFileSync(filePath, 'utf8').trim();
-  const plainB64 = protectFn('unprotect', cipher);
+  const plainB64 = protectFn('unprotect', cipher, undefined, filePath);
   const data = parseLosslessJson(Buffer.from(plainB64, 'base64').toString('utf8'));
   decryptCache.set(filePath, { stamp, data, provider: providerId(protectFn) });
   return data;
@@ -137,22 +138,24 @@ export function readDpapiJsonCached(filePath, protectFn = dpapiProtect) {
 export function readDpapiJsonBatchCached(filePaths, protectFn = dpapiProtect) {
   const results = new Array(filePaths.length);
   const pending = [];
+  if (!filePaths.length) return results;
+  const provider = providerId(protectFn);
   for (let i = 0; i < filePaths.length; i++) {
     const fp = filePaths[i];
     const stamp = fileStamp(fp);
     const cached = decryptCache.get(fp);
-    if (cached && cached.stamp === stamp && cached.provider === providerId(protectFn)) {
+    if (cached && cached.stamp === stamp && cached.provider === provider) {
       results[i] = cached.data;
     } else {
       pending.push({ index: i, filePath: fp, stamp, cipher: fs.readFileSync(fp, 'utf8').trim() });
     }
   }
   if (pending.length) {
-    const plains = dpapiBatch(pending.map(p => ({ action: 'unprotect', input: p.cipher })), protectFn);
+    const plains = dpapiBatch(pending.map(p => ({ action: 'unprotect', input: p.cipher, record: p.filePath })), protectFn);
     for (let j = 0; j < pending.length; j++) {
       const p = pending[j];
       const data = parseLosslessJson(Buffer.from(plains[j], 'base64').toString('utf8'));
-      decryptCache.set(p.filePath, { stamp: p.stamp, data, provider: providerId(protectFn) });
+      decryptCache.set(p.filePath, { stamp: p.stamp, data, provider });
       results[p.index] = data;
     }
   }
@@ -165,6 +168,10 @@ export function invalidateDpapiCache(filePath) {
 }
 
 export function localCredRoot(env = process.env, platform = process.platform, home = os.homedir()) {
+  if (platform === 'linux') {
+    const base = env.XDG_DATA_HOME && path.isAbsolute(env.XDG_DATA_HOME) ? env.XDG_DATA_HOME : path.join(home, '.local', 'share');
+    return path.join(base, 'XiehuiyiAdminTools');
+  }
   if (platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'XiehuiyiAdminTools');
   const base = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
   return path.join(base, 'XiehuiyiAdminTools');

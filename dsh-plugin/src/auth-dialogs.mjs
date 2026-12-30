@@ -136,6 +136,7 @@ export function createAuthDialogs(ctx) {
           finish(result);
         } catch (error) {
           if (client.pending?.id !== id) return;
+          if (error?.code === 'VERIFICATION_REQUIRED') return finish(null, error);
           attempt = undefined;
           timer.refresh();
           const loginError = error instanceof SuperLoginError || ['CHROME_NOT_FOUND', 'CHROME_LAUNCH_FAILED'].includes(error?.code)
@@ -178,7 +179,7 @@ export function createAuthDialogs(ctx) {
     windowSignal: windowId => windowId ? windows.get(windowId)?.lifetime.signal ?? AbortSignal.abort() : undefined,
     promptSuper: context => {
       const account = context?.account;
-      return ask({ kind: 'super', ...(account && {
+      return ask({ kind: 'super', ...(context?.linuxWeb && { linuxWeb: true }), ...(account && {
         accountHint: account.accountHint, mobileHint: account.mobileHint, rejected: account.rejected,
       }) }, context);
     },

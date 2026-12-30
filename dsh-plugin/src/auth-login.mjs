@@ -1,3 +1,4 @@
+import { loginScope } from './platform/index.mjs';
 import { launchChrome } from './chrome.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { loginSuperWithPassword } from './super-login.mjs';
@@ -92,7 +93,10 @@ export function createAuthService({
   launchBrowser,
   sliderAttempt = attemptSlider,
   autoSlider = true,
+  linuxWeb = false,
+  resolveDirectoryTarget,
 }) {
+  const web = linuxWeb ? loginScope(windowSignal) : null;
   // C4, C6, C26, C29: tool calls carry only the originating tab. Keep passwords out of requests to the model.
   const origins = new AsyncLocalStorage();
   let renewal;
@@ -100,11 +104,15 @@ export function createAuthService({
 
   async function updateSuperSession(dialog = {}, correcting) {
     if (!promptSuper) throw Object.assign(new Error('请在协会易工作台更新超管凭证。'), { code: 'SUPER_PROMPT_UNAVAILABLE' });
+    if (web) {
+      dialog = web.bind(dialog);
+      credStore.checkStorage();
+    }
     const account = credStore.superLoginStatus();
     let remember;
     let sameAccount = false;
     const credential = await promptSuper({
-      ...dialog, account,
+      ...dialog, account, linuxWeb,
       login: async (input, signal) => {
         const entered = {
           username: typeof input?.username === 'string' ? input.username.trim() : '',
@@ -116,7 +124,9 @@ export function createAuthService({
           entered.username ||= saved.username;
           entered.mobile ||= saved.mobile;
         }
-        const result = await loginSuperWithPassword(entered, { launchBrowser, signal, sliderAttempt, autoSlider });
+        const result = web
+          ? await web.manualLogin(dialog, signal, bound => loginSuperWithPassword(entered, { launchBrowser, signal: bound.signal, web, autoSlider: false }))
+          : await loginSuperWithPassword(entered, { launchBrowser, signal, sliderAttempt, autoSlider });
         if (input?.remember === true) remember = entered;
         sameAccount = correcting && entered.username === correcting.username && entered.mobile === correcting.mobile;
         return result;
@@ -139,7 +149,7 @@ export function createAuthService({
     let result;
     try {
       // C6, C29: let the official page handle any interactive challenge during unattended renewal.
-      result = await loginSuperWithPassword(input, { launchBrowser, signal, autoSlider: false });
+      result = await loginSuperWithPassword(input, { launchBrowser, signal, autoSlider: false, web });
     } catch (error) {
       signal.throwIfAborted();
       if (error.code !== 'SUPER_LOGIN_REJECTED') throw error;
@@ -164,6 +174,7 @@ export function createAuthService({
     }
     const account = credStore.superLoginStatus();
     if (!account?.enabled || account.rejected || !credStore.superStatus().expired) return null;
+    if (web) dialog = web.bind(dialog);
     if (call?.renewed) throw new Error('新超管凭证未通过验证，已停止本次操作，请稍后重试。');
     if (call) call.renewed = true;
     const controller = new AbortController();
@@ -199,10 +210,11 @@ export function createAuthService({
     }
   }
 
-  const windows = createAdminWindows(launchBrowser);
+  const windows = web ? null : createAdminWindows(launchBrowser);
   const opening = new Map();
 
   async function openAdmin({ chamber, shId, branchId, adminId } = {}, dialog) {
+    if (web) throw new Error('Linux Web 请用「开启会话」操作协会后台接口。');
     const target = { chamber, shId, branchId, adminId };
     let session;
     try {
@@ -237,8 +249,46 @@ export function createAuthService({
     return { status: 'opened', identity: credStore.adminIdentity(session) };
   }
 
-  // C2, C4, C6: visible login -> autofill -> get code -> attempt slider once -> wait for SMS confirmation -> save.
-  async function loginAdmin({ chamber, shId, branchId, adminId, mobile, confirmDefaultMobile = false, verificationTimeoutMs = 5 * 60 * 1000, loginTimeoutMs = 10 * 60 * 1000 } = {}, dialog) {
+  // C4, C5, C33: bind to a saved identity or to an exact directory entry before starting Chrome.
+  async function loginAdmin(target = {}, dialog = origins.getStore()) {
+    if (!web) return performAdminLogin(target, dialog);
+    dialog = web.bind(dialog);
+    credStore.checkStorage();
+    let identity;
+    try {
+      const { session } = credStore.resolveAdminSession({ ...target, allowExpired: true });
+      if (target.chamber && target.chamber !== session.chamberName) throw new Error('请核对协会全称和编号。');
+      if (!session.expired && !session.reauthRequired) {
+        return { status: 'logged_in', identity: credStore.adminIdentity(session) };
+      }
+      identity = { shId: session.shId, branchId: session.branchId, adminId: session.adminId, chamber: session.chamberName };
+    } catch (error) {
+      if (error.code !== 'SESSION_NOT_FOUND' || !resolveDirectoryTarget || target.adminId || target.branchId) throw error;
+      const chamber = String(target.chamber || '').trim();
+      const shId = String(target.shId || '').trim();
+      const matches = credStore.loadChamberDirectory()?.entries.filter(entry =>
+        (!shId || entry.shId === shId) && (!chamber || entry.chamberName === chamber)) ?? [];
+      if (matches.length !== 1) throw new Error('请在工作台核对协会全称和编号后重新登录。');
+      const entry = await resolveDirectoryTarget({ chamber: matches[0].chamberName, shId: matches[0].shId }, () => ensureSuperSession(dialog));
+      identity = { shId: entry.shId, chamber: entry.chamberName };
+    }
+    const key = JSON.stringify(['admin', identity.shId, identity.branchId, identity.adminId]);
+    return web.once(key, dialog, bound => performAdminLogin({
+      ...target, ...identity, confirmDefaultMobile: !identity.adminId || target.confirmDefaultMobile,
+    }, bound));
+  }
+
+  async function renewAdminSession(target) {
+    const call = origins.getStore();
+    if (!web || !call || call.adminRenewed) return null;
+    const { session } = credStore.resolveAdminSession({ ...target, allowExpired: true });
+    call.adminRenewed = true;
+    const selected = { shId: session.shId, branchId: session.branchId, adminId: session.adminId, chamber: session.chamberName };
+    await loginAdmin(selected, call);
+    return credStore.resolveAdminSession(selected).session;
+  }
+
+  async function performAdminLogin({ chamber, shId, branchId, adminId, mobile, confirmDefaultMobile = false, verificationTimeoutMs = 5 * 60 * 1000, loginTimeoutMs = 10 * 60 * 1000 } = {}, dialog) {
     let targetChamber = chamber ? String(chamber).trim() : '';
     let targetShId = shId ? String(shId).trim() : '';
     if (!targetChamber && targetShId) {
@@ -260,7 +310,7 @@ export function createAuthService({
     }
     let superSession = await ensureSuperSession(dialog);
 
-    const { browser, context, page, retain, close } = await windows.launch();
+    const { browser, context, page, retain, close } = web ? await web.launch(dialog.signal, launchBrowser) : await windows.launch();
     try {
       await page.goto(`${ADMIN_ORIGIN}/console/#/login`, { waitUntil: 'domcontentloaded', timeout: 60000 });
 
@@ -289,8 +339,8 @@ export function createAuthService({
         .then(() => true, () => false);
       await sendBtn.click({ timeout: 30000 });
 
-      const slider = autoSlider ? await runAutoSlider(page, sliderAttempt) : { status: 'disabled' };
-      const smsSent = await smsSentPromise;
+      const slider = !web && autoSlider ? await runAutoSlider(page, sliderAttempt) : { status: 'disabled' };
+      const smsSent = web ? await web.waitForLoginStep(page, smsSentPromise) : await smsSentPromise;
       if (!smsSent) throw new Error('等待滑块验证通过并确认短信发送超时，已停止登录。');
 
       // C4: verify chamber and mobile inputs were not altered while waiting for slider verification.
@@ -298,7 +348,14 @@ export function createAuthService({
         throw new Error('登录表单中的协会名或手机号已变化，已中止自动填码。');
       }
 
-      let code, superSavedAt;
+      let code, superSavedAt, superOwner;
+      function checkOwner() {
+        if (!web) return;
+        dialog.signal.throwIfAborted();
+        if (superOwner !== credStore.loadSuperSession().token) {
+          throw new Error('超管凭证已变更，未保存协会登录结果。请核对身份后重新发起。');
+        }
+      }
       try {
         try {
           code = await fetchSuperSmsCode(resolvedMobile.mobile, superSession, {
@@ -314,6 +371,8 @@ export function createAuthService({
           });
         }
         superSavedAt = superSession.savedAt;
+        if (web) superOwner = superSession.token;
+        checkOwner();
         // C6: browser action failures may include the input value in their call log.
         try {
           await codeInput.fill(code, { timeout: 30000 });
@@ -372,8 +431,9 @@ export function createAuthService({
             candidate.savedAt = new Date().toISOString();
             candidate.lastVerifiedAt = candidate.lastCheckedAt = candidate.savedAt;
             candidate.lastCheckStatus = 'valid';
+            checkOwner();
             const saved = credStore.saveAdminSession(candidate, prepared?.records, resolvedMobile.source);
-            retain(saved);
+            if (!web) retain(saved);
             return { status: 'logged_in', identity: credStore.adminIdentity(saved), superSavedAt, mobileSource: resolvedMobile.source, maskedMobile: maskMobile(resolvedMobile.mobile), slider };
           }
         } else {
@@ -384,13 +444,17 @@ export function createAuthService({
       }
       throw new Error('等待登录完成超时，未保存新会话。');
     } catch (error) {
-      await close().catch(() => {});
+      if (!web) await close().catch(() => {});
+      if (web && dialog.signal.aborted) throw new Error('本次登录已取消。');
       throw error;
+    } finally {
+      if (web) await close();
     }
   }
 
   // C2, C4, C6: visible MMS login waits for slider verification before super-admin SMS fetch.
   async function loginMms({ shId, mobile, verificationTimeoutMs = 5 * 60 * 1000, loginTimeoutMs = 10 * 60 * 1000 } = {}, dialog) {
+    if (web) throw new Error('Linux Web 不支持申请人登录。');
     if (!shId || !/^\d+$/.test(String(shId))) throw new Error('MMS 申请人登录需要有效的数字 shId。');
     const targetShId = String(shId);
     let resolvedMobile = credStore.resolveMobileForChamber({ shId: targetShId, explicitMobile: mobile });
@@ -487,11 +551,11 @@ export function createAuthService({
 
   return {
     promptSuper, updateSuperSession, loginAdmin, openAdmin, loginMms, ensureSuperSession,
-    withDialog, renewSuperSession, changeSuperLogin,
+    withDialog, renewSuperSession, renewAdminSession, changeSuperLogin,
     closeAdminWindows() {
       renewal?.controller.abort();
       origins.disable();
-      return windows.closeAll();
+      return web ? web.dispose() : windows.closeAll();
     },
   };
 }

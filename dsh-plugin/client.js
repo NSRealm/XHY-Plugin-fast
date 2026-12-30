@@ -202,7 +202,7 @@ window.__ModuleLoader__.load({
             h('small', null, remember
               ? '登录成功后加密保存在运行 Harness 的电脑上，凭证过期时自动重登。'
               : accountHint ? '不勾选时，登录成功后会清除之前记住的账号密码。' : '默认只保存登录凭证。勾选后，凭证过期时自动重登。')),
-          busy && h('div', { role: 'status' }, '需要人工验证时会显示 Chrome 窗口，请在其中完成验证。'),
+          busy && h('div', { role: 'status' }, question.linuxWeb ? '正在服务器登录，若需人工验证将停止本次登录。' : '需要人工验证时会显示 Chrome 窗口，请在其中完成验证。'),
         ) : h(Input, {
           ref: input, type: isSuper ? 'password' : 'tel', 'data-modal-autofocus': true,
           'aria-label': isSuper ? '超管授权凭证' : '登录手机号',
@@ -483,7 +483,7 @@ window.__ModuleLoader__.load({
       return { ...list, items, savedTotal: list.savedTotal + (newlyLoggedIn ? 1 : 0) };
     }
 
-    function SessionCard({ session, disabled, opening, onOpenSession, onOpenAdmin, onEditMobile }) {
+    function SessionCard({ session, linuxWeb, disabled, opening, onOpenSession, onOpenAdmin, onEditMobile }) {
       const { chamberName, shId, adminName, expired, reauthRequired, unlogged } = session;
       const name = chamberName || `协会 ${shId}`;
       const branch = session.branchId && session.branchId !== '0' ? `分会 ${session.branchId}` : '';
@@ -493,8 +493,8 @@ window.__ModuleLoader__.load({
       const status = unlogged ? '未登录' : reauthRequired ? '需重新登录' : expired ? '已过期' : '有效';
       const action = unlogged ? '登录' : needsLogin ? '重新登录' : '打开或切回';
       const tone = unlogged ? undefined : needsLogin ? 'warning' : 'success';
-      return h('li', { className: 'xhy-workbench-card xhy-workbench-session', 'data-can-open': canOpen || undefined },
-        h('h3', null, h('button', {
+      return h('li', { className: 'xhy-workbench-card xhy-workbench-session', 'data-can-open': canOpen || undefined, 'data-linux-web': linuxWeb || undefined },
+        h('h3', null, linuxWeb ? name : h('button', {
           type: 'button', className: 'xhy-workbench-session-name', disabled,
           title: `点击${action}协会后台`, 'aria-label': `${action}${name}后台${details ? `（${details}）` : ''}`,
           onClick: () => void onOpenAdmin(session),
@@ -513,6 +513,10 @@ window.__ModuleLoader__.load({
           h('span', { className: 'xhy-mobile-edit' }, session.maskedMobile ? '修改' : '设置手机号'),
         ),
         h('div', { className: 'xhy-workbench-session-actions' },
+          linuxWeb && !canOpen && h('button', {
+            type: 'button', className: 'xhy-workbench-button', disabled,
+            onClick: () => void onOpenAdmin(session),
+          }, unlogged ? '登录协会' : '重新登录'),
           canOpen && h('button', {
             type: 'button', className: 'xhy-workbench-button', 'data-variant': 'accent',
             disabled, onClick: () => void onOpenSession(session),
@@ -538,6 +542,8 @@ window.__ModuleLoader__.load({
       const [openingSession, setOpeningSession] = useState(null);
       const [openSessionError, setOpenSessionError] = useState('');
       const authInFlight = useRef(false);
+      const loginController = useRef(null);
+      useEffect(() => () => loginController.current?.abort(), []);
       const openSessionInFlight = useRef(false);
       const refreshVersion = useRef(0);
 
@@ -644,10 +650,12 @@ window.__ModuleLoader__.load({
       async function runAuth(route, options, { pending, success, failure }) {
         if (authInFlight.current) return;
         authInFlight.current = true;
-        setAuthStatus({ pending: true, tone: 'accent', text: pending });
+        const controller = overview?.linuxWeb && route.startsWith('/auth/login-') ? new AbortController() : null;
+        loginController.current = controller;
+        setAuthStatus({ pending: true, cancellable: Boolean(controller), tone: 'accent', text: pending });
         try {
           const result = await api(route, {
-            method: 'POST', ...options, headers: { ...options?.headers, 'X-XHY-Window': dialogWindow || 'disconnected' },
+            method: 'POST', ...options, ...(controller && { signal: controller.signal }), headers: { ...options?.headers, 'X-XHY-Window': dialogWindow || 'disconnected' },
           });
           if (result.identity && ['logged_in', 'opened', 'focused'].includes(result.status)) {
             const newlyLoggedIn = route === '/auth/login-directory';
@@ -663,9 +671,12 @@ window.__ModuleLoader__.load({
           }
           setAuthStatus({ tone: 'success', text: typeof success === 'function' ? success(result) : success });
         } catch (e) {
-          setAuthStatus({ tone: 'danger', text: `${failure}：${e.message}` });
+          setAuthStatus(controller?.signal.aborted
+            ? { tone: 'warning', text: '本次登录已取消。' }
+            : { tone: 'danger', text: `${failure}：${e.message}` });
           if (route === '/auth/open-admin') void refresh();
         } finally {
+          loginController.current = null;
           authInFlight.current = false;
         }
       }
@@ -698,20 +709,21 @@ window.__ModuleLoader__.load({
       }
 
       function onOpenAdmin({ chamberName, shId, branchId, adminId, unlogged, expired, reauthRequired }) {
-        const route = unlogged ? '/auth/login-directory' : '/auth/open-admin';
+        const route = unlogged ? '/auth/login-directory' : overview?.linuxWeb ? '/auth/login-admin' : '/auth/open-admin';
         const name = chamberName || shId;
         return runAuth(route, {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ chamber: chamberName, shId, branchId, adminId }),
         }, {
-          pending: unlogged || expired || reauthRequired
+          pending: overview?.linuxWeb ? `正在为「${name}」登录…` : unlogged || expired || reauthRequired
             ? `正在为「${name}」登录，将自动尝试滑块验证；未通过时请在浏览器中完成。`
             : `正在打开「${name}」后台。若登录已过期，将自动尝试滑块验证；未通过时请在浏览器中完成。`,
           success: result => {
+            if (overview?.linuxWeb) return '协会登录成功。';
             if (result.status === 'logged_in') return '协会会话已更新，后台窗口已保留。';
             return result.status === 'focused' ? '已显示原后台窗口。' : '已打开协会后台。';
           },
-          failure: unlogged ? '协会登录未完成' : '打开后台失败',
+          failure: unlogged || overview?.linuxWeb ? '协会登录未完成' : '打开后台失败',
         });
       }
 
@@ -804,7 +816,10 @@ window.__ModuleLoader__.load({
           session: mobileEditor.session, defaultMobile, onClose: () => setMobileEditor(null), onSaved: onMobileSaved,
         }),
         refreshError && h(Message, { tone: 'danger' }, refreshError),
-        authStatus && h(Message, { tone: authStatus.tone }, authStatus.text),
+        authStatus && h(Message, { tone: authStatus.tone }, authStatus.text,
+          authStatus.cancellable && h('button', {
+            type: 'button', className: 'xhy-workbench-button', onClick: () => loginController.current?.abort(),
+          }, '取消登录')),
         openSessionError && h(Message, { tone: 'danger' }, openSessionError),
         directoryState === 'failed' && h('div', { className: 'xhy-workbench-heading' },
           h(Message, { tone: 'warning' }, directory.error),
@@ -841,7 +856,7 @@ window.__ModuleLoader__.load({
           sessions.length > 0 && h('ul', { className: 'xhy-workbench-list' }, sessions.map(session =>
             h(SessionCard, {
               key: session.unlogged ? `directory-${session.shId}` : `${session.shId}_${session.branchId}_${session.adminId}`,
-              session, disabled: authenticating || Boolean(openingSession), opening: openingSession === session,
+              session, linuxWeb: overview?.linuxWeb, disabled: authenticating || Boolean(openingSession), opening: openingSession === session,
               onOpenSession, onOpenAdmin, onEditMobile: setMobileEditor,
             }),
           )),
@@ -1066,6 +1081,10 @@ window.__ModuleLoader__.load({
         gap: 2px 8px;
       }
       .xhy-workbench-session h3 { grid-area: name; font-size: 14px; }
+      .xhy-workbench-session[data-linux-web] h3 { overflow-wrap: anywhere; }
+      @media (pointer: coarse) {
+        .xhy-workbench-session[data-linux-web] button { min-height: 44px; }
+      }
       .xhy-workbench-session-name {
         background: none;
         border: 0;
@@ -1112,7 +1131,7 @@ window.__ModuleLoader__.load({
       .xhy-workbench-session-mobile:disabled { opacity: .55; }
       .xhy-workbench-session-actions { grid-area: actions; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
       @container (max-width: 255px) {
-        .xhy-workbench-session[data-can-open] {
+        .xhy-workbench-session[data-can-open], .xhy-workbench-session[data-linux-web] {
           grid-template-columns: minmax(0, 1fr);
           grid-template-areas: "name" "details" "mobile" "actions";
         }

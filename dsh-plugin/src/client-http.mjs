@@ -1,3 +1,4 @@
+import { requireWebService } from './platform/index.mjs';
 import { migrateArticleMedia } from './article-media.mjs';
 import { uploadBytes } from './cos.mjs';
 import fs from 'node:fs';
@@ -161,12 +162,13 @@ function resolveUrlParams(spec, query, params, ctx) {
   return result;
 }
 
-export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = fetch, onEvent = () => {}, renewSuperSession }) {
+export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = fetch, onEvent = () => {}, renewSuperSession, linuxWeb, renewAdminSession }) {
   const lookupVersion = createConsoleVersionLookup(fetcher);
   let superVersion;
 
   // C4: unify outer target association with params.shId for super-admin endpoints before approval and network dispatch.
   function resolveExecutionContext({ service, chamber, shId, branchId, adminId, userId, memberId, offerId, companyId, level, params }) {
+    if (linuxWeb) requireWebService(service);
     if (service === 'super' || service === 'super-admin-path') {
       const session = credStore.loadSuperSession();
       let outerShId = shId !== undefined && shId !== null && String(shId).trim() !== '' ? String(shId).trim() : '';
@@ -223,6 +225,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
       return resolveExecutionContext(target);
     } catch (err) {
       if (err.code === 'SUPER_EXPIRED' && await renewSuperSession?.()) return resolveExecutionContext(target);
+      if (err.code === 'SESSION_EXPIRED' && await renewAdminSession?.(target)) return resolveExecutionContext(target);
       if (err.code !== 'ASSOCIATION_CONFIRMATION_REQUIRED' || typeof chooseAssociation !== 'function') throw err;
       const shId = await chooseAssociation(err);
       const selected = err.candidates.find(candidate => candidate.shId === shId);
@@ -247,15 +250,27 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
   }
 
   async function dispatchRaw(options) {
+    if (linuxWeb) {
+      // C6, C12, C33: upload authorization is internal to a scoped admin or super operation.
+      const upload = options.service === 'resource' && options.routePath === '/cos/authV2' &&
+        options.method === 'POST' && options.internalUnredacted === true && ['admin', 'super'].includes(options.authKind);
+      if (!upload) requireWebService(options.service);
+      requireWebService(options.authKind);
+      if (options.service === 'super' && !options.routePath?.startsWith('/superAdmin/')) {
+        throw new Error('Linux Web 的超管请求必须使用超管后台接口。');
+      }
+    }
     try {
       return await dispatchRequest(options);
     } catch (error) {
       // C4, C5, C29: only a confirmed read may be replayed once. Directory pagination restarts with its own scope.
-      if (error.code !== 'SUPER_EXPIRED' || !renewSuperSession || options.directorySync) throw error;
+      const admin = error.code === 'SESSION_EXPIRED' && renewAdminSession && options.target?.adminId && options.service === 'admin';
+      if (!admin && (error.code !== 'SUPER_EXPIRED' || !renewSuperSession || options.directorySync)) throw error;
       options.signal?.throwIfAborted();
-      const session = await renewSuperSession();
+      const session = admin ? await renewAdminSession(options.target) : await renewSuperSession();
       if (!session) throw error;
       if (options.effect !== 'read') {
+        if (admin) throw Object.assign(new Error('协会凭证已更新，原操作未自动重发，请先核对结果。'), { code: 'SESSION_EXPIRED' });
         throw Object.assign(new Error('超管凭证已更新，原操作未自动重发，请核对结果后再操作。'), { code: 'SUPER_RENEWED' });
       }
       options.signal?.throwIfAborted();
@@ -465,6 +480,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
     if (/[{}]/.test(routePath)) throw Object.assign(new Error('请传入替换了占位符的具体 path。'), { code: 'PATH_REQUIRED' });
     const resolvedMethod = String(method || 'GET').toUpperCase();
     const resolvedService = service || 'admin';
+    if (linuxWeb) requireWebService(resolvedService);
     const entry = findPathEntry(resolvedService, resolvedMethod, routePath);
     if (entry && entry.service === resolvedService && entry.method === resolvedMethod) {
       assertCatalogExecutable(entry);

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
+import { webServices } from './platform/index.mjs';
 import { findMiniappPages } from './miniapp-pages.mjs';
 
 // C1, C4: guarantee every tool return value is strictly lossless JSON (no undefined/NaN/Infinity/BigInt) and matches output.schema.
@@ -110,7 +111,7 @@ function findCatalog(catalog, requestIndex, { mode, domain, query, service, effe
 }
 
 // C1: self-contained 5-tool surface with compact outputs and zero dependency on host source files or external docs.
-export function createXhyTools({ catalog, credStore, authService, http, workflows, ledger, workbenchSessions, requestApproval, askUser, requestIndex, getAttachments, dialogWindowFor, allowSuperPrompt = true, mcpSchema = false }) {
+export function createXhyTools({ linuxWeb = false, catalog, credStore, authService, http, workflows, ledger, workbenchSessions, requestApproval, askUser, requestIndex, getAttachments, dialogWindowFor, allowSuperPrompt = true, mcpSchema = false }) {
   // C1: Harness 的 PTC 只识别部分 JSON Schema。两种入口都在执行前检查范围，MCP 仍声明上下限。
   function integerOption(name, minimum, maximum, description) {
     const range = maximum === undefined ? `不小于 ${minimum}` : `${minimum} 至 ${maximum}`;
@@ -206,6 +207,9 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     };
   }
 
+  const services = linuxWeb ? [...webServices] : ['admin', 'resource', 'inner-admin', 'external', 'cert-auto-node', 'super', 'super-admin-path', 'mms'];
+  const actions = ['status', 'verify', ...(allowSuperPrompt ? ['prompt_super'] : []),
+    ...(linuxWeb ? ['login_admin'] : ['open_admin', 'login_admin', 'login_mms']), 'save_mobile'];
   return [
     {
       name: 'xhy_find',
@@ -256,14 +260,14 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
         properties: {
           op: { type: 'string', description: 'xhy_find 返回的操作 ID（与 path 二选一）' },
           path: { type: 'string', description: '直接指定接口路径（如 /job/listV2 或 /user/memberList）' },
-          service: { type: 'string', enum: ['admin', 'resource', 'inner-admin', 'external', 'cert-auto-node', 'super', 'super-admin-path', 'mms'], description: '可选，默认由目录自动匹配或 admin' },
+          service: { type: 'string', enum: services, description: '可选，默认由目录自动匹配或 admin' },
           method: { type: 'string', enum: ['GET', 'POST'] },
           encoding: { type: 'string', enum: ['query', 'form', 'json'] },
           chamber: { type: 'string', description: '目标协会名称（自动匹配本机有效会话；若有多分会/多管理员会返回候选消歧）' },
           shId: { type: 'string', description: '目标协会数字 ID。普通后台同时收到不一致的协会名称与编号时，由用户选择目标协会。超管全局接口可省略。' },
           branchId: { type: 'string', description: '可选分会 ID（多身份消歧时指定）' },
           adminId: { type: 'string', description: '可选管理员 ID（多身份消歧时指定）' },
-          userId: { type: 'string', description: '可选 MMS 申请人 userId' },
+          ...(!linuxWeb && { userId: { type: 'string', description: '可选 MMS 申请人 userId' } }),
           params: { type: 'object', additionalProperties: true, description: '接口请求参数对象' },
           pickFields: { type: 'array', items: { type: 'string' }, description: '可选：仅保留指定字段以保持上下文干净（只影响返回样本，不影响后续步骤与导出）' },
           maxItems: readMaxItems.schema,
@@ -291,14 +295,14 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     },
     {
       name: 'xhy_write',
-      description: '执行协会易后台/超管/MMS 写操作（含任意已发现的冷门前端接口）。所有写操作执行前均自动落盘留存改前快照（可查到改前数据时存原始数据，否则存元数据快照），内置防重入账本防止重复脏数据。删除、颁发证书及修改已有审批组须按 xhy_find 的 writeCheck 提供原始任务和相应查询回执，核对影响后由宿主确认。新增、编辑文章时传入正文 HTML 和封面，params.sourceUrl 传源站文章完整地址用于解析相对路径。自动转存媒体到目标协会 COS，失败保留原链接，返回 media.uploaded、media.retained。',
+      description: (linuxWeb ? '执行协会易后台/超管' : '执行协会易后台/超管/MMS') + ' 写操作（含任意已发现的冷门前端接口）。所有写操作执行前均自动落盘留存改前快照（可查到改前数据时存原始数据，否则存元数据快照），内置防重入账本防止重复脏数据。删除、颁发证书及修改已有审批组须按 xhy_find 的 writeCheck 提供原始任务和相应查询回执，核对影响后由宿主确认。新增、编辑文章时传入正文 HTML 和封面，params.sourceUrl 传源站文章完整地址用于解析相对路径。自动转存媒体到目标协会 COS，失败保留原链接，返回 media.uploaded、media.retained。',
       parameters: {
         type: 'object',
         additionalProperties: false,
         properties: {
           op: { type: 'string', description: 'xhy_find 返回的操作 ID（与 path 二选一；传入 op 时不得与目录定义的路径/方法/编码冲突）' },
           path: { type: 'string', description: '接口路径（模板路径可传展开后的具体路径）' },
-          service: { type: 'string', enum: ['admin', 'resource', 'inner-admin', 'external', 'cert-auto-node', 'super', 'super-admin-path', 'mms'] },
+          service: { type: 'string', enum: services },
           method: { type: 'string', enum: ['GET', 'POST'] },
           encoding: { type: 'string', enum: ['query', 'form', 'json', 'multipart'] },
           chamber: { type: 'string', description: '目标协会名称' },
@@ -348,20 +352,20 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     },
     {
       name: 'xhy_auth',
-      description: '管理本机协会后台、超管与 MMS 申请人会话凭证（绝不输出令牌或密码）。支持按关键词过滤会话(status)、在线核验(verify)、' + (allowSuperPrompt ? '在 Harness 弹窗登录超管账号或粘贴凭证(prompt_super，账号登录自动尝试滑块验证，未通过时在 Chrome 窗口人工完成，禁止在对话中索取密码或凭证)、' : '') + '用已保存会话打开或切回协会后台(open_admin)、协会/MMS 可见窗口重登(login_admin/login_mms；login_admin 自动尝试滑块，未通过时人工完成，通过后自动超管取码并保存)。',
+      description: linuxWeb ? '管理服务器上本人的协会和超管凭证。status 查询，verify 核验，prompt_super 在原网页更新超管凭证，login_admin 登录指定协会。需要人工验证时停止，不重复尝试，不在对话索取密码或凭证。' : '管理本机协会后台、超管与 MMS 申请人会话凭证（绝不输出令牌或密码）。支持按关键词过滤会话(status)、在线核验(verify)、' + (allowSuperPrompt ? '在 Harness 弹窗登录超管账号或粘贴凭证(prompt_super，账号登录自动尝试滑块验证，未通过时在 Chrome 窗口人工完成，禁止在对话中索取密码或凭证)、' : '') + '用已保存会话打开或切回协会后台(open_admin)、协会/MMS 可见窗口重登(login_admin/login_mms；login_admin 自动尝试滑块，未通过时人工完成，通过后自动超管取码并保存)。',
       parameters: {
         type: 'object',
         additionalProperties: false,
         required: ['action'],
         properties: {
-          action: { type: 'string', enum: ['status', 'verify', ...(allowSuperPrompt ? ['prompt_super'] : []), 'open_admin', 'login_admin', 'login_mms', 'save_mobile'] },
+          action: { type: 'string', enum: actions },
           query: { type: 'string', description: 'status 时按协会名或 shId 模糊过滤，避免上下文灌水' },
           shId: { type: 'string' },
           chamber: { type: 'string', description: 'login_admin 时必填协会全称' },
           branchId: { type: 'string' },
           adminId: { type: 'string' },
           mobile: { type: 'string', description: '可选 11 位登录手机号（不同协会可传不同手机号）' },
-          kind: { type: 'string', enum: ['all', 'admin', 'super', 'mms'], description: 'status 范围，默认 all' },
+          kind: { type: 'string', enum: linuxWeb ? ['all', 'admin', 'super'] : ['all', 'admin', 'super', 'mms'], description: 'status 范围，默认 all' },
           includeExpired: { type: 'boolean', description: 'status 是否包含已过期会话，默认 false' },
           limit: authLimit.schema,
         },
@@ -373,6 +377,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
         exec?.signal?.throwIfAborted?.();
         authLimit.check(args);
         const a = args || {};
+        if (linuxWeb && (!actions.includes(a.action) || a.kind === 'mms')) throw new Error('Linux Web 不支持该认证操作。');
         if (a.action === 'status') {
           const kind = a.kind || 'all';
           const shId = a.shId || (!a.query && kind !== 'super' ? defaultAssociation(exec)?.shId : undefined);
@@ -381,7 +386,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
             out.admin = credStore.listAdmin({ query: a.query, shId, includeExpired: a.includeExpired === true, limit: a.limit || 10 });
           }
           if (kind === 'all' || kind === 'super') out.super = credStore.superStatus();
-          if (kind === 'all' || kind === 'mms') out.mms = credStore.listMms({ shId, includeExpired: a.includeExpired === true, limit: a.limit || 10 });
+          if (!linuxWeb && (kind === 'all' || kind === 'mms')) out.mms = credStore.listMms({ shId, includeExpired: a.includeExpired === true, limit: a.limit || 10 });
           return out;
         }
         if (a.action === 'verify') {
@@ -418,7 +423,7 @@ export function createXhyTools({ catalog, credStore, authService, http, workflow
     },
     {
       name: 'xhy_workflow',
-      description: '小程序路径查询 workflow.miniapp.resolve_page、生成二维码并下载 workflow.miniapp.generate_qrcode。传 query 页面名、pageId 或 path，指定 chamber/shId 或用当前协会，具体内容传 itemName 或 pageParams，分类传 categoryName，方形码用 codeType=qrcode。投票评选按 voteName、题目按 questionName、选项按 optionName，可单传或组合，无需 query 或编号。题目打开所属评选页，选项直达详情，路径不加 .html。批量任职导入 workflow.offer.import、按证书编号更新图片 workflow.cert.update_images、创建项目申报 workflow.declaration.project、MMS 虚构测试答卷 workflow.declaration.test、申报表 Word 导出验收 workflow.declaration.export。这些流程可用 stage=help 查看业务计划，先 preview，再用 runId 继续。其他组合工作流包括字段删除（workflow.field.remove_from_business_form / remove_apply_field / delete_from_source_pool）、管理员与单位管理员（workflow.admin.grant_branches / revoke_branches / revoke_all、workflow.company_admin.transfer）、审批组增量维护（workflow.approval_group.add_members / remove_members / create，区分个人组与单位组并做提交前防漂移核对）、轮播渠道操作（workflow.carousel.publish / set_status / delete）、线下支付单义审核（workflow.offline_pay.confirm / reject_for_edit / terminate）、会员统计与核对（workflow.member.reconcile / stats）、官网搭建闭环（workflow.site.inspect / local_preview / compose_apply / public_update / custom_module_save / preview）、SSL/COS/微信文章（workflow.ssl.deploy / cos.upload / article.convert / wechat.crawl）、改前快照（workflow.snapshot.list / restore）。单义安全工作流支持 xhy_read 返回的带类型对象句柄（handles）与线上状态 Diff 确认。',
+      description: linuxWeb ? '按 xhy_find 返回的工作流 ID 操作协会或超管后台，包括会员核对、项目申报配置、小程序路径与出码、官网和改前快照。' : '小程序路径查询 workflow.miniapp.resolve_page、生成二维码并下载 workflow.miniapp.generate_qrcode。传 query 页面名、pageId 或 path，指定 chamber/shId 或用当前协会，具体内容传 itemName 或 pageParams，分类传 categoryName，方形码用 codeType=qrcode。投票评选按 voteName、题目按 questionName、选项按 optionName，可单传或组合，无需 query 或编号。题目打开所属评选页，选项直达详情，路径不加 .html。批量任职导入 workflow.offer.import、按证书编号更新图片 workflow.cert.update_images、创建项目申报 workflow.declaration.project、MMS 虚构测试答卷 workflow.declaration.test、申报表 Word 导出验收 workflow.declaration.export。这些流程可用 stage=help 查看业务计划，先 preview，再用 runId 继续。其他组合工作流包括字段删除（workflow.field.remove_from_business_form / remove_apply_field / delete_from_source_pool）、管理员与单位管理员（workflow.admin.grant_branches / revoke_branches / revoke_all、workflow.company_admin.transfer）、审批组增量维护（workflow.approval_group.add_members / remove_members / create，区分个人组与单位组并做提交前防漂移核对）、轮播渠道操作（workflow.carousel.publish / set_status / delete）、线下支付单义审核（workflow.offline_pay.confirm / reject_for_edit / terminate）、会员统计与核对（workflow.member.reconcile / stats）、官网搭建闭环（workflow.site.inspect / local_preview / compose_apply / public_update / custom_module_save / preview）、SSL/COS/微信文章（workflow.ssl.deploy / cos.upload / article.convert / wechat.crawl）、改前快照（workflow.snapshot.list / restore）。单义安全工作流支持 xhy_read 返回的带类型对象句柄（handles）与线上状态 Diff 确认。',
       parameters: {
         type: 'object',
         additionalProperties: false,
