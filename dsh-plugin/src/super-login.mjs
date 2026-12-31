@@ -3,6 +3,7 @@ import { activateChromeWindow } from './admin-windows.mjs';
 import { ADMIN_ORIGIN } from './sign.mjs';
 import { attemptSlider, runAutoSlider } from './captcha-slider.mjs';
 import { mainWorldRead } from './frame-reader.mjs';
+import { parseLosslessJson } from './dpapi.mjs';
 
 const LOGIN_URL = ADMIN_ORIGIN + '/superAdmin/chamber/login';
 const BACKGROUND_WAIT_MS = 8000;
@@ -65,6 +66,27 @@ async function waitForCaptchaWidget(page, { signal, timeout = 30000, wait = ms =
     await wait(100);
   }
   return false;
+}
+
+// C4, C6, C13, C29, C34, C36: preserve the Java Long primary key. userId and shId do not identify an operator.
+export async function readSuperLogin(response, { username, mobile }, web) {
+  const result = web ? parseLosslessJson(await response.text()) : await response.json();
+  if (result?.errno !== 0 && result?.errno !== '0') {
+    if (String(result?.errno) === '-1' && /^找不到管理员信息[,，]仔细检查账号密码手机号[。！!]?$/.test(result.errmsg)) {
+      throw Object.assign(new SuperLoginError('超管账号、手机号或密码有误，请核对后重新输入。'), { code: 'SUPER_LOGIN_REJECTED' });
+    }
+    throw new SuperLoginError('登录未通过，请稍后重试。原登录信息已保留。');
+  }
+  const { chamber, token } = result.data ?? {};
+  if ((chamber?.username && chamber.username !== username) || (chamber?.mobile && chamber.mobile !== mobile)) {
+    throw new SuperLoginError('返回的超管身份与登录账号不一致，未保存凭证。');
+  }
+  if (typeof token !== 'string' || !token.trim() || /^Bearer$/i.test(token.trim()) || /[\r\n]/.test(token)) {
+    throw new SuperLoginError('登录结果中没有有效的超管凭证，请重新登录。');
+  }
+  const id = chamber?.id;
+  const superId = typeof id === 'string' || Number.isSafeInteger(id) ? String(id) : '';
+  return { token, ...(web && /^[1-9]\d*$/.test(superId) && { superId }) };
 }
 
 // C4, C6, C27: use the official password form, its interactive verification and its single login POST.
@@ -142,23 +164,9 @@ export async function loginSuperWithPassword(input, {
     }
     const response = await request.response();
     if (!response?.ok()) throw new SuperLoginError('超管登录请求未成功，请重新登录。');
-    const result = await response.json();
-    if (result?.errno !== 0 && result?.errno !== '0') {
-      // C6, C13, C29: SuperChamberController.getLogin also shares errno -1 with unrelated failures.
-      if (String(result?.errno) === '-1' && /^找不到管理员信息[,，]仔细检查账号密码手机号[。！!]?$/.test(result.errmsg)) {
-        throw Object.assign(new SuperLoginError('超管账号、手机号或密码有误，请核对后重新输入。'), { code: 'SUPER_LOGIN_REJECTED' });
-      }
-      throw new SuperLoginError('登录未通过，请稍后重试。原登录信息已保留。');
-    }
-    const { chamber, token } = result.data ?? {};
-    if ((chamber?.username && chamber.username !== username) || (chamber?.mobile && chamber.mobile !== mobile)) {
-      throw new SuperLoginError('返回的超管身份与登录账号不一致，未保存凭证。');
-    }
-    if (typeof token !== 'string' || !token.trim() || /^Bearer$/i.test(token.trim()) || /[\r\n]/.test(token)) {
-      throw new SuperLoginError('登录结果中没有有效的超管凭证，请重新登录。');
-    }
+    const result = await readSuperLogin(response, { username, mobile }, web);
     signal.throwIfAborted();
-    return { token, slider };
+    return { ...result, slider };
   } catch (error) {
     if (error instanceof SuperLoginError || error.code === 'VERIFICATION_REQUIRED') throw error;
     throw new SuperLoginError('超管登录窗口已关闭或登录未完成，请重新登录。');

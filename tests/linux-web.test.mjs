@@ -14,7 +14,7 @@ import { createCredentialStore } from '../dsh-plugin/src/credentials.mjs';
 import { createHttpExecutor } from '../dsh-plugin/src/client-http.mjs';
 import { localCredRoot } from '../dsh-plugin/src/dpapi.mjs';
 import { hostMode } from '../dsh-plugin/src/platform/index.mjs';
-import { createLinuxProtection } from '../dsh-plugin/src/platform/linux-credentials.mjs';
+import { createLinuxProtection, credentialKeyAllowed } from '../dsh-plugin/src/platform/linux-credentials.mjs';
 import { launchChrome } from '../dsh-plugin/src/chrome.mjs';
 
 // T2, C6, C34: use separate personal data roots, synthetic identities and offline pages.
@@ -38,6 +38,20 @@ test('C1 C2 C24 C33: the service host and entry select the mode and data directo
   const base = os.tmpdir();
   assert.equal(localCredRoot({ XDG_DATA_HOME: base }, 'linux'), path.join(base, 'XiehuiyiAdminTools'));
   assert.equal(localCredRoot({ XDG_DATA_HOME: 'relative' }, 'linux', base), path.join(base, '.local/share/XiehuiyiAdminTools'));
+});
+
+test('C6 C34: Linux accepts systemd unit credentials and rejects exposed keys', () => {
+  const file = (uid, mode, size = 32) => ({ isFile: () => true, size, uid, mode });
+  const dir = (uid, mode) => ({ isDirectory: () => true, uid, mode });
+  const systemd = '/run/credentials/dsh-web.service';
+  assert.equal(credentialKeyAllowed(file(0, 0o100440), systemd, 1000, dir(0, 0o40550)), true);
+  assert.equal(credentialKeyAllowed(file(1000, 0o100600), '/tmp', 1000, dir(1000, 0o40700)), true);
+  assert.equal(credentialKeyAllowed(file(1000, 0o100644), '/tmp', 1000, dir(1000, 0o40700)), false);
+  assert.equal(credentialKeyAllowed(file(0, 0o100440), '/etc/secret', 1000, dir(0, 0o40550)), false);
+  assert.equal(credentialKeyAllowed(file(0, 0o100444), systemd, 1000, dir(0, 0o40550)), false);
+  assert.equal(credentialKeyAllowed(file(0, 0o100460), systemd, 1000, dir(0, 0o40550)), false);
+  assert.equal(credentialKeyAllowed(file(0, 0o100440), systemd, 1000, dir(0, 0o40552)), false);
+  assert.equal(credentialKeyAllowed(file(0, 0o100440, 31), systemd, 1000, dir(0, 0o40550)), false);
 });
 
 test('C2 C4 C6 C29 C34: Linux encrypted storage survives restart, rejects exchanged files and wrong or missing keys', async t => {

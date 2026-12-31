@@ -84,7 +84,7 @@ For a technical requirement, ask why and record only the real need behind it. Fo
 
 ## Linux Web 使用体验设计
 
-**交付状态**　Linux Web 在 `feat/linux-web` 分支开发，个人凭证存储、临时无界面登录、工作台和会话工具已在本机 WSL 2 通过离线测试。独立服务器部署及统一登录入口（C36、C37）处于设计阶段，尚未实现或验收。真实登录与手机实机验收仍待完成（T2）。已发布的 1.19.2 安装包仍只支持 Windows 和 macOS。两端原有的可见登录、人工验证、打开和切回协会后台、文件下载体验保持不变。
+**交付状态**　Linux Web 在 `feat/linux-web` 分支开发。独立服务器部署和统一登录入口（C36、C37）已有本地实现，在 WSL 2 用两位虚构人员、两个 Linux 用户和两版 DSH 完成离线联调。统一入口和由它管理的个人实例尚未启用 C28 的自动滑块尝试，遇到人工验证即结束登录。真实超管登录、协会登录和手机实机验收仍待完成（T2）。已发布的 1.19.2 安装包仍只支持 Windows 和 macOS。
 
 ### 统一登录入口
 
@@ -165,6 +165,16 @@ For a technical requirement, ask why and record only the real need behind it. Fo
 
 **开发与发布。** 在 `feat/linux-web` 分支完成 Linux 服务器功能和专项测试。合并前同步主开发分支，打出一份候选 npm 包。用同一份包分别验收 Windows、macOS 桌面客户端、Linux Web 服务器和独立 MCP。各项通过后合并回主开发分支，沿用统一发布流程。
 
+#### 管理员启动与更新（C6、C9、C34、C36、C37）
+
+1. 在 Linux x64 上安装 Node.js、DSH 和 Google Chrome。将同一份候选包安装到服务器命令目录，并以每位技术支持对应的 Linux 用户执行 `dsh plugin --profile web add <同一份候选包的绝对路径>`。用 `xhy-web --help` 查看入口配置示例。安装不会启动服务。
+2. 每个个人实例使用独立的非 root 用户、主目录、DSH Web 配置和工作区。通过该实例的 `$CREDENTIALS_DIRECTORY/xhy-admin.key` 提供独立的 32 字节密钥，个人数据目录权限为 `0700`。另为每人准备独立的运行目录，例如 `/run/xhy/person1`，属主为该用户，属组为入口服务专用组，权限为 `2750`。入口服务以该组为主组，个人用户不加入该组。
+3. 以个人用户运行 `xhy-web instance 123 /run/xhy/person1`，其中 `123` 替换为超管主键。个人实例内部启动仅监听回环地址的 DSH，入口通过运行目录内的 `auth.sock` 和 `web.sock` 连接。启动链接不对外打印。保留个人目录、绑定编号及原密钥，不能将原目录改配给其他人员。
+4. 入口使用独立的非 root 服务账号。配置文件中的 `origin` 是对外的 HTTPS 源地址（例如 `https://dsh.example.com:8443`，末尾不加斜杠），`listen` 是监听地址，默认仅本机。`cert`、`key` 分别指定证书链和私钥文件。`people` 的每项包含字符串超管主键 `id`、数字 Linux 用户编号 `uid` 和个人运行目录绝对路径 `dir`，三者均不能重复。先运行 `xhy-web check /etc/xhy/web.json`，通过后用 `xhy-web serve /etc/xhy/web.json` 启动。只将入口网址交给技术支持。
+5. 可用 systemd 分别管理入口和各个人实例。调整 `people` 后向入口发送 `SIGHUP`，已移除或变更归属的人员在所有设备上退出。清单无效时暂停全部访问，修复后重新加载。其他配置变更需重启。更新时先停入口，再停个人实例，统一安装同一版本，按上述顺序恢复服务。入口重启后需重新登录。
+
+**会话有效期**　未勾选「保持登录状态」时只签发浏览器会话 Cookie，服务端默认有效 8 小时。勾选后默认有效 7 天。管理员可以分别设置 `sessionMinutes` 和 `rememberMinutes`。入口在内存中保管 DSH 会话凭据，退出、过期或撤权后立即丢弃对应凭据并断开连接。当前没有调用 DSH 的跨设备注销接口。浏览器内的工作区路径只用于识别旧页面，单独复制不能获得访问权。
+
 ### 统一登录入口与人员隔离（C4–C6、C26、C27、C29、C33–C37）
 
 **访问路径。** 浏览器只访问统一的 HTTPS 入口。入口在 DSH 加载前完成鉴权，不能依靠工作台弹窗遮住已经打开的 DSH。每位技术支持使用独立的 Linux 用户和 `dsh web --no-open` 实例，单人部署也走同一入口。个人实例只接受受信入口的转发，禁止从外网或其他人员的 Linux 账号直接连接。工作区、配置、密钥、凭证、手机号、历史对话、临时浏览器、快照和回执按人隔离。
@@ -180,7 +190,7 @@ For a technical requirement, ask why and record only the real need behind it. Fo
 ### 凭证存储与接口执行（C2、C4、C5、C6、C13、C29、C34）
 
 - **保存位置**　Linux 的「本机」指运行 DSH 的个人服务器账号。建议使用 `$XDG_DATA_HOME/XiehuiyiAdminTools`，未设置时使用 `~/.local/share/XiehuiyiAdminTools`。私有目录权限为 `0700`，文件为 `0600`。首次使用在 Linux 单独建立凭证，保留 Windows 和 Mac 原有文件。
-- **凭证保护**　建议由系统服务通过 `LoadCredentialEncrypted=` 注入每人独立的密钥，沿用现有保护接口，以标准库 AES-256-GCM 加密，逐次使用新的随机数并校验记录类型和归属。保留文件锁、原子替换和过期标记。缺少原密钥或解密失败时保留密文并报错，不降级到明文。密码、原始凭证和验证码不得进入网址、日志、会话、工具结果或客户端持久存储。
+- **凭证保护**　建议由系统服务通过 `LoadCredentialEncrypted=` 注入每人独立的密钥，沿用现有保护接口，以标准库 AES-256-GCM 加密，逐次使用新的随机数并校验记录类型和归属。systemd 注入的密钥可由 root 持有并通过 unit ACL 授权给服务用户；手工密钥只接受当前用户私有且无组/其他权限的 32 字节文件。保留文件锁、原子替换和过期标记。缺少原密钥或解密失败时保留密文并报错，不降级到明文。密码、原始凭证和验证码不得进入网址、日志、会话、工具结果或客户端持久存储。
 - **会话调用**　沿用 `workbench-sessions.mjs` 的会话绑定和 `client-http.mjs` 的 HTTP 执行流程。按接口选择超管或协会凭证，调用前核对协会全称、编号、分会及管理员。名称和编号冲突时请本人确认。凭证有效时，查询、写入和名单同步直接调用接口，不启动登录浏览器。
 - **过期与防重**　保留写前核对、审批、快照和回执。仅在确认过期后进入重登流程。重新核对身份后，已核实只读的请求最多补查一次，名单同步从第一页重新开始。已派发的写入和副作用不明的请求均不重放，保留回执或标记「结果待核对」。断线、刷新和切换账号不得触发重复提交。
 
@@ -203,12 +213,14 @@ For a technical requirement, ask why and record only the real need behind it. Fo
 | 2. 登录 | `src/chrome.mjs`、`src/super-login.mjs`、`src/auth-login.mjs`、`src/admin-windows.mjs` | 分离身份采集和窗口管理。Linux 复用身份核验逻辑，跳过显示、保留、恢复和切回窗口的流程。为两类登录统一处理取消与清理。 |
 | 3. 工作台 | `client.js`、`src/http-api.mjs`、`src/auth-dialogs.mjs`、`src/chamber-directory.mjs` | 按卡片状态调用已有的名单登录、协会重登和开启会话入口。适配窄屏和触控。Linux 停用 `/auth/open-admin`，不显示「后台窗口已保留」等桌面提示。 |
 | 4. 会话与工具 | `src/tools.mjs`、`src/workbench-sessions.mjs`、`src/client-http.mjs`、`src/workflows.mjs` | Linux 的工具说明、接口检索、直接调用及工作流执行范围保持一致。停用 `open_admin`、`login_mms` 和需要申请人身份的调用，服务端同样检查。保留范围内的接口查询、执行和写入保护。 |
-| 5. 服务器部署 | `package.json`、同包的 Linux 服务启动入口及部署配置 | 分开管理统一入口服务与个人 DSH 实例的启动、停止和更新。安装、更新或加载插件时均不启动服务器。 |
-| 6. 统一登录入口 | Linux 服务入口、`src/super-login.mjs`、`src/credentials.mjs`、`client.js` | 在服务端核验超管身份、绑定个人实例并接入 DSH 原生鉴权，处理 HTTP 和 WebSocket 转发、保持登录及退出。 |
+| 5. 服务器部署 | 仓库根目录的 `package.json`、`linux-web/cli.mjs`、`linux-web/instance.mjs` | 分开管理统一入口服务与个人 DSH 实例的启动、停止和更新。安装、更新或加载插件时均不启动服务器。 |
+| 6. 统一登录入口 | 仓库根目录的 `linux-web/gateway.mjs`、`proxy.mjs`、`pages.mjs`，插件的 `src/super-login.mjs`、`src/credentials.mjs`、`src/http-api.mjs`、`client.js` | 在服务端核验超管身份、绑定个人实例并接入 DSH 原生鉴权，处理 HTTP 和 WebSocket 转发、保持登录及退出。 |
 
 ### 验收与回退
 
 在本地隔离环境运行 `npm run test:linux`。用 `npm run test:linux:package` 在临时目录打包安装，关闭测试进程的显示环境变量后从安装目录验收，不发布安装包。另用获准的测试身份在无桌面 Linux 上实测超管和协会登录，分别记录成功、需要人工验证和其他失败的次数。需要人工验证时无法完成该次登录，不能把浏览器成功启动当成登录成功。
+
+**统一入口本地离线验收（C4、C5、C6、C26、C29、C34–C37、T2）**　使用普通 Linux 用户及 OpenSSL 运行 `npm run test:linux:entry` 和 `npm run test:linux:package -- --entry`。另在本机 WSL 2 中用同一个 HTTPS 入口连接两个不同 Linux 用户的 DSH Web `0.3.0-rc.5` 和 `0.4.0-rc.2`。已验证匿名请求被拒绝、超管长编号不丢精度、取消登录、每人只看到自己的名单、同浏览器换人、跨标签页退出、其他设备保留登录、停用人员及升级后原密文可读。Chrome 在 390 和 1360 像素视口下可打开工作台，关闭并重启浏览器后，两种「保持登录状态」选择结果符合预期。超管登录结果和协会接口使用离线数据。当前统一入口和受管实例需要人工验证时结束登录，未验证真实账号和线上验证流程。
 
 **本地离线验收（C1、C4、C5、C6、C22、C26、C29、C33–C35、T2）**　在 WSL 2 的 Ubuntu x64 上，用同一份本地候选包启动 DSH Web `0.3.0-rc.5` 和 `0.4.0-rc.2`。用真实 Chrome 的 390、768 和 1360 像素宽视口检查工作台，验证了名单同步、登录提示、会话绑定、普通会话不继承协会和列表位置保留。两个实例使用各自的数据目录和 systemd 密钥，已验证错用或缺少密钥时原记录不变。模拟后台返回的协会、分会或管理员与目标不符时，停止登录并保留原凭证。登录成功、需要人工验证、超时、取消或断线后，临时 Chrome 均已关闭。上述结果使用虚构身份和模拟接口，不计入真实登录次数。
 

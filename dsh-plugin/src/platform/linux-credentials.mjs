@@ -5,6 +5,18 @@ import path from 'node:path';
 const failure = () => Object.assign(new Error('无法使用 Linux 加密凭证，请检查个人密钥和目录权限。原记录已保留。'),
   { code: 'LINUX_CREDENTIAL_UNAVAILABLE' });
 
+// C6, C34: accept the service user's private key or a root-owned systemd credential granted through its unit ACL.
+export function credentialKeyAllowed(stat, directory, uid = process.getuid?.(), directoryStat) {
+  if (!stat.isFile() || stat.size !== 32) return false;
+  if (uid === undefined) return true;
+  if (stat.uid === uid) return (stat.mode & 0o077) === 0;
+  if (stat.uid !== 0 || (stat.mode & 0o027) !== 0) return false;
+  const resolved = path.posix.resolve(directory);
+  if (path.posix.dirname(resolved) !== '/run/credentials') return false;
+  const dir = directoryStat ?? fs.lstatSync(resolved);
+  return dir.isDirectory() && dir.uid === 0 && (dir.mode & 0o022) === 0;
+}
+
 // C6, C34: systemd supplies a distinct 32-byte binary xhy-admin.key per service account.
 export function createLinuxProtection(root, directory = process.env.CREDENTIALS_DIRECTORY) {
   const uid = process.getuid?.();
@@ -39,7 +51,7 @@ export function createLinuxProtection(root, directory = process.env.CREDENTIALS_
       if (!directory || !path.isAbsolute(directory)) throw failure();
       const file = path.join(directory, 'xhy-admin.key');
       const stat = fs.lstatSync(file);
-      if (!stat.isFile() || stat.size !== 32 || (uid !== undefined && (stat.uid !== uid || (stat.mode & 0o077)))) throw failure();
+      if (!credentialKeyAllowed(stat, directory, uid)) throw failure();
       return { file, stamp: [stat.ino, stat.ctimeMs, stat.mtimeMs].join(':') };
     } catch {
       throw failure();

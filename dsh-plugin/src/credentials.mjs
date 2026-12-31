@@ -153,7 +153,8 @@ function normalizeAdminSession(raw, directoryName) {
 
 function normalizeSuperSession(raw) {
   if (raw?.schema !== 1 || typeof raw.token !== 'string' || !raw.token.trim()) return null;
-  return { schema: 1, token: raw.token, savedAt: raw.savedAt, expired: Boolean(raw.expired) };
+  return { schema: 1, token: raw.token, savedAt: raw.savedAt, expired: Boolean(raw.expired),
+    ...(raw.webOwner && { webOwner: raw.webOwner }) };
 }
 
 // C2, C4: MMS uses empty strings for absent roles. The encrypted store uses six numeric key parts.
@@ -231,7 +232,7 @@ function activeSessionsFirst(a, b) {
   return inactiveA === inactiveB ? (b.savedAt || '').localeCompare(a.savedAt || '') : inactiveA ? 1 : -1;
 }
 
-export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivateDir = null, temporarySuperToken,
+export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivateDir = null, temporarySuperToken, webOwner,
   protectFn = credentialProtection(credRoot) } = {}) {
   const chamberDir = path.join(credRoot, 'chamber-sessions');
   const chamberRecords = path.join(chamberDir, 'sessions');
@@ -558,6 +559,9 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
       throw Object.assign(new Error('尚未保存超管凭证，请调用 xhy_auth(action="prompt_super") 弹窗录入。'), { code: 'SUPER_NOT_FOUND' });
     }
     const session = normalizeSuperSession(readDpapiJsonCached(superFile, protectFn));
+    if (webOwner && session?.webOwner !== webOwner) {
+      throw Object.assign(new Error('无法确认已保存凭证的归属，请重新登录统一入口。'), { code: 'SUPER_OWNER_MISMATCH' });
+    }
     if (!session) {
       throw Object.assign(new Error('超管凭证无效，请调用 xhy_auth(action="prompt_super") 重新录入。'), { code: 'SUPER_INVALID' });
     }
@@ -570,7 +574,9 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
   // C2, C4, C6, C29: cache only the binding and masked hints with the token. Decrypt the password only for login.
   function superLoginStatus() {
     if (temporary || !fs.existsSync(superFile) || !fs.existsSync(superLoginFile)) return null;
-    const login = readDpapiJsonCached(superFile, protectFn)?.login;
+    const record = readDpapiJsonCached(superFile, protectFn);
+    if (webOwner && record?.webOwner !== webOwner) return null;
+    const login = record?.login;
     if (!login?.id) return null;
     return { id: login.id, accountHint: login.accountHint, mobileHint: login.mobileHint,
       enabled: login.enabled === true, rejected: login.rejected === true };
@@ -620,12 +626,27 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     return fs.existsSync(superFile) ? fileStamp(superFile) : null;
   }
 
-  function saveSuperSession({ token }, { remember, renewId, expectedId, expectedRevision } = {}) {
+  function saveSuperSession({ token, superId }, { remember, renewId, expectedId, expectedRevision, fromEntry } = {}) {
     if (temporary) throw new Error('临时超管凭证仅供本次连接使用。');
     const session = superRecord(token);
     withSuperLock(() => {
       if (expectedRevision !== undefined && expectedRevision !== superRevision()) throw changedSuperLogin();
       if (expectedId !== undefined && (superLoginStatus()?.id ?? null) !== expectedId) throw changedSuperLogin();
+      // C4, C29, C34, C36: an entry login refreshes only its owner's token, independently of password retention.
+      if (webOwner) {
+        const old = fs.existsSync(superFile) ? normalizeSuperSession(readDpapiJsonCached(superFile, protectFn)) : null;
+        if (!/^[1-9]\d*$/.test(webOwner) || (old?.webOwner && old.webOwner !== webOwner) ||
+            (superId !== webOwner && !(superId === undefined && !fromEntry && !old?.expired &&
+              old?.webOwner === webOwner && old.token === session.token))) {
+          throw Object.assign(new Error('无法确认凭证属于当前超管。请使用本人账号登录，换人请先退出。'), { code: 'SUPER_OWNER_MISMATCH' });
+        }
+        session.webOwner = webOwner;
+        if (fromEntry && old?.webOwner === webOwner) {
+          const login = superLoginStatus();
+          writeDpapiJsonAtomic(superFile, { ...session, ...(login && { login }) }, protectFn);
+          return;
+        }
+      }
       if (renewId) {
         const current = superLoginStatus();
         if (current?.id !== renewId || !current.enabled || current.rejected || !superStatus().expired) throw changedSuperLogin();
@@ -686,6 +707,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     if (!fs.existsSync(superFile)) return { present: false, expired: true };
     try {
       const session = normalizeSuperSession(readDpapiJsonCached(superFile, protectFn));
+      if (webOwner && session?.webOwner !== webOwner) return { present: false, expired: true };
       if (session) return { present: true, expired: session.expired, savedAt: session.savedAt || '' };
       return { present: true, expired: true, error: '超管凭证无效' };
     } catch (error) {

@@ -16,7 +16,7 @@ async function readBody(req) {
 }
 
 // C6: web console exposes only redacted session metadata, catalog search, snapshots, ledger, and safe super-admin credential update dialog.
-export function createApiHandler({ linuxWeb = false, catalog, credStore, authService, dialogs, ledger, chamberDirectory, workbenchSettings, workbenchSessions, openWorkbenchSession }) {
+export function createApiHandler({ linuxWeb = false, catalog, credStore, authService, dialogs, ledger, chamberDirectory, workbenchSettings, workbenchSessions, openWorkbenchSession, entryKey }) {
   function listSessions(chamberQuery = '', offset = 0) {
     return credStore.listWorkbenchAdmin({ chamberQuery, offset });
   }
@@ -26,6 +26,23 @@ export function createApiHandler({ linuxWeb = false, catalog, credStore, authSer
       const url = new URL(req.url, 'http://127.0.0.1');
       const p = url.pathname.replace(/^\/api\/xhy-admin/, '') || '/';
       const dialog = { windowId: req.headers?.['x-xhy-window'] };
+      // C6, C34, C36: only the private instance supervisor can hand off an authenticated login.
+      if (p === '/server-session') {
+        res.setHeader('Cache-Control', 'no-store');
+        if (!linuxWeb || !entryKey || req.method !== 'POST' || req.headers['x-xhy-entry'] !== entryKey) {
+          return sendJson(res, 404, { error: 'Not Found' });
+        }
+        try {
+          const { superId, token } = await readBody(req);
+          if (req.aborted || res.destroyed) return;
+          credStore.saveSuperSession({ superId, token }, { fromEntry: true });
+          void chamberDirectory.sync({}, { allowRenew: false });
+          dialogs?.superUpdated?.();
+          return sendJson(res, 200, { ok: true });
+        } catch {
+          return sendJson(res, 403, { error: '个人实例未能确认或保存本次身份。' });
+        }
+      }
       if (linuxWeb && p === '/auth/open-admin') return sendJson(res, 404, { error: '请使用「开启会话」操作协会后台接口。' });
       if (linuxWeb && (p === '/auth/prompt-super' || p.startsWith('/auth/login-'))) {
         const controller = new AbortController();

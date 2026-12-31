@@ -19,7 +19,9 @@ window.__ModuleLoader__.load({
     // C22: only the conversation created from the card inherits the list position.
     const pendingListPositions = new Map();
     async function api(route, options) {
-      const res = await fetch(API_BASE + route, { credentials: 'same-origin', ...options });
+      // C36: the gateway binds the page's mount to its original session, including on an account change.
+      const base = /^\/w\/[a-f0-9]{32}\//.exec(window.location?.pathname || '')?.[0];
+      const res = await fetch((base ? base.slice(0, -1) : '') + API_BASE + route, { credentials: 'same-origin', ...options });
       const data = await res.json().catch(() => ({ error: '非 JSON 响应' }));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       return data;
