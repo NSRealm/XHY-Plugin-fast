@@ -95,7 +95,7 @@ export function apply(ctx, config = {}) {
   const runtime = createRuntime({
     mode,
     webOwner,
-    ...(webOwner && { autoSlider: false }),
+    autoSlider: true,
     promptSuper: dialogs.promptSuper,
     promptMobile: dialogs.promptMobile,
     onSuperUpdated: dialogs.superUpdated,

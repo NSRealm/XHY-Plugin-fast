@@ -10,6 +10,7 @@ import { localCredRoot } from '../dsh-plugin/src/dpapi.mjs';
 import { createLinuxProtection } from '../dsh-plugin/src/platform/linux-credentials.mjs';
 
 export const validId = value => typeof value === 'string' && /^[1-9]\d{0,18}$/.test(value);
+const failure = (message, code) => Object.assign(new Error(message), { code });
 
 // C6, C34, C37: provision one directory per operator. Only its owner can create sockets.
 // Setgid lets the gateway group connect without granting it access to personal data.
@@ -37,7 +38,7 @@ export async function jsonBody(stream, limit = 16384) {
 
 async function exchange(options, body, signal) {
   const request = http.request({ ...options, signal, agent: false, method: body ? 'POST' : 'GET' });
-  request.setTimeout(15000, () => request.destroy(Error('连接超时')));
+  request.setTimeout(15000, () => request.destroy(failure('连接超时', 'INSTANCE_TIMEOUT')));
   const response = once(request, 'response');
   request.end(body ? JSON.stringify(body) : undefined);
   return (await response)[0];
@@ -49,10 +50,12 @@ export async function startSession(person, { superId, token }, signal) {
   const response = await exchange({ socketPath: path.join(person.dir, 'auth.sock'), path: '/' }, { superId, token }, signal);
   if (response.statusCode !== 200) {
     response.resume();
-    throw Error('个人实例未能保存登录');
+    throw failure('个人实例未能保存登录', 'INSTANCE_SAVE_FAILED');
   }
   const { cookie, port } = await jsonBody(response);
-  if (!/^dsh-auth-[\w-]+=[\w.-]+$/.test(cookie) || !Number.isInteger(port) || port < 1 || port > 65535) throw Error('实例授权无效');
+  if (!/^dsh-auth-[\w-]+=[\w.-]+$/.test(cookie) || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw failure('实例授权无效', 'INSTANCE_AUTH_INVALID');
+  }
   return { cookie, host: '127.0.0.1:' + port, socketPath: path.join(person.dir, 'web.sock') };
 }
 
@@ -62,13 +65,17 @@ async function authorize(endpoint, entryKey, data, signal) {
   const auth = await exchange({ ...local, path: '/' + endpoint.search }, null, signal);
   auth.resume();
   const cookie = auth.headers['set-cookie']?.[0]?.split(';')[0];
-  if (auth.statusCode !== 303 || !cookie?.startsWith('dsh-auth-')) throw Error('DSH 认证未完成');
+  if (auth.statusCode !== 303 || !cookie?.startsWith('dsh-auth-')) {
+    throw failure('DSH 认证未完成', 'INSTANCE_DSH_AUTH_FAILED');
+  }
   signal.throwIfAborted();
   const response = await exchange({
     ...local, path: '/api/xhy-admin/server-session',
     headers: { cookie, 'content-type': 'application/json', origin: endpoint.origin, 'x-xhy-entry': entryKey },
   }, data, signal);
-  if (response.statusCode !== 200 || (await jsonBody(response)).ok !== true) throw Error('个人实例未确认身份');
+  if (response.statusCode !== 200 || (await jsonBody(response)).ok !== true) {
+    throw failure('个人实例未确认身份', 'INSTANCE_IDENTITY_REJECTED');
+  }
   return { cookie, port: local.port };
 }
 

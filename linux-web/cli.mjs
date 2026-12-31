@@ -15,6 +15,8 @@ const usage = `协会易 Linux Web
   "key": "/etc/xhy/privkey.pem",
   "people": [{ "id": "123", "uid": 1001, "dir": "/run/xhy/person1" }]
 }
+临时明文 HTTP 入口仅用于测试：配置中显式加 "allowHttp": true，且 origin 使用 http://；
+会明文传输登录密码，不要长期开启，也不要用于公网。
 个人实例需安装 DSH Web 插件并配置本人的 xhy-admin.key。
 运行目录由本人持有，属组仅供入口服务使用，推荐权限 2750。
 修改人员清单后向入口服务发送 SIGHUP，移除的账号立即退出。其他配置变更须重启。`;
@@ -34,12 +36,13 @@ async function main([command, file, dir, ...extra]) {
   if (!['serve', 'check'].includes(command) || dir) throw Error(usage);
   const { createGateway } = await import('./gateway.mjs');
   const config = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const tls = { cert: fs.readFileSync(config.cert), key: fs.readFileSync(config.key) };
+  const secure = new URL(config.origin).protocol === 'https:';
+  const tls = secure ? { cert: fs.readFileSync(config.cert), key: fs.readFileSync(config.key) } : undefined;
   const gateway = createGateway(config, tls);
   if (command === 'check') {
     for (const person of config.people) checkDirectory(person, true);
     gateway.stop();
-    console.log('入口配置、证书和个人实例套接字检查通过。');
+    console.log(secure ? '入口配置、证书和个人实例套接字检查通过。' : '临时 HTTP 入口配置和个人实例套接字检查通过。');
     return;
   }
   abort.signal.addEventListener('abort', gateway.stop, { once: true });
@@ -55,7 +58,7 @@ async function main([command, file, dir, ...extra]) {
   });
   gateway.server.listen(gateway.port, config.listen ?? '127.0.0.1');
   await once(gateway.server, 'listening');
-  console.log('协会易登录入口已启动 ' + config.origin + '/');
+  console.log((secure ? '协会易登录入口已启动 ' : '临时 HTTP 登录入口已启动（明文传输，仅限测试） ') + config.origin + '/');
 }
 
 main(process.argv.slice(2)).catch(err => {

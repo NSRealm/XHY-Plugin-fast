@@ -14,7 +14,7 @@ import { createGateway, validateConfig } from '../linux-web/gateway.mjs';
 import { createLinuxProtection } from '../dsh-plugin/src/platform/linux-credentials.mjs';
 import { createCredentialStore } from '../dsh-plugin/src/credentials.mjs';
 import { createApiHandler } from '../dsh-plugin/src/http-api.mjs';
-import { readSuperLogin } from '../dsh-plugin/src/super-login.mjs';
+import { readSuperLogin, SuperLoginError } from '../dsh-plugin/src/super-login.mjs';
 
 const linux = { skip: process.platform !== 'linux' || process.getuid?.() === 0 };
 const id = '9007199254740995';
@@ -56,8 +56,42 @@ test('C34 C36 C37: ambiguous or unsafe instance bindings fail closed', linux, t 
   assert.throws(() => check(person, { ...personal(t), uid: person.uid + 1 }));
   assert.throws(() => check({ ...person, id: Number(id) }));
   assert.throws(() => validateConfig({ origin: 'http://localhost', people: [person] }));
+  assert.equal(validateConfig({ origin: 'http://localhost:8080', people: [person], allowHttp: true }).secure, false);
   fs.chmodSync(person.dir, 0o777);
   assert.throws(() => check(person));
+});
+
+test('C36: an explicit temporary HTTP entry uses a non-Secure host cookie and still requires login', linux, async t => {
+  const person = personal(t);
+  const gateway = createGateway({ origin: 'http://localhost:8080', people: [person], allowHttp: true }, undefined, {
+    login: async () => ({ superId: id, token: randomUUID() }),
+    connect: async () => ({ cookie: 'dsh-auth-fixture=' + randomUUID(), host: '127.0.0.1:1', socketPath: '/tmp/not-used' }),
+  });
+  t.after(gateway.stop);
+  gateway.server.listen(0, '127.0.0.1');
+  await once(gateway.server, 'listening');
+  const port = gateway.server.address().port;
+  const request = (route, body) => new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : undefined;
+    const req = http.request({ hostname: '127.0.0.1', port, path: route, method: data ? 'POST' : 'GET', agent: false,
+      headers: { host: 'localhost:8080', origin: 'http://localhost:8080',
+        ...(data && { 'content-type': 'application/json' }) } }, res => {
+      let text = '';
+      res.on('data', chunk => text += chunk);
+      res.on('end', () => resolve({ status: res.statusCode, text, headers: res.headers }));
+    });
+    req.on('error', reject);
+    req.end(data);
+  });
+  const page = await request('/');
+  assert.equal(page.status, 200);
+  const ticket = page.text.match(/\("([a-f0-9]{64})"\)/)[1];
+  const login = await request('/_entry/login', { ticket, username: 'fixture', mobile: '13900000001', password: 'fixture', keep: false });
+  assert.equal(login.status, 200);
+  const setCookie = login.headers['set-cookie']?.[0] || '';
+  assert.match(setCookie, /^xhy-web-http=/);
+  assert.doesNotMatch(setCookie, /Secure/);
+  assert.match(setCookie, /HttpOnly; SameSite=Strict/);
 });
 
 test('C4 C6 C29 C34 C36 T2: private handoff checks the owner and retains that operator’s password preference', linux, async t => {
@@ -128,6 +162,8 @@ test('C5 C6 C26 C34 C36 C37 T2: no token links, no anonymous access, old pages c
       }
       if (input.username === 'invalid') throw Error(input.password);
       if (input.username === 'verification') throw Object.assign(Error(), { code: 'VERIFICATION_REQUIRED' });
+      if (input.username === 'page-error') throw new SuperLoginError('超管登录页验证组件未加载完成，请检查网络后重试或改用粘贴凭证。');
+      if (input.username === 'chrome-error') throw Object.assign(Error('private-path'), { code: 'CHROME_LAUNCH_FAILED' });
       return { superId: input.username === 'known' ? id : '55', token: randomUUID() };
     },
     connect: async chosen => {
@@ -142,8 +178,13 @@ test('C5 C6 C26 C34 C36 C37 T2: no token links, no anonymous access, old pages c
   await once(gateway.server, 'listening');
   const port = gateway.server.address().port;
   const request = async (route, cookie, body, extra, signal) => {
+    const headers = { host: new URL(origin).host, origin, 'content-type': 'application/json', ...(cookie && { cookie }) };
+    for (const [name, value] of Object.entries(extra || {})) {
+      if (value === undefined) delete headers[name];
+      else headers[name] = value;
+    }
     const req = https.request({ hostname: '127.0.0.1', port, ca, path: route, signal, agent: false, method: body ? 'POST' : 'GET',
-      headers: { host: new URL(origin).host, origin, 'content-type': 'application/json', ...(cookie && { cookie }), ...extra } });
+      headers });
     const response = once(req, 'response');
     req.end(body && JSON.stringify(body));
     const [res] = await response;
@@ -185,6 +226,11 @@ test('C5 C6 C26 C34 C36 C37 T2: no token links, no anonymous access, old pages c
   await cancelled.promise;
   const verification = await submit(await fresh('verification'));
   assert.ok(verification.status === 403 && !verification.cookie && verification.text.includes('需要人工验证'));
+  const pageError = await submit(await fresh('page-error'));
+  assert.ok(pageError.status === 403 && !pageError.cookie && pageError.text.includes('验证组件未加载完成'));
+  const chromeError = await submit(await fresh('chrome-error'));
+  assert.ok(chromeError.status === 403 && !chromeError.cookie && chromeError.text.includes('Google Chrome 启动失败') &&
+    !chromeError.text.includes('private-path'));
   const invalid = await fresh('invalid');
   const failure = await submit(invalid);
   assert.ok(failure.status >= 400 && !failure.cookie && !failure.text.includes(invalid.password));
@@ -207,6 +253,14 @@ test('C5 C6 C26 C34 C36 C37 T2: no token links, no anonymous access, old pages c
   assert.equal((await request(a.base + 'api/xhy-admin/server-session', a.cookie, {})).status, 401);
   assert.equal(forwarded, 0);
   assert.equal((await request(pathA, a.cookie, null, { authorization: 'external', 'x-xhy-entry': 'external' })).text, 'private');
+  // C36: mobile WebViews can omit Origin on same-origin POST or mislabel Sec-Fetch-Site.
+  assert.equal((await request(pathA, a.cookie, {}, { origin: undefined })).status, 200);
+  assert.equal((await request(pathA, a.cookie, {}, { origin: undefined, 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors' })).status, 200);
+  assert.equal((await request(pathA, a.cookie, {}, { 'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'cors' })).status, 200);
+  assert.equal((await request(pathA, a.cookie, {}, { origin: 'null', 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'same-origin' })).status, 200);
+  assert.equal((await request(pathA, a.cookie, {}, { origin: 'null' })).status, 200);
+  assert.equal((await request(pathA, a.cookie, {}, { origin: 'null', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'same-origin' })).status, 403);
+  assert.equal((await request(pathA, a.cookie, {}, { origin: undefined, 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'cors' })).status, 403);
   const live = ws(a.cookie);
   await once(live, 'open');
   const closed = once(live, 'close');
@@ -229,5 +283,5 @@ test('C5 C6 C26 C34 C36 C37 T2: no token links, no anonymous access, old pages c
   assert.equal((await request(b.base + 'api/xhy-admin/overview', b.cookie)).status, 401);
   assert.equal((await request(d.base + 'api/xhy-admin/overview', d.cookie)).status, 401);
   assert.equal((await submit(await fresh())).status, 403);
-  assert.equal(forwarded, 4);
+  assert.equal(forwarded, 9);
 });

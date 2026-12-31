@@ -1,18 +1,23 @@
+import http from 'node:http';
 import https from 'node:https';
 import { randomBytes } from 'node:crypto';
-import { loginSuperWithPassword } from '../dsh-plugin/src/super-login.mjs';
+import { loginSuperWithPassword, SuperLoginError } from '../dsh-plugin/src/super-login.mjs';
 import { verificationRequired } from '../dsh-plugin/src/platform/linux-web.mjs';
 import { checkDirectory, jsonBody, startSession, validId } from './instance.mjs';
 import { loginPage, workspacePage } from './pages.mjs';
 import { forward, forwardSocket } from './proxy.mjs';
 
-const COOKIE = '__Host-xhy-web';
-const cookie = value => COOKIE + '=' + value + '; Path=/; Secure; HttpOnly; SameSite=Strict';
 const random = () => randomBytes(32).toString('hex');
 const errorText = {
   SUPER_LOGIN_REJECTED: '超管账号、手机号或密码有误，请核对后重新登录。',
   VERIFICATION_REQUIRED: verificationRequired().message,
   CHROME_NOT_FOUND: '服务器上未找到 Google Chrome，请联系管理员。',
+  CHROME_LAUNCH_FAILED: '服务器上的 Google Chrome 启动失败，请联系管理员。',
+  INSTANCE_SAVE_FAILED: '个人实例未能保存本次登录，请稍后重试或联系管理员。',
+  INSTANCE_AUTH_INVALID: '个人实例授权无效，请联系管理员。',
+  INSTANCE_DSH_AUTH_FAILED: '个人实例的 DSH 认证未完成，请稍后重试或联系管理员。',
+  INSTANCE_IDENTITY_REJECTED: '个人实例未能确认本次登录身份，请联系管理员。',
+  INSTANCE_TIMEOUT: '个人实例响应超时，请稍后重试。',
   TimeoutError: '本次登录已超时，请重试。',
 };
 
@@ -21,16 +26,14 @@ function json(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-function cookieValue(req) {
-  return (req.headers.cookie || '').split(/;\s*/).find(p => p.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1);
-}
-
 // C34, C37: a mapping is an explicit grant. A disabled or ambiguous identity has no default instance.
-export function validateConfig({ origin, people, sessionMinutes = 480, rememberMinutes = 10080 }) {
+export function validateConfig({ origin, people, sessionMinutes = 480, rememberMinutes = 10080, allowHttp = false }) {
   const url = new URL(origin);
-  if (url.protocol !== 'https:' || url.origin !== origin || !Array.isArray(people) ||
+  const secure = url.protocol === 'https:';
+  // C36: plain HTTP is only for an explicitly enabled temporary test entry; never a silent fallback.
+  if ((!secure && !(allowHttp === true && url.protocol === 'http:')) || url.origin !== origin || !Array.isArray(people) ||
       ![sessionMinutes, rememberMinutes].every(t => Number.isSafeInteger(t) && t > 0 && t <= 30 * 1440)) {
-    throw Error('请检查 HTTPS 地址、账号清单和登录有效期。');
+    throw Error('请检查入口地址、账号清单和登录有效期。');
   }
   const operators = new Map();
   const uids = new Set(), paths = new Set();
@@ -43,18 +46,21 @@ export function validateConfig({ origin, people, sessionMinutes = 480, rememberM
     uids.add(person.uid);
     paths.add(person.dir);
   }
-  return { origin, url, operators, sessionMinutes, rememberMinutes };
+  return { origin, url, operators, sessionMinutes, rememberMinutes, secure };
 }
 
-// C6, C35, C36: no remembered secrets, shared logins or interactive takeover on the public entry.
+// C6, C28, C35, C36: one bounded automatic slider attempt; a failed attempt ends the login.
 function authenticate(input, signal) {
-  return loginSuperWithPassword(input, { signal, web: { verificationRequired }, autoSlider: false });
+  return loginSuperWithPassword(input, { signal, web: { verificationRequired }, autoSlider: true });
 }
 
 export function createGateway(config, tls, { login = authenticate, connect = startSession, clock = Date.now } = {}) {
-  const { origin, url, sessionMinutes, rememberMinutes, operators } = validateConfig(config);
+  const { origin, url, sessionMinutes, rememberMinutes, operators, secure } = validateConfig(config);
+  const COOKIE = secure ? '__Host-xhy-web' : 'xhy-web-http';
+  const cookie = value => COOKIE + '=' + value + '; Path=/; ' + (secure ? 'Secure; ' : '') + 'HttpOnly; SameSite=Strict';
+  const cookieValue = req => (req.headers.cookie || '').split(/;\s*/).find(p => p.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1);
   const sessions = new Map(), tickets = new Map(), pending = new Set();
-  const server = https.createServer(tls);
+  const server = secure ? https.createServer(tls) : http.createServer();
   let stopping = false;
 
   function issueTicket() {
@@ -97,9 +103,16 @@ export function createGateway(config, tls, { login = authenticate, connect = sta
 
   function inspect(req) {
     if (stopping || req.headers.host !== url.host || !req.url.startsWith('/') || req.url.startsWith('//') ||
-        req.url.includes('\\') || (req.headers.origin && req.headers.origin !== origin) ||
-        ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site']) && req.headers['sec-fetch-mode'] !== 'navigate') return null;
-    if ((req.headers.upgrade || !['GET', 'HEAD'].includes(req.method)) && req.headers.origin !== origin) return null;
+        req.url.includes('\\')) return null;
+    // C36: mobile WebViews can send `Origin: null` or omit Origin on same-origin requests, and may omit
+    // Sec-Fetch-Site entirely. Treat null like absent; keep rejecting mismatched concrete Origins and
+    // explicit cross-site/same-site non-navigation requests. SameSite=Strict cookie and session stay mandatory.
+    const site = req.headers['sec-fetch-site'];
+    const navigating = req.headers['sec-fetch-mode'] === 'navigate';
+    const originHeader = req.headers.origin;
+    const opaque = originHeader === 'null';
+    if (originHeader && !opaque && originHeader !== origin) return null;
+    if ((!originHeader || opaque) && ['cross-site', 'same-site'].includes(site) && !navigating) return null;
     const parsed = new URL(req.url, origin);
     if (parsed.origin !== origin || parsed.searchParams.has('token')) return null;
     const session = sessions.get(cookieValue(req));
@@ -149,7 +162,12 @@ export function createGateway(config, tls, { login = authenticate, connect = sta
       json(res, 200, { ok: true });
     } catch (error) {
       if (!res.destroyed) {
-        const message = errorText[signal.reason?.name] || errorText[error.code];
+        const timedOut = signal.reason?.name === 'TimeoutError';
+        const reason = timedOut ? 'TimeoutError' : error?.code ||
+          (error instanceof SuperLoginError ? 'SUPER_LOGIN_ERROR' : error?.name || 'UNKNOWN');
+        console.error('xhy-web 登录未完成：' + reason);
+        // C6: SuperLoginError 只携带固定提示，不含密码、凭证或验证码。
+        const message = errorText[reason] || (error instanceof SuperLoginError ? error.message : undefined);
         fail(message ? 403 : 503, message || '登录未完成，请稍后重试或联系服务器管理员。');
       }
     } finally {
@@ -165,7 +183,12 @@ export function createGateway(config, tls, { login = authenticate, connect = sta
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     try {
       const state = inspect(req);
-      if (!state) return res.writeHead(403).end();
+      if (!state) {
+        console.error('xhy-web 拒绝请求：' + req.method + ' host=' + (req.headers.host || '-') +
+          ' origin=' + (req.headers.origin || '-') + ' site=' + (req.headers['sec-fetch-site'] || '-') +
+          ' mode=' + (req.headers['sec-fetch-mode'] || '-'));
+        return res.writeHead(403).end();
+      }
       const { parsed, session } = state;
       if (parsed.pathname === '/' && req.method === 'GET') {
         if (session) return workspacePage(res, session.view);
@@ -231,5 +254,5 @@ export function createGateway(config, tls, { login = authenticate, connect = sta
     server.closeAllConnections();
   }
 
-  return { server, stop, reloadPeople, port: Number(url.port || 443) };
+  return { server, stop, reloadPeople, port: Number(url.port || (secure ? 443 : 80)) };
 }

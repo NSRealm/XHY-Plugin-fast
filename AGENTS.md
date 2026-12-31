@@ -84,7 +84,7 @@ For a technical requirement, ask why and record only the real need behind it. Fo
 
 ## Linux Web 使用体验设计
 
-**交付状态**　Linux Web 在 `feat/linux-web` 分支开发。独立服务器部署和统一登录入口（C36、C37）已有本地实现，在 WSL 2 用两位虚构人员、两个 Linux 用户和两版 DSH 完成离线联调。统一入口和由它管理的个人实例尚未启用 C28 的自动滑块尝试，遇到人工验证即结束登录。真实超管登录、协会登录和手机实机验收仍待完成（T2）。已发布的 1.19.2 安装包仍只支持 Windows 和 macOS。
+**交付状态**　Linux Web 在 `feat/linux-web` 分支开发。独立服务器部署和统一登录入口（C36、C37）已有本地实现，在 WSL 2 用两位虚构人员、两个 Linux 用户和两版 DSH 完成离线联调。统一入口和由它管理的个人实例已启用 C28 的一次自动滑块尝试，未通过即结束登录。真实超管登录、协会登录和手机实机验收仍待完成（T2）。已发布的 1.19.2 安装包仍只支持 Windows 和 macOS。
 
 ### 统一登录入口
 
@@ -220,7 +220,7 @@ For a technical requirement, ask why and record only the real need behind it. Fo
 
 在本地隔离环境运行 `npm run test:linux`。用 `npm run test:linux:package` 在临时目录打包安装，关闭测试进程的显示环境变量后从安装目录验收，不发布安装包。另用获准的测试身份在无桌面 Linux 上实测超管和协会登录，分别记录成功、需要人工验证和其他失败的次数。需要人工验证时无法完成该次登录，不能把浏览器成功启动当成登录成功。
 
-**统一入口本地离线验收（C4、C5、C6、C26、C29、C34–C37、T2）**　使用普通 Linux 用户及 OpenSSL 运行 `npm run test:linux:entry` 和 `npm run test:linux:package -- --entry`。另在本机 WSL 2 中用同一个 HTTPS 入口连接两个不同 Linux 用户的 DSH Web `0.3.0-rc.5` 和 `0.4.0-rc.2`。已验证匿名请求被拒绝、超管长编号不丢精度、取消登录、每人只看到自己的名单、同浏览器换人、跨标签页退出、其他设备保留登录、停用人员及升级后原密文可读。Chrome 在 390 和 1360 像素视口下可打开工作台，关闭并重启浏览器后，两种「保持登录状态」选择结果符合预期。超管登录结果和协会接口使用离线数据。当前统一入口和受管实例需要人工验证时结束登录，未验证真实账号和线上验证流程。
+**统一入口本地离线验收（C4、C5、C6、C26、C29、C34–C37、T2）**　使用普通 Linux 用户及 OpenSSL 运行 `npm run test:linux:entry` 和 `npm run test:linux:package -- --entry`。另在本机 WSL 2 中用同一个 HTTPS 入口连接两个不同 Linux 用户的 DSH Web `0.3.0-rc.5` 和 `0.4.0-rc.2`。已验证匿名请求被拒绝、超管长编号不丢精度、取消登录、每人只看到自己的名单、同浏览器换人、跨标签页退出、其他设备保留登录、停用人员及升级后原密文可读。Chrome 在 390 和 1360 像素视口下可打开工作台，关闭并重启浏览器后，两种「保持登录状态」选择结果符合预期。超管登录结果和协会接口使用离线数据。当前统一入口和受管实例会先自动尝试一次滑块，未通过或需要人工验证时结束登录；真实账号和线上验证流程仍未验证。
 
 **本地离线验收（C1、C4、C5、C6、C22、C26、C29、C33–C35、T2）**　在 WSL 2 的 Ubuntu x64 上，用同一份本地候选包启动 DSH Web `0.3.0-rc.5` 和 `0.4.0-rc.2`。用真实 Chrome 的 390、768 和 1360 像素宽视口检查工作台，验证了名单同步、登录提示、会话绑定、普通会话不继承协会和列表位置保留。两个实例使用各自的数据目录和 systemd 密钥，已验证错用或缺少密钥时原记录不变。模拟后台返回的协会、分会或管理员与目标不符时，停止登录并保留原凭证。登录成功、需要人工验证、超时、取消或断线后，临时 Chrome 均已关闭。上述结果使用虚构身份和模拟接口，不计入真实登录次数。
 
@@ -252,6 +252,11 @@ For a technical requirement, ask why and record only the real need behind it. Fo
 - 超管登录在 `dsh-plugin/src/super-login.mjs` 中不再跳过 Linux 的无界面路径，等待同一次尝试结束后再进入结果判定；协会登录在 `dsh-plugin/src/auth-login.mjs` 中先等待一次滑块尝试，未确认短信已发送即按 C35 抛出 `VERIFICATION_REQUIRED`。两类登录失败或取消后都经现有 `finally` 关闭无界面 Chrome，不保存凭证、不自动重试；Windows 和 macOS 的可见人工接管流程保持不变。
 - `tests/linux-web.test.mjs` 覆盖两类登录在 Linux 下调用滑块一次、自动通过、失败关闭与并发共享；`tests/platform.test.mjs` 与 `tests/slider-login.test.mjs` 保持桌面回归通过。离线用例使用虚构身份和模拟页面，真实线上滑块与登录仍待 T2 验收。
 - systemd `LoadCredentialEncrypted=` 注入的密钥由 root 持有并通过 unit ACL 授权，`createLinuxProtection` 会接受 `/run/credentials/<unit>` 下这种 32 字节密钥，同时拒绝暴露给其他用户的密钥；WSL systemd 服务与真实服务器采用同一部署路径。
+- 统一入口 `linux-web/gateway.mjs` 的 `authenticate` 与个人实例 `dsh-plugin/index.mjs` 的 `apply` 均已显式设置 `autoSlider: true`。网关登录失败会按安全错误码返回具体提示，并把 `xhy-web 登录未完成：<code>` 写入服务日志；`SuperLoginError` 的固定提示不再被兜底文案吞掉。已重新打包 `dist/shanghuiyi-admin-tools-1.19.2.tgz`（101 个文件，1,478,545 字节，SHA256 `929AD200E6772A44AC2108B753BAE0C6463B916F2F2B719FB8891DFC41832127`），解包后插件入口可正常导入、包含 `linux-web/` 且无 `tests/` 或根级 `scripts/` 泄漏；尚未提交或发布。
+- WSL 测试部署目录为 `/opt/xhy-web`（`xhy-gateway.service`、`xhy-web@1.service`）。此前部署的是 `16cf557` 旧构建（入口 `autoSlider: false`），登录失败只显示兜底提示；已用新包替换入口 `node_modules`、`/opt/xhy-web/plugin.tgz` 和个人 profile 中的插件目录并重启服务。用不存在的测试账号验证了完整入口链路：自动滑块一次通过、站点返回后提示“超管账号、手机号或密码有误”；真实超管登录仍待用真实账号验证。
+- 手机访问的入口已改为 Windows 局域网地址 `https://192.168.0.224:8443/`：入口 `origin` 设为该地址、`listen` 设为 `0.0.0.0`，证书用原 mkcert CA 重签，SAN 含 `DNS:localhost, IP:127.0.0.1, IP:192.168.0.224`；Windows 已添加 `portproxy`（0.0.0.0:8443 → 当前 WSL IP 172.30.3.99:8443）和防火墙规则 `XHY Web 8443`。`redeploy-xhy-web.sh` 的默认值已同步；WSL 重启后 IP 可能变化，需要重设 `portproxy` 的 `connectaddress`。手机需与电脑同一局域网，首次访问需信任或继续接受 mkcert 证书。
+- 手机发消息报 `HTTP 403 (gateway/internal)` 的根因是网关对请求来源校验过严。手机 WebView 的同源 POST 实测带 `origin=null`（有时同时 `site=same-origin mode=same-origin`，HTTP 下则完全没有 Fetch Metadata：`site=- mode=-`）；DSH 自身只拒绝代理改写后可证明的 cross-site。已修改 `gateway.mjs`：具体错误 Origin 仍拒绝；`Origin: null` 按“无 Origin”处理，无 Origin/null 时只拒绝明确的 cross-site/same-site 非导航请求，仍依赖 Host 校验、SameSite=Strict HttpOnly 会话 Cookie 与 session 查找。`proxy.mjs` 不再把浏览器的 `Sec-Fetch-Site` 透传给 DSH，并补充被拒请求的脱敏日志（方法、Host/Origin/Sec-Fetch 头）。`tests/linux-entry.test.mjs` 覆盖无 Origin、`Origin: null`（带/不带 Fetch Metadata）及跨站拒绝。已部署到 WSL 入口；重新打包后 tarball 为 1,478,545 字节、SHA256 `929AD200E6772A44AC2108B753BAE0C6463B916F2F2B719FB8891DFC41832127`。
+- 临时明文 HTTP 测试入口已启用：`xhy-gateway-http.service` 监听 `0.0.0.0:8080`，配置 `/etc/xhy-web/web-http.json` 显式 `allowHttp: true`、origin `http://192.168.0.224:8080`，Cookie 为不带 `Secure` 的 `xhy-web-http`（仍 HttpOnly、SameSite=Strict）；Windows 已加 `portproxy` 0.0.0.0:8080 → 172.30.3.99:8080 与防火墙规则 `XHY Web HTTP 8080`。HTTPS 8443 保持运行；HTTP 入口仅用于局域网测试，密码会明文传输，长期使用应关闭。`gateway.mjs`/`cli.mjs` 默认仍拒绝 http，只有显式 `allowHttp: true` 才启用；`tests/linux-entry.test.mjs` 覆盖显式 HTTP 模式与 Cookie 属性。停用 WSL：`systemctl disable --now xhy-gateway-http && rm -f /etc/systemd/system/xhy-gateway-http.service /etc/xhy-web/web-http.json && systemctl daemon-reload`；Windows 管理员 PowerShell：`netsh interface portproxy delete v4tov4 listenaddress=0.0.0.0 listenport=8080`、`Remove-NetFirewallRule -DisplayName 'XHY Web HTTP 8080'`。修复后 tarball 为 1,478,545 字节、SHA256 `929AD200E6772A44AC2108B753BAE0C6463B916F2F2B719FB8891DFC41832127`。
 
 ### 1.18.1 超管账号登录与自动滑块
 

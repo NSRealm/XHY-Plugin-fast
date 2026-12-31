@@ -4,7 +4,7 @@ import http from 'node:http';
 function upstreamHeaders(req, upstream, upgrade) {
   const headers = { host: upstream.host, cookie: upstream.cookie };
   for (const name of ['accept', 'accept-language', 'accept-encoding', 'content-type', 'content-length',
-    'user-agent', 'range', 'if-range', 'x-xhy-window', 'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest']) {
+    'user-agent', 'range', 'if-range', 'x-xhy-window', 'sec-fetch-mode', 'sec-fetch-dest']) {
     if (req.headers[name] !== undefined) headers[name] = req.headers[name];
   }
   if (req.headers.origin) headers.origin = 'http://' + upstream.host;
