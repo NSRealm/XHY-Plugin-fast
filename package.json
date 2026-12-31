@@ -63,6 +63,7 @@
   "scripts": {
     "test": "node --test tests/platform.test.mjs tests/constraints.test.mjs tests/processes.test.mjs tests/slider-login.test.mjs && node --test tests/admin-downloads.test.mjs && npm run test:linux",
     "test:linux": "node --test tests/linux-web.test.mjs",
+    "test:linux:package": "node scripts/test-linux-package.mjs",
     "discovery:build": "node scripts/generate-catalog.mjs",
     "discovery:check": "node scripts/generate-catalog.mjs --check",
     "discovery:eval": "node scripts/evaluate-discovery.mjs",

@@ -9,7 +9,7 @@ import { captureAdminPage, createAdminWindows } from './admin-windows.mjs';
 import { attemptSlider, runAutoSlider } from './captcha-slider.mjs';
 
 // C2, C6: fetch SMS code via super-admin without ever logging or returning the code.
-export async function fetchSuperSmsCode(mobile, superSession, { fetcher = fetch, timeout = 30000, onExpired = () => {} } = {}) {
+export async function fetchSuperSmsCode(mobile, superSession, { fetcher = fetch, timeout = 30000, signal, onExpired = () => {} } = {}) {
   if (!/^1\d{10}$/.test(String(mobile || ''))) throw new Error('登录手机号必须为 11 位数字。');
   const params = { mobile: String(mobile) };
   let res;
@@ -17,7 +17,7 @@ export async function fetchSuperSmsCode(mobile, superSession, { fetcher = fetch,
     res = await fetcher(`${ADMIN_ORIGIN}/superAdmin/smsCode`, {
       method: 'POST',
       redirect: 'error',
-      signal: AbortSignal.timeout(timeout),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout),
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/x-www-form-urlencoded',
@@ -89,6 +89,7 @@ export function createAuthService({
   promptSuper,
   promptMobile = () => { throw Object.assign(new Error('缺少登录手机号，请指定 mobile 或先在工作台保存该协会的号码。'), { code: 'MOBILE_REQUIRED' }); },
   onSuperUpdated = () => {},
+  onAdminUpdated = () => {},
   windowSignal,
   launchBrowser,
   sliderAttempt = attemptSlider,
@@ -102,6 +103,20 @@ export function createAuthService({
   let renewal;
   const withDialog = (dialog, fn) => origins.run(dialog, fn);
 
+  // C4, C5, C26, C29: automatic and manual attempts for the same account share the save, not a password.
+  function saveWebLogin(input, dialog, options) {
+    return web.superLogin(input, dialog, async signal => {
+      if (options.expectedRevision !== undefined && options.expectedRevision !== credStore.superRevision()) {
+        throw Object.assign(new Error('超管登录信息已变更，请刷新后再操作。'), { code: 'SUPER_CHANGED' });
+      }
+      const result = await loginSuperWithPassword(input, { launchBrowser, signal, autoSlider: false, web });
+      signal.throwIfAborted();
+      const saved = credStore.saveSuperSession(result, options);
+      onSuperUpdated(dialog);
+      return saved;
+    });
+  }
+
   async function updateSuperSession(dialog = {}, correcting) {
     if (!promptSuper) throw Object.assign(new Error('请在协会易工作台更新超管凭证。'), { code: 'SUPER_PROMPT_UNAVAILABLE' });
     if (web) {
@@ -109,6 +124,8 @@ export function createAuthService({
       credStore.checkStorage();
     }
     const account = credStore.superLoginStatus();
+    const expectedRevision = web ? credStore.superRevision() : undefined;
+    let webSaved;
     let remember;
     let sameAccount = false;
     const credential = await promptSuper({
@@ -124,21 +141,27 @@ export function createAuthService({
           entered.username ||= saved.username;
           entered.mobile ||= saved.mobile;
         }
-        const result = web
-          ? await web.manualLogin(dialog, signal, bound => loginSuperWithPassword(entered, { launchBrowser, signal: bound.signal, web, autoSlider: false }))
-          : await loginSuperWithPassword(entered, { launchBrowser, signal, sliderAttempt, autoSlider });
+        const matching = correcting && entered.username === correcting.username && entered.mobile === correcting.mobile;
+        if (web) {
+          const owner = { ...dialog, signal: AbortSignal.any([dialog.signal, signal]),
+            syncingDirectory: correcting && !matching ? false : dialog.syncingDirectory };
+          webSaved = await saveWebLogin(entered, owner, { expectedRevision, remember: input?.remember === true ? entered : undefined });
+          sameAccount = matching;
+          return webSaved;
+        }
+        const result = await loginSuperWithPassword(entered, { launchBrowser, signal, sliderAttempt, autoSlider });
+        sameAccount = matching;
         if (input?.remember === true) remember = entered;
-        sameAccount = correcting && entered.username === correcting.username && entered.mobile === correcting.mobile;
         return result;
       },
     });
     dialog?.signal?.throwIfAborted();
-    const saved = credStore.saveSuperSession(credential, { remember, expectedId: account?.id ?? null });
+    const saved = webSaved ?? credStore.saveSuperSession(credential, { remember, expectedId: account?.id ?? null, expectedRevision });
     if (correcting && !sameAccount) {
-      onSuperUpdated({ ...dialog, syncingDirectory: false });
+      if (!webSaved) onSuperUpdated({ ...dialog, syncingDirectory: false });
       throw Object.assign(new Error('超管身份已更新，请确认账号后重新发起原操作。'), { code: 'SUPER_CHANGED' });
     }
-    onSuperUpdated(dialog);
+    if (!webSaved) onSuperUpdated(dialog);
     return saved;
   }
 
@@ -148,8 +171,13 @@ export function createAuthService({
     const input = credStore.readSuperLogin(account.id);
     let result;
     try {
+      if (web) {
+        await saveWebLogin(input, dialog, { renewId: account.id });
+        signal.throwIfAborted();
+        return credStore.loadSuperSession();
+      }
       // C6, C29: let the official page handle any interactive challenge during unattended renewal.
-      result = await loginSuperWithPassword(input, { launchBrowser, signal, autoSlider: false, web });
+      result = await loginSuperWithPassword(input, { launchBrowser, signal, autoSlider: false });
     } catch (error) {
       signal.throwIfAborted();
       if (error.code !== 'SUPER_LOGIN_REJECTED') throw error;
@@ -170,7 +198,11 @@ export function createAuthService({
     const call = origins.getStore();
     if (renewal) {
       if (call) call.renewed = true;
-      return renewal.promise;
+      if (!web) return renewal.promise;
+      if (credStore.superLoginStatus()?.id !== renewal.id) {
+        throw Object.assign(new Error('超管身份已变更，请确认后重新操作。'), { code: 'SUPER_CHANGED' });
+      }
+      return web.follow(renewal.promise, web.bind(dialog).signal);
     }
     const account = credStore.superLoginStatus();
     if (!account?.enabled || account.rejected || !credStore.superStatus().expired) return null;
@@ -179,7 +211,7 @@ export function createAuthService({
     if (call) call.renewed = true;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, dialog.signal, windowSignal?.(dialog.windowId)].filter(Boolean));
-    const task = { controller };
+    const task = { controller, id: account.id };
     renewal = task;
     task.promise = renewAccount(account, { ...dialog, signal }).finally(() => {
       if (renewal === task) renewal = undefined;
@@ -269,13 +301,16 @@ export function createAuthService({
       const matches = credStore.loadChamberDirectory()?.entries.filter(entry =>
         (!shId || entry.shId === shId) && (!chamber || entry.chamberName === chamber)) ?? [];
       if (matches.length !== 1) throw new Error('请在工作台核对协会全称和编号后重新登录。');
-      const entry = await resolveDirectoryTarget({ chamber: matches[0].chamberName, shId: matches[0].shId }, () => ensureSuperSession(dialog));
-      identity = { shId: entry.shId, chamber: entry.chamberName };
+      identity = { shId: matches[0].shId, chamber: matches[0].chamberName };
     }
     const key = JSON.stringify(['admin', identity.shId, identity.branchId, identity.adminId]);
-    return web.once(key, dialog, bound => performAdminLogin({
-      ...target, ...identity, confirmDefaultMobile: !identity.adminId || target.confirmDefaultMobile,
-    }, bound));
+    return web.once(key, dialog, async bound => {
+      if (!identity.adminId) await resolveDirectoryTarget(identity, () => ensureSuperSession(bound));
+      bound.signal.throwIfAborted();
+      return performAdminLogin({
+        ...target, ...identity, confirmDefaultMobile: !identity.adminId || target.confirmDefaultMobile,
+      }, bound);
+    });
   }
 
   async function renewAdminSession(target) {
@@ -349,6 +384,13 @@ export function createAuthService({
       }
 
       let code, superSavedAt, superOwner;
+      const readCode = () => fetchSuperSmsCode(resolvedMobile.mobile, superSession, {
+        fetcher, signal: web ? dialog.signal : undefined,
+        onExpired: current => {
+          const expired = credStore.expireSuperSession(current);
+          if (web && !expired) throw new Error('超管凭证已变更，请重新核对登录身份。');
+        },
+      });
       function checkOwner() {
         if (!web) return;
         dialog.signal.throwIfAborted();
@@ -358,17 +400,11 @@ export function createAuthService({
       }
       try {
         try {
-          code = await fetchSuperSmsCode(resolvedMobile.mobile, superSession, {
-            fetcher,
-            onExpired: s => credStore.expireSuperSession(s),
-          });
+          code = await readCode();
         } catch (err) {
           if (err.code !== 'SUPER_EXPIRED') throw err;
           superSession = await ensureSuperSession(dialog);
-          code = await fetchSuperSmsCode(resolvedMobile.mobile, superSession, {
-            fetcher,
-            onExpired: s => credStore.expireSuperSession(s),
-          });
+          code = await readCode();
         }
         superSavedAt = superSession.savedAt;
         if (web) superOwner = superSession.token;
@@ -421,7 +457,7 @@ export function createAuthService({
             if (wrongBranch) throw new Error('登录后的分会身份与目标不符，未保存。');
             if (wrongAdmin) throw new Error('登录后的管理员身份与目标不符，未保存。');
             candidate.cookies = await context.cookies(`${ADMIN_ORIGIN}/admin/`);
-            if (verifyAdminOnline) await verifyAdminOnline(candidate, { persistVersion: false });
+            if (verifyAdminOnline) await verifyAdminOnline(candidate, { persistVersion: false, ...(web && { signal: dialog.signal }) });
             const prepared = await preparation;
             if (prepared?.error) throw prepared.error;
             if (!browser.isConnected() || page.isClosed()) throw new Error('登录窗口已关闭，未保存会话。');
@@ -433,7 +469,8 @@ export function createAuthService({
             candidate.lastCheckStatus = 'valid';
             checkOwner();
             const saved = credStore.saveAdminSession(candidate, prepared?.records, resolvedMobile.source);
-            if (!web) retain(saved);
+            if (web) onAdminUpdated(dialog);
+            else retain(saved);
             return { status: 'logged_in', identity: credStore.adminIdentity(saved), superSavedAt, mobileSource: resolvedMobile.source, maskedMobile: maskMobile(resolvedMobile.mobile), slider };
           }
         } else {

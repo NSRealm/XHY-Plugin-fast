@@ -51,8 +51,8 @@
         "forwardedFields": 0
       }
     },
-    "sourceHash": "f386cfc07808a084c97634341a88af68cf9adaf30b3779888f62740c437c449a",
-    "sourceRevision": "020ffa90522b69bf1d09799436865d8925aaf513"
+    "sourceHash": "217426d48abdca4271880d02ebab1cad2c5a12da50d77e760d2854ef68915a11",
+    "sourceRevision": "912c0005fbbe6046acf422a94e7be9b327be570a"
   },
   "pages": [
     {
@@ -332,7 +332,7 @@
         "id": [
           "mina/pages/activity/detail/activityDetail.js:253",
           "internalJumpUrl.vue:102",
-          "chamberActivity.vue:757",
+          "chamberActivity.vue:756",
           "homeIconOtherParams.js:90",
           "ActivityWxacodeServiceImpl.java:226",
           "HomeIconEnum.java:37",
@@ -357,7 +357,7 @@
             "id",
             "showSignCode"
           ],
-          "source": "chamberActivity.vue:757",
+          "source": "chamberActivity.vue:756",
           "fixed": {
             "showSignCode": "true"
           }
@@ -610,7 +610,7 @@
           "HomeIconEnum.java:61",
           "SystemMessageTypeEnum.java:18",
           "ArticleServiceImpl.java:697",
-          "WxMpNewsServiceImpl.java:53"
+          "WxMpNewsServiceImpl.java:124"
         ],
         "scene": [
           "mina/pages/news/article/article.js:76",
@@ -5635,12 +5635,12 @@
         "evidence": [
           "mina/package-activity/pages/importSign/importSign.js:33",
           "mina/package-activity/pages/importSign/importSign.js:50",
-          "mina/package-activity/pages/multSign/multSign.js:895",
+          "mina/package-activity/pages/multSign/multSign.js:894",
           "mina/package-activity/pages/importSignList/importSignList.js:209",
           "mina/package-activity/pages/importSign/importSign.js:187"
         ],
         "incoming": [
-          "mina/package-activity/pages/multSign/multSign.js:919"
+          "mina/package-activity/pages/multSign/multSign.js:918"
         ],
         "via": {
           "id": "P092",
@@ -5929,7 +5929,7 @@
         "incoming": [
           "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:193",
           "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:236",
-          "mina/package-activity/pages/multSign/multSign.js:1099"
+          "mina/package-activity/pages/multSign/multSign.js:1098"
         ],
         "via": {
           "id": "P092",
@@ -6090,12 +6090,12 @@
           "mina/package-activity/pages/signFee/signFee.js:191",
           "mina/package-activity/pages/signFee/signFee.js:227",
           "mina/package-training/pages/examDetail/examDetail.js:121",
-          "mina/package-activity/pages/multSign/multSign.js:1099",
+          "mina/package-activity/pages/multSign/multSign.js:1098",
           "mina/package-activity/pages/signFee/signFee.js:642"
         ],
         "incoming": [
           "mina/package-activity/pages/importSignList/importSignList.js:197",
-          "mina/package-activity/pages/multSign/multSign.js:1212",
+          "mina/package-activity/pages/multSign/multSign.js:1211",
           "mina/package-activity/pages/sign/activitySign.js:396",
           "mina/package-activity/pages/signInfo/signInfo.js:569",
           "mina/package-activity/pages/signInfo/signInfo.js:585",
@@ -6308,7 +6308,7 @@
           "mina/components/activity/activity-btn/activity-btn.js:142",
           "mina/package-activity/pages/activitySenior/activitySenior.js:510",
           "mina/package-activity/pages/companyPendingPool/companyPendingPool.js:370",
-          "mina/package-activity/pages/multSign/multSign.js:1394",
+          "mina/package-activity/pages/multSign/multSign.js:1393",
           "mina/package-activity/pages/signFee/signFee.js:1189",
           "mina/package-exhibition/pages/exhibitionDetail/exhibitionDetail.js:234",
           "mina/package-training/pages/content/content.js:558",

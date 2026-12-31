@@ -27,7 +27,7 @@ export function createApiHandler({ linuxWeb = false, catalog, credStore, authSer
       const p = url.pathname.replace(/^\/api\/xhy-admin/, '') || '/';
       const dialog = { windowId: req.headers?.['x-xhy-window'] };
       if (linuxWeb && p === '/auth/open-admin') return sendJson(res, 404, { error: '请使用「开启会话」操作协会后台接口。' });
-      if (linuxWeb && p.startsWith('/auth/login-')) {
+      if (linuxWeb && (p === '/auth/prompt-super' || p.startsWith('/auth/login-'))) {
         const controller = new AbortController();
         dialog.signal = controller.signal;
         res.once?.('close', () => { if (!res.writableEnded) controller.abort(); });

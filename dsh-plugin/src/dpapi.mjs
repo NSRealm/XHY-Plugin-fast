@@ -113,7 +113,7 @@ export async function prepareDpapiBatch(operations, protectFn = dpapiProtect) {
   return decodeBatch(raw, operations.length);
 }
 
-function fileStamp(filePath) {
+export function fileStamp(filePath) {
   const stat = fs.statSync(filePath);
   return `${stat.ino}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}`;
 }

@@ -25,18 +25,43 @@ export function createLoginScope(windowSignal) {
     signal.throwIfAborted();
     return { ...dialog, signal };
   }
+  // C5, C26, C35: leaving a waiting tab cancels only its wait. The first tab owns the browser.
+  async function follow(job, signal) {
+    signal.throwIfAborted();
+    const cancelled = Promise.withResolvers();
+    const stop = () => cancelled.reject(Object.assign(new Error('本次登录已取消。'), { code: 'USER_CANCELLED' }));
+    signal.addEventListener('abort', stop, { once: true });
+    try {
+      return await Promise.race([job, cancelled.promise]);
+    } finally {
+      signal.removeEventListener('abort', stop);
+    }
+  }
   function once(key, dialog, run) {
     const bound = bind(dialog);
     const active = pending.get(key);
-    if (active) return active;
-    const job = Promise.resolve().then(() => run(bound)).finally(() => pending.delete(key));
+    if (active) return follow(active, bound.signal);
+    const job = Promise.resolve().then(() => {
+      bound.signal.throwIfAborted();
+      return run(bound);
+    }).finally(() => pending.delete(key));
     pending.set(key, job);
     return job;
   }
-  // C4, C29: do not share manually entered credentials or save another tab's password.
-  function manualLogin(dialog, attempt, run) {
-    if (pending.has('manual')) throw new Error('已有超管登录正在进行，请等待本次登录结束。');
-    return once('manual', { ...dialog, signal: AbortSignal.any([dialog.signal, attempt]) }, run);
+  // C4, C5, C6, C29: only the owner submits and saves its own form. Waiters receive a receipt.
+  function superLogin({ username, mobile }, dialog, run) {
+    return once(JSON.stringify(['super', username, mobile]), dialog, async bound => {
+      const timeout = AbortSignal.timeout(300000);
+      const signal = AbortSignal.any([bound.signal, timeout]);
+      try {
+        return await run(signal);
+      } catch (error) {
+        if (timeout.aborted && !bound.signal.aborted) {
+          throw Object.assign(new Error('超管登录超时，原凭证已保留。'), { code: 'LOGIN_TIMEOUT' });
+        }
+        throw error;
+      }
+    });
   }
   async function launch(signal, launchBrowser) {
     signal.throwIfAborted();
@@ -61,5 +86,5 @@ export function createLoginScope(windowSignal) {
     lifetime.abort();
     await Promise.allSettled(pending.values());
   }
-  return { bind, once, manualLogin, launch, dispose, waitForLoginStep, verificationRequired };
+  return { bind, once, follow, superLogin, launch, dispose, waitForLoginStep, verificationRequired };
 }

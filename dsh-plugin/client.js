@@ -70,6 +70,7 @@ window.__ModuleLoader__.load({
               dialogWindow = data.windowId;
               window.dispatchEvent?.(new Event('xhy-auth-ready'));
             } else if (data.superUpdated) window.dispatchEvent(new Event('xhy-super-updated'));
+            else if (data.adminUpdated) window.dispatchEvent(new Event('xhy-admin-updated'));
             else if (data.closed) setQuestion(current => current?.id === data.closed ? null : current);
             else if (data.id) setQuestion({ ...data, socket });
           });
@@ -487,7 +488,8 @@ window.__ModuleLoader__.load({
       const { chamberName, shId, adminName, expired, reauthRequired, unlogged } = session;
       const name = chamberName || `协会 ${shId}`;
       const branch = session.branchId && session.branchId !== '0' ? `分会 ${session.branchId}` : '';
-      const details = [adminName, chamberName && `协会 ${shId}`, branch].filter(Boolean).join(' · ');
+      const admin = adminName || (linuxWeb && session.adminId ? `管理员 ${session.adminId}` : '');
+      const details = [admin, chamberName && `协会 ${shId}`, branch].filter(Boolean).join(' · ');
       const needsLogin = expired || reauthRequired;
       const canOpen = !needsLogin && !unlogged;
       const status = unlogged ? '未登录' : reauthRequired ? '需重新登录' : expired ? '已过期' : '有效';
@@ -581,7 +583,11 @@ window.__ModuleLoader__.load({
         if (!visible) return;
         const updated = () => { if (!authInFlight.current) void refresh(); };
         window.addEventListener('xhy-super-updated', updated);
-        return () => window.removeEventListener('xhy-super-updated', updated);
+        window.addEventListener('xhy-admin-updated', updated);
+        return () => {
+          window.removeEventListener('xhy-super-updated', updated);
+          window.removeEventListener('xhy-admin-updated', updated);
+        };
       }, [visible, refresh]);
 
       useEffect(() => {
@@ -650,7 +656,7 @@ window.__ModuleLoader__.load({
       async function runAuth(route, options, { pending, success, failure }) {
         if (authInFlight.current) return;
         authInFlight.current = true;
-        const controller = overview?.linuxWeb && route.startsWith('/auth/login-') ? new AbortController() : null;
+        const controller = overview?.linuxWeb ? new AbortController() : null;
         loginController.current = controller;
         setAuthStatus({ pending: true, cancellable: Boolean(controller), tone: 'accent', text: pending });
         try {
@@ -674,7 +680,7 @@ window.__ModuleLoader__.load({
           setAuthStatus(controller?.signal.aborted
             ? { tone: 'warning', text: '本次登录已取消。' }
             : { tone: 'danger', text: `${failure}：${e.message}` });
-          if (route === '/auth/open-admin') void refresh();
+          if (route === '/auth/open-admin' || overview?.linuxWeb) void refresh();
         } finally {
           loginController.current = null;
           authInFlight.current = false;
@@ -1081,7 +1087,8 @@ window.__ModuleLoader__.load({
         gap: 2px 8px;
       }
       .xhy-workbench-session h3 { grid-area: name; font-size: 14px; }
-      .xhy-workbench-session[data-linux-web] h3 { overflow-wrap: anywhere; }
+      .xhy-workbench-session[data-linux-web] h3,
+      .xhy-workbench-session[data-linux-web] .xhy-workbench-session-details { overflow-wrap: anywhere; }
       @media (pointer: coarse) {
         .xhy-workbench-session[data-linux-web] button { min-height: 44px; }
       }

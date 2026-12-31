@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
+import { on } from 'node:events';
+import { WebSocket } from 'ws';
+import { createAuthDialogs } from '../dsh-plugin/src/auth-dialogs.mjs';
+import { createLoginScope } from '../dsh-plugin/src/platform/linux-web.mjs';
 import { createApiHandler, createRuntime, createXhyTools } from '../dsh-plugin/index.mjs';
 import { createCredentialStore } from '../dsh-plugin/src/credentials.mjs';
 import { createHttpExecutor } from '../dsh-plugin/src/client-http.mjs';
@@ -13,6 +17,7 @@ import { hostMode } from '../dsh-plugin/src/platform/index.mjs';
 import { createLinuxProtection } from '../dsh-plugin/src/platform/linux-credentials.mjs';
 import { launchChrome } from '../dsh-plugin/src/chrome.mjs';
 
+// T2, C6, C34: use separate personal data roots, synthetic identities and offline pages.
 const identity = { shId: '123', branchId: '0', adminId: '8', chamberName: '测试协会' };
 const account = { username: 'fixture-person', mobile: '13900000001', password: 'fixture-password' };
 
@@ -74,6 +79,54 @@ test('C2 C4 C6 C29 C34: Linux encrypted storage survives restart, rejects exchan
   restored.changeSuperLogin(restored.superLoginStatus().id, 'forget');
   assert.equal(restored.superLoginStatus(), null);
   assert.equal(restored.loadSuperSession().token, 'fixture-super');
+});
+
+test('C1 C4 C6 C15 C21 C33 C34 T2: two Linux users of the same association have separate workbench state', async t => {
+  const first = isolated(t), second = isolated(t);
+  function open(person) {
+    const { credRoot, protectFn } = person.config();
+    const runtime = createRuntime({ mode: 'linux-web', credRoot, protectFn });
+    assert.equal(runtime.ledger.stateDir, path.join(credRoot, 'dsh-state'));
+    return runtime;
+  }
+  const a = open(first), b = open(second);
+  const sessionId = 'session-' + randomUUID();
+  for (const [person, token] of [[a, 'fixture-a'], [b, 'fixture-b']]) {
+    person.credStore.saveAdminSession({ ...identity, token });
+    person.credStore.saveSuperSession({ token });
+  }
+  const host = {
+    sessions: { get: () => ({ header: { cwd: first.root } }) },
+    workspaceRegistry: { list: () => [{ id: 'fixture', path: first.root, sessionIds: ['source'] }] },
+    sessionController: {
+      create: async location => { assert.deepEqual(location, { workspaceId: 'fixture' }); return { sessionId }; },
+      rename: async ({ title }) => assert.match(title, /^测试协会\d{6}-\d{6}$/),
+    },
+  };
+  await a.workbenchSessions.open({ ...identity, sourceSessionId: 'source' }, host);
+  a.workbenchSettings.save(true);
+  const { snapshotId } = a.ledger.saveSnapshot({ target: identity, beforeData: { name: 'fixture' } });
+  a.ledger.beginWrite({ key: 'fixture', target: identity, summary: 'offline' });
+  const reopened = open(first);
+  assert.deepEqual(reopened.workbenchSessions.get(sessionId), identity);
+  assert.equal(reopened.workbenchSessions.get('session-' + randomUUID()), undefined);
+  assert.equal(reopened.workbenchSettings.load().keepOpen, true);
+  assert.equal(reopened.ledger.listWrites().length, 1);
+  assert.equal(reopened.ledger.listSnapshots()[0].snapshotId, snapshotId);
+  assert.equal(reopened.credStore.resolveAdminSession(identity).session.token, 'fixture-a');
+  assert.equal(b.credStore.resolveAdminSession(identity).session.token, 'fixture-b');
+  assert.equal(b.workbenchSessions.get(sessionId), undefined);
+  assert.equal(b.workbenchSettings.load().keepOpen, false);
+  assert.deepEqual(b.ledger.listWrites(), []);
+  assert.deepEqual(b.ledger.listSnapshots(), []);
+  fs.copyFileSync(path.join(first.root, 'super-session.dpapi'), path.join(second.root, 'super-session.dpapi'));
+  assert.throws(() => open(second).credStore.loadSuperSession(), { code: 'LINUX_CREDENTIAL_UNAVAILABLE' });
+  if (process.platform === 'linux') {
+    for (const file of fs.readdirSync(first.root, { recursive: true })) {
+      const stat = fs.statSync(path.join(first.root, file));
+      assert.equal(stat.mode & 0o777, stat.isDirectory() ? 0o700 : 0o600);
+    }
+  }
 });
 
 test('C4 C6 C25 C33 C35: Linux workbench, tools, catalog and dispatch agree on supported operations', async t => {
@@ -147,6 +200,175 @@ test('C1 C19 C20 C33: Linux cards expose the appropriate action and desktop keep
   assert.ok(controls.some(button => button.className === 'xhy-workbench-session-name'));
 });
 
+test('C1 C20 C33 T2: narrow touch cards wrap full names and keep the action independent from the title', { timeout: 25000 }, async t => {
+  const browser = await launchChrome({ headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ hasTouch: true, viewport: { width: 320, height: 800 } });
+  const source = fs.readFileSync(new URL('../dsh-plugin/client.js', import.meta.url), 'utf8');
+  const name = '测试协会' + '工作台窄屏协会全称'.repeat(4);
+  await page.evaluate(({ source, name, identity }) => {
+    const createElement = (tag, props, ...children) => {
+      if (typeof tag === 'function') return tag({ ...props, children: children[0] });
+      const element = document.createElement(tag);
+      for (const [key, value] of Object.entries(props || {})) {
+        if (key === 'onClick') element.addEventListener('click', value);
+        else if (value != null && value !== false) element.setAttribute(key === 'className' ? 'class' : key, value);
+      }
+      element.append(...children.filter(value => value != null && value !== false));
+      return element;
+    };
+    const loader = { load(definition) {
+      const { SessionCard, WORKBENCH_CSS } = definition.factory(() => ({ createElement }));
+      const style = document.createElement('style');
+      style.textContent = WORKBENCH_CSS;
+      document.head.append(style);
+      document.body.innerHTML = '<div class="xhy-workbench"><div class="xhy-workbench-content"></div></div>';
+      for (const flags of [{ unlogged: true }, { expired: true }, {}]) {
+        const record = action => { document.body.dataset.actions = (document.body.dataset.actions || '') + action; };
+        const card = SessionCard({ linuxWeb: true, session: { ...identity, chamberName: name, ...flags },
+          onOpenSession: () => record('session'), onOpenAdmin: () => record('login') });
+        document.querySelector('.xhy-workbench-content').append(card);
+      }
+    } };
+    new Function('window', source.replace('return module.exports;', 'return { SessionCard, WORKBENCH_CSS };'))({ __ModuleLoader__: loader });
+  }, { source, name, identity });
+  for (const width of [320, 768, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const cards = await page.locator('.xhy-workbench-session').evaluateAll(elements => elements.map(card => ({
+      name: card.querySelector('h3').textContent,
+      fits: card.scrollWidth <= card.clientWidth && card.querySelector('h3').scrollWidth <= card.querySelector('h3').clientWidth,
+      reachable: [...card.querySelectorAll('button')].every(button => button.getBoundingClientRect().height >= 44),
+    })));
+    assert.deepEqual(cards, Array(3).fill({ name, fits: true, reachable: true }));
+  }
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.locator('h3').first().tap();
+  assert.equal(await page.locator('body').getAttribute('data-actions'), null);
+  for (const name of ['登录协会', '重新登录', '开启会话']) await page.getByRole('button', { name, exact: true }).tap();
+  assert.equal(await page.locator('body').getAttribute('data-actions'), 'loginloginsession');
+});
+
+test('C4 C6 C26 C29 C34: Linux Web rejects stale updates, never guesses the only tab and closes cancelled forms', { timeout: 15000 }, async t => {
+  const { config } = isolated(t);
+  const dialogs = createAuthDialogs(undefined, { linuxWeb: true });
+  const runtime = createRuntime({ ...config(), mode: 'linux-web',
+    windowSignal: dialogs.windowSignal, promptSuper: dialogs.promptSuper,
+    fetcher: async () => Response.json({ errno: 0, data: { list: [], total: 0 } }),
+    launchBrowser: async () => assert.fail('a pasted credential must not launch Chrome'),
+  });
+  const server = createServer(createApiHandler({ ...runtime, dialogs }));
+  const unregister = dialogs.registerSocket({ registerUpgrade({ auth, handler }) {
+    assert.equal(auth, 'required');
+    server.on('upgrade', handler);
+    return () => server.off('upgrade', handler);
+  } });
+  t.after(async () => {
+    dialogs.dispose();
+    unregister();
+    server.close();
+    await runtime.authService.closeAdminWindows();
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = '127.0.0.1:' + server.address().port + '/api/xhy-admin/auth/';
+  async function openTab() {
+    const socket = new WebSocket('ws://' + base + 'dialogs');
+    const events = on(socket, 'message');
+    const next = async () => JSON.parse((await events.next()).value[0].toString());
+    const { windowId } = await next();
+    const submit = (id, value) => socket.send(JSON.stringify({ id, action: 'submit', value }));
+    return { socket, next, windowId, submit };
+  }
+  const start = async (tab, signal) => {
+    const response = await fetch('http://' + base + 'prompt-super', {
+      method: 'POST', headers: tab ? { 'X-XHY-Window': tab.windowId } : {}, signal,
+    });
+    const body = await response.text();
+    assert.doesNotMatch(body, /fixture-|13900000001/);
+    return JSON.parse(body);
+  };
+  const a = await openTab();
+  assert.equal(dialogs.windowFor({ session: {} }), 'disconnected');
+  assert.match((await start()).error, /发起登录的页面/);
+  const b = await openTab();
+  const first = start(a);
+  const firstForm = await a.next();
+  const second = start(b);
+  const secondForm = await b.next();
+  assert.equal(firstForm.kind, 'super');
+  assert.equal(secondForm.linuxWeb, true);
+  assert.notEqual(firstForm.id, secondForm.id);
+  b.submit(secondForm.id, 'fixture-newer');
+  assert.equal((await second).ok, true);
+  assert.deepEqual(await b.next(), { closed: secondForm.id });
+  a.submit(firstForm.id, 'fixture-stale');
+  assert.equal((await first).code, 'SUPER_CHANGED');
+  assert.deepEqual(await a.next(), { closed: firstForm.id });
+  const controller = new AbortController();
+  const cancelled = start(a, controller.signal);
+  const pending = await a.next();
+  controller.abort();
+  await assert.rejects(cancelled, { name: 'AbortError' });
+  assert.deepEqual(await a.next(), { closed: pending.id });
+  const lost = start(b);
+  assert.equal((await b.next()).kind, 'super');
+  b.socket.close();
+  assert.equal((await lost).code, 'USER_CANCELLED');
+  assert.match((await start(b)).error, /发起登录的页面/);
+  assert.equal(runtime.credStore.loadSuperSession().token, 'fixture-newer');
+  assert.equal(runtime.credStore.superLoginStatus(), null);
+});
+
+test('C4 C5 C26 C34 C35: a waiting tab can leave without cancelling the owner or other identities', async () => {
+  const owners = { a: new AbortController(), b: new AbortController() };
+  const scope = createLoginScope(id => owners[id]?.signal);
+  const pending = Promise.withResolvers();
+  let attempts = 0;
+  const start = (windowId, username = account.username) => scope.superLogin({ username, mobile: account.mobile }, { windowId }, async signal => {
+    attempts++;
+    await pending.promise;
+    signal.throwIfAborted();
+    return username;
+  });
+  const a = start('a');
+  const b = start('b');
+  const other = start('a', 'other');
+  owners.b.abort();
+  await assert.rejects(b, { code: 'USER_CANCELLED' });
+  assert.equal(attempts, 2);
+  pending.resolve();
+  assert.deepEqual(await Promise.all([a, other]), [account.username, 'other']);
+  await scope.dispose();
+});
+
+test('C4 C13 C35 T2: Linux requires a complete matching online identity even without a version change', async () => {
+  const admin = { userId: 8, shId: 123, identityList: [{ branchId: 0 }, { branchId: 17 }] };
+  const session = { ...identity, branchId: '17', token: 'fixture-probe' };
+  let data;
+  const http = createHttpExecutor({ linuxWeb: true, catalog: {}, credStore: {},
+    fetcher: async () => Response.json({ errno: 0, data }),
+  });
+  for (data of [null, { ...admin, userId: undefined }, { ...admin, shId: undefined },
+    { ...admin, identityList: undefined }, { ...admin, userId: 9 }, { ...admin, shId: 500 },
+    { ...admin, identityList: [{ branchId: 0 }] }]) {
+    await assert.rejects(http.verifyAdminOnline(session), { code: 'ASSOCIATION_MISMATCH' });
+  }
+  for (data of [admin, { ...admin, shId: 0 }]) await http.verifyAdminOnline(session);
+});
+
+test('C4 C5 C13 C35: a renewed credential from another association, branch or administrator cannot repeat a read', async () => {
+  for (const mismatch of [{ shId: '500' }, { branchId: '6' }, { adminId: '9' }]) {
+    let requests = 0;
+    const http = createHttpExecutor({ linuxWeb: true, catalog: {}, credStore: {},
+      renewAdminSession: async () => ({ ...identity, ...mismatch, token: 'fixture-other' }),
+      fetcher: async () => { requests++; return new Response('', { status: 401 }); },
+    });
+    const original = { ...identity, token: 'fixture-first' };
+    await assert.rejects(http.verifyAdminOnline(original, { target: identity }), { code: 'ASSOCIATION_MISMATCH' });
+    assert.equal(requests, 1);
+    assert.equal(original.token, 'fixture-first');
+  }
+});
+
 test('C4 C5 C13 C35: renew only the same association and never resend writes', async () => {
   for (const effect of ['read', 'write', 'unknown']) {
     let requests = 0;
@@ -178,11 +400,15 @@ test('C4 C5 C6 C26 C33 C35: offline Chrome confirms headless login, challenge st
   const disconnected = new AbortController();
   const waiting = Promise.withResolvers();
   const runtime = createRuntime({ ...config(), mode: 'linux-web',
-    windowSignal: id => id === 'A' ? disconnected.signal : AbortSignal.abort(),
-    promptSuper: ({ login, signal }) => login(account, signal),
+    windowSignal: id => ['A', 'B'].includes(id) ? disconnected.signal : AbortSignal.abort(),
+    promptSuper: ({ login, signal, windowId }) => login(windowId === 'A'
+      ? { ...account, remember: true } : { ...account, password: 'other-input', remember: true }, signal),
     fetcher: async url => {
       if (outcome === 'switch' && url.endsWith('/smsCode')) {
         runtime.credStore.saveSuperSession({ token: 'fixture-replaced' });
+      }
+      if (new URL(url).pathname.endsWith('/chamber_admin/getAdminByUserId')) {
+        return Response.json({ errno: 0, data: { userId: 8, shId: 123, identityList: [{ branchId: outcome === 'mismatch' ? 17 : 0 }] } });
       }
       return Response.json({ errno: 0, data: url.endsWith('/smsCode') ? '000000' : { list: [], total: 0 } });
     },
@@ -215,7 +441,7 @@ test('C4 C5 C6 C26 C33 C35: offline Chrome confirms headless login, challenge st
                 document.querySelector('button').onclick = async () => {
                   await fetch('/fixture-click');
                   if ('${outcome}' === 'challenge') document.body.insertAdjacentHTML('beforeend', '<iframe title="需要验证"></iframe>');
-                  if (['admin', 'switch'].includes('${outcome}')) {
+                  if (['admin', 'switch', 'mismatch'].includes('${outcome}')) {
                     document.body.insertAdjacentHTML('beforeend', '<div>验证码已发送！</div>');
                     document.querySelector('#submit').onclick = () => {
                       localStorage.setItem('_XHY_AUTHORIZATION_', 'fixture-new');
@@ -247,7 +473,10 @@ test('C4 C5 C6 C26 C33 C35: offline Chrome confirms headless login, challenge st
   t.after(() => runtime.authService.closeAdminWindows());
   const dialog = { windowId: 'A' };
   const { authService, credStore } = runtime;
-  await authService.updateSuperSession(dialog);
+  const [owner, follower] = await Promise.all([authService.updateSuperSession(dialog), authService.updateSuperSession({ windowId: 'B' })]);
+  assert.deepEqual(follower, owner);
+  assert.doesNotMatch(JSON.stringify(follower), /fixture-|other-input/);
+  assert.deepEqual(credStore.readSuperLogin(credStore.superLoginStatus().id), account);
   assert.equal(credStore.loadSuperSession().token, 'fixture-current');
   assert.equal(closes, 1);
   outcome = 'challenge';
@@ -260,27 +489,33 @@ test('C4 C5 C6 C26 C33 C35: offline Chrome confirms headless login, challenge st
   assert.equal(launches, 3);
   assert.equal(closes, 3);
   assert.equal(credStore.resolveAdminSession({ ...identity, allowExpired: true }).session.expired, true);
+  outcome = 'mismatch';
+  await assert.rejects(login(), { code: 'ASSOCIATION_MISMATCH' });
+  const unchanged = credStore.resolveAdminSession({ ...identity, allowExpired: true }).session;
+  assert.equal(unchanged.expired, true);
+  assert.equal(unchanged.token, 'fixture-old');
+  assert.equal(closes, 4);
   outcome = 'admin';
   const result = await login();
   assert.equal(result.status, 'logged_in');
-  assert.equal(closes, 4);
+  assert.equal(closes, 5);
   assert.doesNotMatch(JSON.stringify(result), /fixture-new|13900000001/);
   const current = credStore.resolveAdminSession(identity).session;
   assert.equal(current.token, 'fixture-new');
   await login();
-  assert.equal(launches, 4);
+  assert.equal(launches, 5);
   credStore.expireAdminSession(current);
   outcome = 'switch';
   await assert.rejects(login(), /超管凭证已变更/);
   assert.equal(credStore.resolveAdminSession({ ...identity, allowExpired: true }).session.expired, true);
-  assert.equal(closes, 5);
+  assert.equal(closes, 6);
   outcome = 'wait';
   const cancelled = login();
   await waiting.promise;
   disconnected.abort();
   await assert.rejects(cancelled, /取消/);
   await assert.rejects(login(), /发起登录/);
-  assert.equal(inputs, 6);
-  assert.equal(closes, 6);
+  assert.equal(inputs, 7);
+  assert.equal(closes, 7);
   assert.equal(launches, closes);
 });

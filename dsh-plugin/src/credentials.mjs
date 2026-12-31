@@ -6,6 +6,7 @@ import { credentialProtection } from './platform/index.mjs';
 import {
   cacheSavedAdmin,
   dpapiBatch,
+  fileStamp,
   invalidateDpapiCache,
   localCredRoot,
   parseLosslessJson,
@@ -614,10 +615,16 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     }
   }
 
-  function saveSuperSession({ token }, { remember, renewId, expectedId } = {}) {
+  // C4, C26, C29: pasted and unremembered credentials have no login id. Check the actual record under the write lock.
+  function superRevision() {
+    return fs.existsSync(superFile) ? fileStamp(superFile) : null;
+  }
+
+  function saveSuperSession({ token }, { remember, renewId, expectedId, expectedRevision } = {}) {
     if (temporary) throw new Error('临时超管凭证仅供本次连接使用。');
     const session = superRecord(token);
     withSuperLock(() => {
+      if (expectedRevision !== undefined && expectedRevision !== superRevision()) throw changedSuperLogin();
       if (expectedId !== undefined && (superLoginStatus()?.id ?? null) !== expectedId) throw changedSuperLogin();
       if (renewId) {
         const current = superLoginStatus();
@@ -968,6 +975,7 @@ export function createCredentialStore({ credRoot = localCredRoot(), legacyPrivat
     updateAdminVersion,
     expireAdminSession,
     loadSuperSession,
+    superRevision,
     saveSuperSession,
     expireSuperSession,
     superLoginStatus,

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { parseLosslessJson, redact } from './dpapi.mjs';
 import { buildSignedRequest, safePath, scopeAdminParams, scopeMmsParams, signRequestParams } from './sign.mjs';
 import { createConsoleVersionLookup } from './console-version.mjs';
-import { DEFAULT_CONSOLE_VERSION, publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
+import { DEFAULT_CONSOLE_VERSION, adminSessionKey, publicAdminIdentity, publicMmsIdentity } from './credentials.mjs';
 import { withDefaultAssociation } from './workbench-sessions.mjs';
 import { catalogRequestPath, pathMatchesEntry } from './catalog.mjs';
 import { verifyTarget } from './verify-target.mjs';
@@ -225,7 +225,9 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
       return resolveExecutionContext(target);
     } catch (err) {
       if (err.code === 'SUPER_EXPIRED' && await renewSuperSession?.()) return resolveExecutionContext(target);
-      if (err.code === 'SESSION_EXPIRED' && await renewAdminSession?.(target)) return resolveExecutionContext(target);
+      if ((err.code === 'SESSION_EXPIRED' || err.code === 'SESSION_REAUTH_REQUIRED') && await renewAdminSession?.(target)) {
+        return resolveExecutionContext(target);
+      }
       if (err.code !== 'ASSOCIATION_CONFIRMATION_REQUIRED' || typeof chooseAssociation !== 'function') throw err;
       const shId = await chooseAssociation(err);
       const selected = err.candidates.find(candidate => candidate.shId === shId);
@@ -245,8 +247,24 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
     };
   }
 
-  function verifyAdminOnline(session, { onExpired = () => {}, persistVersion = true, signal, target } = {}) {
-    return dispatchRaw({ ...adminProbe(session), onExpired, persistVersion, signal, target });
+  // C4, C13, C35: Linux must confirm the administrator and branch before saving a login.
+  // A platform administrator's own record has shId 0 even in an association.
+  function checkAdminIdentity(session, admin) {
+    if (linuxWeb && (admin?.userId == null || admin.shId == null || !Array.isArray(admin.identityList))) {
+      throw Object.assign(new Error('后台未返回完整的管理员身份，无法核对协会和分会，已停止。'), { code: 'ASSOCIATION_MISMATCH' });
+    }
+    if ((admin?.userId != null && String(admin.userId) !== String(session.adminId)) ||
+        (admin?.shId != null && !['0', String(session.shId)].includes(String(admin.shId))) ||
+        (Array.isArray(admin?.identityList) && !admin.identityList.some(item => String(item?.branchId) === String(session.branchId)))) {
+      throw Object.assign(new Error(linuxWeb ? '返回的协会、分会或管理员身份与所选目标不一致，已停止。'
+        : '更新版本时管理员身份与所选协会或分会不一致，已停止。'), { code: 'ASSOCIATION_MISMATCH' });
+    }
+  }
+
+  async function verifyAdminOnline(session, { onExpired = () => {}, persistVersion = true, signal, target } = {}) {
+    const response = await dispatchRaw({ ...adminProbe(session), effect: 'read', onExpired, persistVersion, signal, target });
+    if (linuxWeb) checkAdminIdentity(session, response.data);
+    return response;
   }
 
   async function dispatchRaw(options) {
@@ -274,6 +292,13 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
         throw Object.assign(new Error('超管凭证已更新，原操作未自动重发，请核对结果后再操作。'), { code: 'SUPER_RENEWED' });
       }
       options.signal?.throwIfAborted();
+      // C4, C5: recheck the full identity before replaying any authenticated read.
+      if (admin) {
+        const key = adminSessionKey(session);
+        if (!key || key !== adminSessionKey(options.target) || key !== adminSessionKey(options.session)) {
+          throw Object.assign(new Error('重新登录后的协会、分会或管理员与原请求不一致，已停止查询。'), { code: 'ASSOCIATION_MISMATCH' });
+        }
+      }
       Object.assign(options.session, session);
       return dispatchRequest(options);
     }
@@ -341,12 +366,7 @@ export function createHttpExecutor({ credStore, catalog, ledger, COS, fetcher = 
       requestUrl.searchParams.get('userId') === String(session.adminId);
     const verified = verifyingSelf ? await retry()
       : await sendOnce(buildSignedRequest(probe), { ...probe, onExpired, timeoutMs, signal });
-    const admin = verified.data;
-    if ((admin?.userId != null && String(admin.userId) !== String(session.adminId)) ||
-        (admin?.shId != null && !['0', String(session.shId)].includes(String(admin.shId))) ||
-        (Array.isArray(admin?.identityList) && !admin.identityList.some(item => String(item?.branchId) === String(session.branchId)))) {
-      throw Object.assign(new Error('更新版本时管理员身份与所选协会或分会不一致，已停止。'), { code: 'ASSOCIATION_MISMATCH' });
-    }
+    checkAdminIdentity(session, verified.data);
     signal?.throwIfAborted();
     if (options.persistVersion !== false && !credStore.updateAdminVersion(session, version)) {
       throw Object.assign(new Error('本机登录状态已变化，请刷新会话后重试。'), { code: 'SESSION_CHANGED' });

@@ -25,7 +25,7 @@ const COMMON_NOTE = '用 xhy_find 发现协会易操作：参数齐全的已知�
 const LINUX_NOTE = COMMON_NOTE + 'Linux Web 仅支持超管和协会后台。用 xhy_auth 管理凭证，登录需要人工验证时停止，不重复登录。使用 xhy_workflow 执行目录内的业务流程。';
 const SYSTEM_NOTE = COMMON_NOTE + 'xhy_auth 管理凭证，协会后台登录与超管账号密码登录自动尝试滑块验证，未通过时人工完成；xhy_workflow 运行组合与安全流程。任职名单导入用 workflow.offer.import，按证书编号更新图片用 workflow.cert.update_images，项目申报搭建、MMS 测试、Word 导出分别用 workflow.declaration.project、.test、.export，stage=help 查看输入，按原 runId 继续。官网搭建先 site.inspect(view="design")，自主绘制行业 SVG，用 site.local_preview 看图反复精修，通过后再写入，最后 site.preview 检查真实官网。';
 
-export function createRuntime({ mode, credRoot, stateDir, catalogFile, fetcher, protectFn, temporarySuperToken, promptSuper, promptMobile, onSuperUpdated, windowSignal, launchBrowser, COS, sliderAttempt, autoSlider } = {}) {
+export function createRuntime({ mode, credRoot, stateDir, catalogFile, fetcher, protectFn, temporarySuperToken, promptSuper, promptMobile, onSuperUpdated, onAdminUpdated, windowSignal, launchBrowser, COS, sliderAttempt, autoSlider } = {}) {
   const linuxWeb = mode === 'linux-web';
   const catalog = createCatalogIndex(catalogFile, { linuxWeb });
   const credStore = createCredentialStore({
@@ -34,6 +34,8 @@ export function createRuntime({ mode, credRoot, stateDir, catalogFile, fetcher, 
     protectFn,
     temporarySuperToken,
   });
+  // C34: a personal Linux credential root also owns sessions, settings, receipts and snapshots.
+  if (linuxWeb && stateDir === undefined) stateDir = path.join(credStore.credRoot, 'dsh-state');
   const ledger = createWriteLedger({ stateDir });
   const workbenchSettings = createWorkbenchSettings({ stateDir });
   const workbenchSessions = createWorkbenchSessions({ credStore, stateDir: ledger.stateDir });
@@ -48,6 +50,7 @@ export function createRuntime({ mode, credRoot, stateDir, catalogFile, fetcher, 
     fetcher,
     promptSuper,
     promptMobile,
+    onAdminUpdated,
     windowSignal,
     onSuperUpdated: dialog => {
       if (!dialog?.syncingDirectory) void chamberDirectory.sync(dialog, { allowRenew: false });
@@ -78,13 +81,15 @@ export function createRuntime({ mode, credRoot, stateDir, catalogFile, fetcher, 
 
 export function apply(ctx, config = {}) {
   const logger = ctx.logger ?? console;
-  const dialogs = createAuthDialogs(ctx);
+  const mode = hostMode('dsh');
+  const dialogs = createAuthDialogs(ctx, { linuxWeb: mode === 'linux-web' });
   ctx.effect?.(() => dialogs.dispose, 'xhy-admin: Harness login dialogs');
   const runtime = createRuntime({
-    mode: hostMode('dsh'),
+    mode,
     promptSuper: dialogs.promptSuper,
     promptMobile: dialogs.promptMobile,
     onSuperUpdated: dialogs.superUpdated,
+    onAdminUpdated: dialogs.adminUpdated,
     windowSignal: dialogs.windowSignal,
     credRoot: config?.credRoot,
     stateDir: config?.stateDir,

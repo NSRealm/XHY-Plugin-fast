@@ -46,9 +46,10 @@ function trackPromptWindows(ctx, singleWindow) {
 }
 
 // C1, C4, C6, C26: send only the question to the selected Harness window. Accept its answer once.
-export function createAuthDialogs(ctx) {
+export function createAuthDialogs(ctx, { linuxWeb = false } = {}) {
   const windows = new Map();
-  const singleWindow = () => windows.size === 1 ? windows.keys().next().value : undefined;
+  // C26, C34: a different tab may be the last one connected after the sender disappears.
+  const singleWindow = () => !linuxWeb && windows.size === 1 ? windows.keys().next().value : undefined;
   const promptWindow = ctx?.on && trackPromptWindows(ctx, singleWindow);
 
   function attach({ socket, response }) {
@@ -136,7 +137,9 @@ export function createAuthDialogs(ctx) {
           finish(result);
         } catch (error) {
           if (client.pending?.id !== id) return;
-          if (error?.code === 'VERIFICATION_REQUIRED') return finish(null, error);
+          if (error?.code === 'VERIFICATION_REQUIRED' || (linuxWeb && ['SUPER_CHANGED', 'LINUX_CREDENTIAL_UNAVAILABLE', 'LOGIN_TIMEOUT'].includes(error?.code))) {
+            return finish(null, error);
+          }
           attempt = undefined;
           timer.refresh();
           const loginError = error instanceof SuperLoginError || ['CHROME_NOT_FOUND', 'CHROME_LAUNCH_FAILED'].includes(error?.code)
@@ -172,6 +175,10 @@ export function createAuthDialogs(ctx) {
 
   return {
     connect, reply, registerSocket,
+    // C6, C26, C33: notify the sender to fetch masked status. No credentials travel over the event.
+    adminUpdated({ windowId } = {}) {
+      windows.get(windowId)?.send({ adminUpdated: true });
+    },
     superUpdated({ windowId } = {}) {
       windows.get(windowId)?.send({ superUpdated: true });
     },
