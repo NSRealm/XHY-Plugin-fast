@@ -109,7 +109,7 @@ export function createAuthService({
       if (options.expectedRevision !== undefined && options.expectedRevision !== credStore.superRevision()) {
         throw Object.assign(new Error('超管登录信息已变更，请刷新后再操作。'), { code: 'SUPER_CHANGED' });
       }
-      const result = await loginSuperWithPassword(input, { launchBrowser, signal, autoSlider: false, web });
+      const result = await loginSuperWithPassword(input, { launchBrowser, signal, sliderAttempt, autoSlider, web });
       signal.throwIfAborted();
       const saved = credStore.saveSuperSession(result, options);
       onSuperUpdated(dialog);
@@ -374,8 +374,21 @@ export function createAuthService({
         .then(() => true, () => false);
       await sendBtn.click({ timeout: 30000 });
 
-      const slider = !web && autoSlider ? await runAutoSlider(page, sliderAttempt) : { status: 'disabled' };
-      const smsSent = web ? await web.waitForLoginStep(page, smsSentPromise) : await smsSentPromise;
+      const slider = autoSlider ? await runAutoSlider(page, sliderAttempt) : { status: 'disabled' };
+      let smsSent;
+      if (web) {
+        if (autoSlider) {
+          // C28, C35: one automatic attempt; end the Linux login unless the SMS confirmation is already visible.
+          const sent = slider.status === 'sms-sent' ||
+            await page.getByText('验证码已发送！', { exact: false }).isVisible().catch(() => false);
+          if (!sent) throw web.verificationRequired();
+          smsSent = true;
+        } else {
+          smsSent = await web.waitForLoginStep(page, smsSentPromise);
+        }
+      } else {
+        smsSent = await smsSentPromise;
+      }
       if (!smsSent) throw new Error('等待滑块验证通过并确认短信发送超时，已停止登录。');
 
       // C4: verify chamber and mobile inputs were not altered while waiting for slider verification.

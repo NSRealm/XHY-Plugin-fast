@@ -140,8 +140,8 @@ export async function loginSuperWithPassword(input, {
     signal.throwIfAborted();
     await page.getByRole('button', { name: '登录', exact: true }).click();
     let slider = { status: autoSlider ? 'pending' : 'disabled' };
-    if (!web && autoSlider) {
-      // C31: a minimized window can stall. Do not leave an interactive prompt hidden indefinitely.
+    if (autoSlider) {
+      // C28, C31, C35: attempt once in both modes. Linux ends a failed attempt; the minimized desktop window surfaces for manual completion.
       let timer;
       const attempt = runAutoSlider(page, sliderAttempt, {
         focusWindow: false,
@@ -149,11 +149,15 @@ export async function loginSuperWithPassword(input, {
         waitForConfirmed: () => observed,
         confirmedStatus: 'confirmed',
       }).then(result => { slider = result; });
-      try {
-        const deadline = new Promise(resolve => { timer = setTimeout(resolve, BACKGROUND_WAIT_MS); });
-        await Promise.race([attempt, observed, deadline]);
-      } finally {
-        clearTimeout(timer);
+      if (web) {
+        await Promise.race([attempt, observed]);
+      } else {
+        try {
+          const deadline = new Promise(resolve => { timer = setTimeout(resolve, BACKGROUND_WAIT_MS); });
+          await Promise.race([attempt, observed, deadline]);
+        } finally {
+          clearTimeout(timer);
+        }
       }
     }
     await showPendingVerification(browser, page, observed, () => !requestSeen && !signal.aborted && !page.isClosed(), web);

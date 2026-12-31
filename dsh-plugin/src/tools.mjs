@@ -352,7 +352,7 @@ export function createXhyTools({ linuxWeb = false, catalog, credStore, authServi
     },
     {
       name: 'xhy_auth',
-      description: linuxWeb ? '管理服务器上本人的协会和超管凭证。status 查询，verify 核验，prompt_super 在原网页更新超管凭证，login_admin 登录指定协会。需要人工验证时停止，不重复尝试，不在对话索取密码或凭证。' : '管理本机协会后台、超管与 MMS 申请人会话凭证（绝不输出令牌或密码）。支持按关键词过滤会话(status)、在线核验(verify)、' + (allowSuperPrompt ? '在 Harness 弹窗登录超管账号或粘贴凭证(prompt_super，账号登录自动尝试滑块验证，未通过时在 Chrome 窗口人工完成，禁止在对话中索取密码或凭证)、' : '') + '用已保存会话打开或切回协会后台(open_admin)、协会/MMS 可见窗口重登(login_admin/login_mms；login_admin 自动尝试滑块，未通过时人工完成，通过后自动超管取码并保存)。',
+      description: linuxWeb ? '管理服务器上本人的协会和超管凭证。status 查询，verify 核验，prompt_super 在原网页更新超管凭证，login_admin 登录指定协会。登录自动尝试一次滑块验证，仍未通过或需要人工验证时停止，不重复尝试，不在对话索取密码或凭证。' : '管理本机协会后台、超管与 MMS 申请人会话凭证（绝不输出令牌或密码）。支持按关键词过滤会话(status)、在线核验(verify)、' + (allowSuperPrompt ? '在 Harness 弹窗登录超管账号或粘贴凭证(prompt_super，账号登录自动尝试滑块验证，未通过时在 Chrome 窗口人工完成，禁止在对话中索取密码或凭证)、' : '') + '用已保存会话打开或切回协会后台(open_admin)、协会/MMS 可见窗口重登(login_admin/login_mms；login_admin 自动尝试滑块，未通过时人工完成，通过后自动超管取码并保存)。',
       parameters: {
         type: 'object',
         additionalProperties: false,

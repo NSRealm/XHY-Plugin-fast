@@ -411,6 +411,7 @@ test('C4 C5 C6 C26 C33 C35: offline Chrome confirms headless login, challenge st
   let launches = 0;
   let closes = 0;
   let inputs = 0;
+  let sliders = 0;
   const disconnected = new AbortController();
   const waiting = Promise.withResolvers();
   const runtime = createRuntime({ ...config(), mode: 'linux-web',
@@ -425,6 +426,22 @@ test('C4 C5 C6 C26 C33 C35: offline Chrome confirms headless login, challenge st
         return Response.json({ errno: 0, data: { userId: 8, shId: 123, identityList: [{ branchId: outcome === 'mismatch' ? 17 : 0 }] } });
       }
       return Response.json({ errno: 0, data: url.endsWith('/smsCode') ? '000000' : { list: [], total: 0 } });
+    },
+    sliderAttempt: async page => {
+      sliders++;
+      if (outcome === 'wait') {
+        await new Promise(resolve => page.once('close', resolve));
+        return { status: 'failed' };
+      }
+      if (['admin', 'switch', 'mismatch'].includes(outcome)) {
+        await page.getByText('验证码已发送！', { exact: false }).waitFor({ state: 'visible' });
+        return { status: 'sms-sent' };
+      }
+      if (outcome === 'challenge') {
+        await page.locator('iframe[title="需要验证"]').waitFor({ state: 'attached' });
+        return { status: 'not-confirmed' };
+      }
+      return { status: 'not-confirmed' };
     },
     launchBrowser: async options => {
       assert.equal(options.headless, true);
@@ -531,5 +548,156 @@ test('C4 C5 C6 C26 C33 C35: offline Chrome confirms headless login, challenge st
   await assert.rejects(login(), /发起登录/);
   assert.equal(inputs, 7);
   assert.equal(closes, 7);
+  assert.equal(launches, closes);
+  assert.equal(sliders, 7);
+});
+
+test('C28 C35: Linux headless login attempts the slider once and saves only a confirmed login', { timeout: 30000 }, async t => {
+  const { config } = isolated(t);
+  let launches = 0;
+  let closes = 0;
+  let sliders = 0;
+  let smsRequests = 0;
+  let superPass = true;
+  let adminPass = true;
+  const superRecords = [];
+  const runtime = createRuntime({ ...config(), mode: 'linux-web',
+    windowSignal: () => new AbortController().signal,
+    promptSuper: ({ login, signal }) => login(account, signal),
+    fetcher: async url => {
+      if (url.endsWith('/smsCode')) {
+        smsRequests++;
+        return Response.json({ errno: 0, data: '000000' });
+      }
+      if (new URL(url).pathname.endsWith('/chamber_admin/getAdminByUserId')) {
+        return Response.json({ errno: 0, data: { userId: 8, shId: 123, identityList: [{ branchId: 0 }] } });
+      }
+      return Response.json({ errno: 0, data: { list: [], total: 0 } });
+    },
+    sliderAttempt: async (page, options) => {
+      sliders++;
+      if (new URL(page.url()).pathname === '/console/') {
+        if (!adminPass) return { status: 'not-confirmed' };
+        await page.evaluate(() => document.querySelector('#confirm').click());
+        return { status: 'sms-sent' };
+      }
+      assert.equal(options.confirmedStatus, 'confirmed');
+      assert.equal(typeof options.isConfirmed, 'function');
+      assert.equal(typeof options.waitForConfirmed, 'function');
+      if (!superPass) {
+        await page.evaluate(() => { document.querySelector('#captcha').hidden = false; });
+        return { status: 'not-confirmed' };
+      }
+      await page.evaluate(() => document.querySelector('#confirm').click());
+      return { status: 'confirmed' };
+    },
+    launchBrowser: async options => {
+      assert.equal(options.headless, true);
+      launches++;
+      const browser = await launchChrome({ headless: true });
+      t.after(() => browser.close());
+      return {
+        close: async () => { closes++; await browser.close(); },
+        isConnected: () => browser.isConnected(),
+        newContext: async () => {
+          const context = await browser.newContext();
+          await context.route('**/*', async route => {
+            const url = new URL(route.request().url());
+            if (url.pathname === '/superAdmin/chamber/login') {
+              superRecords.push(Object.fromEntries(new URLSearchParams(route.request().postData())));
+              return route.fulfill({ json: { errno: 0, data: { token: 'fixture-linux-slider',
+                chamber: { username: account.username, mobile: account.mobile } } } });
+            }
+            if (url.pathname === '/super/') {
+              return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `
+                <input placeholder="请输入用户名"><input placeholder="请输入手机号码"><input type="password">
+                <iframe id="captcha" title="需要验证" hidden></iframe><button id="login">登录</button>
+                <button id="confirm">完成验证</button><script>
+                  window.TencentCaptcha = function() {};
+                  document.querySelector('#login').onclick = () => { document.querySelector('#captcha').hidden = false; };
+                  document.querySelector('#confirm').onclick = () => {
+                    document.querySelector('#captcha').hidden = true;
+                    const inputs = document.querySelectorAll('input');
+                    fetch('/superAdmin/chamber/login', { method: 'POST', body: new URLSearchParams({
+                      shId: '0', username: inputs[0].value, mobile: inputs[1].value, password: inputs[2].value
+                    }) });
+                  };
+                </script>` });
+            }
+            if (url.pathname === '/console/') {
+              return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `
+                <div class="sign-box">
+                  <input placeholder="请输入协会名"><input placeholder="请输入手机号"><input placeholder="请输入验证码">
+                  <button id="send">获取验证码</button><button id="submit">登录</button>
+                </div><iframe id="captcha" title="需要验证" hidden></iframe><button id="confirm">完成验证</button><script>
+                  window.TencentCaptcha = function() {};
+                  document.querySelector('#send').onclick = () => { document.querySelector('#captcha').hidden = false; };
+                  document.querySelector('#confirm').onclick = () => {
+                    document.querySelector('#captcha').hidden = true;
+                    if (!document.querySelector('#sent')) {
+                      const sent = document.createElement('div'); sent.id = 'sent'; sent.textContent = '验证码已发送！';
+                      document.body.append(sent);
+                    }
+                  };
+                  document.querySelector('#submit').onclick = () => {
+                    localStorage.setItem('_XHY_AUTHORIZATION_', 'fixture-linux-admin');
+                    localStorage.setItem('_XHY_ADMIN_ID_', '8');
+                    localStorage.setItem('currentIdentity', JSON.stringify({ branchId: '0' }));
+                    localStorage.setItem('shId', '123');
+                    localStorage.setItem('name', '测试协会');
+                    const marker = document.createElement('script');
+                    marker.type = 'application/json'; marker.src = '/console-vue/test/app.js';
+                    document.body.appendChild(marker);
+                    location.hash = '/dashboard/home';
+                  };
+                </script>` });
+            }
+            return route.abort();
+          });
+          return context;
+        },
+      };
+    },
+  });
+  t.after(() => runtime.authService.closeAdminWindows());
+  const { authService, credStore } = runtime;
+  const dialog = { windowId: 'A' };
+
+  const [first, second] = await Promise.all([authService.updateSuperSession(dialog), authService.updateSuperSession(dialog)]);
+  assert.deepEqual(second, first);
+  assert.equal(credStore.loadSuperSession().token, 'fixture-linux-slider');
+  assert.equal(sliders, 1);
+  assert.equal(launches, 1);
+  assert.equal(closes, 1);
+  assert.deepEqual(superRecords, [{ shId: '0', username: account.username, mobile: account.mobile, password: account.password }]);
+
+  superPass = false;
+  await assert.rejects(authService.updateSuperSession(dialog), { code: 'VERIFICATION_REQUIRED' });
+  assert.equal(sliders, 2, 'a failed slider must not be retried automatically');
+  assert.equal(credStore.loadSuperSession().token, 'fixture-linux-slider');
+  assert.equal(launches, 2);
+  assert.equal(closes, 2);
+
+  const expired = credStore.saveAdminSession({ ...identity, token: 'fixture-admin-old', loginMobile: account.mobile });
+  credStore.expireAdminSession(expired);
+  const login = () => authService.loginAdmin({ ...identity, chamber: identity.chamberName }, dialog);
+  adminPass = false;
+  await assert.rejects(login(), { code: 'VERIFICATION_REQUIRED' });
+  assert.equal(sliders, 3, 'association login must attempt the slider only once');
+  assert.equal(smsRequests, 0);
+  assert.equal(credStore.resolveAdminSession({ ...identity, allowExpired: true }).session.expired, true);
+  assert.equal(credStore.resolveAdminSession({ ...identity, allowExpired: true }).session.token, 'fixture-admin-old');
+  assert.equal(launches, 3);
+  assert.equal(closes, 3);
+
+  adminPass = true;
+  const result = await login();
+  assert.equal(result.status, 'logged_in');
+  assert.equal(result.slider.status, 'sms-sent');
+  assert.equal(sliders, 4);
+  assert.equal(smsRequests, 1);
+  assert.equal(credStore.resolveAdminSession(identity).session.token, 'fixture-linux-admin');
+  assert.equal(launches, 4);
+  assert.equal(closes, 4);
   assert.equal(launches, closes);
 });
